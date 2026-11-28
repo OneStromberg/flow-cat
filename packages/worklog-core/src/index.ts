@@ -31,3 +31,4 @@ export { savePushSubscription, listPushSubscriptions, listAllPushSubscriptions, 
 export { hoursByEmployee, hoursByLocation, attendanceExceptions, writeReportTab, filterAttendanceForReport, reportByObject, reportByPerson, reportSummary, type ReportSheet, type ReportRange } from './data/reports.ts';
 export { repairAttendancePhones } from './data/phone-repair.ts';
 export { CALL_REASONS, CALL_REASON_LABEL, callFromVapiReport, saveCall, listCalls, matchWorkerPhone, formatCallCard, cleanPhone, type Call, type CallReason } from './data/calls.ts';
+export { normalizeRequestedDates, dateRanges, createCallDayOff, shiftsOnDates, decideCallDayOff, listCoverRequests, coverCandidates, claimCover, type CoverRequest, type DayOffDecision, type CoverClaim } from './data/day-off.ts';

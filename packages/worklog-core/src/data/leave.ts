@@ -15,6 +15,7 @@ export interface Leave {
   to: string;
   status: string;
   reason: string;
+  createdBy?: string;
 }
 
 const LEAVE_COLUMNS = ['id', 'employee_phone', 'type', 'from', 'to', 'status', 'reason', 'created_by', 'created_at'];
@@ -31,6 +32,7 @@ export async function listLeave(gateway: SheetsGateway, f: { employeePhone?: str
       to: (o.to ?? '').trim(),
       status: (o.status ?? '').trim(),
       reason: (o.reason ?? '').trim(),
+      createdBy: (o.created_by ?? '').trim(),
     }))
     .filter(
       (l) =>

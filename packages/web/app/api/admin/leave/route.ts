@@ -1,6 +1,7 @@
 import { getGateway } from '../../../../lib/sheets';
 import { requireManagerOrAdmin } from '../../../../lib/session';
-import { addLeave, setLeaveStatus } from '@scourage/worklog-core';
+import { addLeave, setLeaveStatus, listLeave } from '@scourage/worklog-core';
+import { applyCallDayOffDecision } from '../../../../lib/call-day-off';
 
 export const runtime = 'nodejs';
 
@@ -44,6 +45,12 @@ export async function POST(req: Request) {
       if (!id) return Response.json({ error: 'id required' }, { status: 400 });
       if (!['approved', 'denied', 'pending'].includes(status)) {
         return Response.json({ error: 'status must be approved|denied|pending' }, { status: 400 });
+      }
+      // Leave taken by the AI call secretary: deciding it also frees the shifts and offers them out.
+      const callId = (await listLeave(getGateway(), {})).find((l) => l.id === id)?.createdBy?.match(/^call:(.+)$/)?.[1];
+      if (callId && status !== 'pending') {
+        const msg = await applyCallDayOffDecision(getGateway(), callId, status === 'approved', admin.name || 'Менеджер');
+        return Response.json({ ok: true, message: msg });
       }
       const result = await setLeaveStatus(getGateway(), id, status as 'approved' | 'denied' | 'pending');
       if (!result.ok) {

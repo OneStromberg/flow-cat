@@ -1,8 +1,11 @@
 import { timingSafeEqual } from 'node:crypto';
-import { getGateway } from '../../../../lib/sheets';
-import { sendTelegram } from '../../../../lib/telegram';
-import { notifyRecipients } from '../../../../lib/push';
-import { callFromVapiReport, saveCall, listWorkers, matchWorkerPhone, formatCallCard } from '@scourage/worklog-core';
+import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
+import { sendWithMarkup } from '../../../../lib/telegram';
+import { tellManagers, dayOffButtons, datesLine, shiftLine } from '../../../../lib/call-day-off';
+import {
+  callFromVapiReport, saveCall, listWorkers, matchWorkerPhone, formatCallCard,
+  normalizeRequestedDates, createCallDayOff, shiftsOnDates, todayISO,
+} from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,9 +16,9 @@ function sameSecret(a: string, b: string): boolean {
 }
 
 /**
- * Vapi AI call secretary → end-of-call-report. Saves the call (Calls tab/collection) and
- * notifies: TELEGRAM_CALLS_CHAT_ID (a group) when set, else every admin via push-or-Telegram.
- * Spam is saved but never notified.
+ * Vapi AI call secretary → end-of-call-report. Saves the call (Calls collection), then notifies the
+ * calls group (TELEGRAM_CALLS_CHAT_ID) or admins. A day-off request from a known worker also creates
+ * pending leave and gets Approve/Deny buttons (see lib/call-day-off). Spam is saved, never notified.
  */
 export async function POST(req: Request) {
   if (!sameSecret(req.headers.get('x-vapi-secret') ?? '', process.env.VAPI_WEBHOOK_SECRET ?? '')) {
@@ -36,12 +39,34 @@ export async function POST(req: Request) {
   if (call.isSpam) return Response.json({ ok: true, id: call.id, notified: false });
 
   const worker = workers.find((w) => w.phone === call.workerPhone);
-  const cardUrl = worker ? `${new URL(req.url).origin}/admin/workers/${encodeURIComponent(worker.phone)}` : '';
-  const text = formatCallCard(call, worker?.name ?? '') + (cardUrl ? `\n🔗 ${cardUrl}` : '');
+  const origin = new URL(req.url).origin;
+  const lines = [formatCallCard(call, worker?.name ?? '')];
+  if (worker) lines.push(`🔗 ${origin}/admin/workers/${encodeURIComponent(worker.phone)}`);
+
+  let buttons: ReturnType<typeof dayOffButtons> | null = null;
   try {
+    if (call.reason === 'day_off_request') {
+      const dates = normalizeRequestedDates(call.reasonDetails.requested_dates, todayISO(COMPANY_TZ));
+      if (!worker) lines.push('⚠️ Звонивший не найден среди работников — оформи выходной вручную.');
+      else if (!dates.length) lines.push('⚠️ Даты не распознаны — уточни у работника.');
+      else {
+        await createCallDayOff(gw, { callId: call.id, phone: worker.phone, dates, reason: String(call.reasonDetails.day_off_reason ?? call.summary) });
+        const shifts = await shiftsOnDates(gw, worker.phone, dates);
+        lines.push(`📅 Выходной: ${datesLine(dates)}`);
+        lines.push(shifts.length ? `Смены в эти дни:\n${shifts.map((s) => '• ' + shiftLine(s)).join('\n')}` : 'Смен в эти дни нет.');
+        buttons = dayOffButtons(call.id);
+      }
+    }
+  } catch (err) {
+    console.error('vapi webhook day-off failed:', err);
+    lines.push('⚠️ Не удалось создать заявку на выходной — оформи вручную.');
+  }
+
+  try {
+    const text = lines.join('\n');
     const group = process.env.TELEGRAM_CALLS_CHAT_ID?.trim();
-    if (group) await sendTelegram(group, text);
-    else await notifyRecipients(gw, workers.filter((w) => w.admin), () => text, { title: 'Звонок', url: cardUrl || '/admin' });
+    if (group && buttons) await sendWithMarkup(group, text, buttons);
+    else await tellManagers(gw, buttons ? `${text}\n➡️ Одобрить: ${origin}/admin/leave` : text, workers);
   } catch (err) {
     console.error('vapi webhook notify failed:', err); // the call is saved; don't make Vapi retry
   }

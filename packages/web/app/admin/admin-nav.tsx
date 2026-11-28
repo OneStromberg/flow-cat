@@ -10,6 +10,7 @@ const TABS = [
   { href: '/admin/payroll', label: 'Payroll', icon: '💰' },
   { href: '/admin/conflicts', label: 'Conflicts', icon: '⚠️' },
   { href: '/admin/leave', label: 'Leave', icon: '🏖' },
+  { href: '/admin/calls', label: 'Calls', icon: '📞' },
   { href: '/admin/broadcast', label: 'Broadcast', icon: '📣' },
   { href: '/admin/reports', label: 'Reports', icon: '📊' },
   { href: '/app/checkin', label: 'My shifts', icon: '🙋' },

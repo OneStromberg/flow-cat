@@ -4,7 +4,8 @@ import { verifyLinkToken } from '../../../../lib/telegram-link';
 import { sendTelegram, answerCallbackQuery } from '../../../../lib/telegram';
 import { notifyRecipients } from '../../../../lib/push';
 import { tf } from '../../../../lib/i18n/strings';
-import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164 } from '@scourage/worklog-core';
+import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances } from '@scourage/worklog-core';
+import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,6 +50,27 @@ export async function POST(req: Request) {
           const tpl = (await listTemplates(gw)).find((t) => t.id === templateId);
           const place = tpl ? (await listPlaces(gw)).find((p) => p.name === tpl.location) : undefined;
           await answerCallbackQuery(cq.id, place?.contact ? `Контакт: ${place.contact}` : 'Контакт не указан', true);
+        } else if (data.startsWith('dayoff_ok:') || data.startsWith('dayoff_no:')) {
+          // Day-off request taken by the AI call secretary; only admins may decide.
+          if (!(worker?.admin || worker?.role === 'manager' || worker?.role === 'admin')) {
+            await answerCallbackQuery(cq.id, 'Только менеджер может это решить', true);
+          } else {
+            const result = await applyCallDayOffDecision(gw, data.slice(data.indexOf(':') + 1), data.startsWith('dayoff_ok:'), worker.name || 'Менеджер');
+            await answerCallbackQuery(cq.id, result);
+          }
+        } else if (data.startsWith('cover:')) {
+          if (!worker) {
+            await answerCallbackQuery(cq.id, 'Номер не привязан к FlowCat', true);
+          } else {
+            const r = await claimCover(gw, data.slice('cover:'.length), worker.phone);
+            if (r.ok) {
+              const inst = (await listInstances(gw, { from: '0000-01-01', to: '9999-12-31' })).find((i) => i.id === r.instanceId);
+              await answerCallbackQuery(cq.id, 'Смена ваша! Спасибо.', true);
+              await tellManagers(gw, `👍 ${worker.name || worker.phone} берёт смену ${inst ? shiftLine(inst) : r.instanceId}`);
+            } else {
+              await answerCallbackQuery(cq.id, r.reason === 'taken' ? 'Смену уже взял кто-то другой' : 'Предложение не найдено', true);
+            }
+          }
         } else {
           await answerCallbackQuery(cq.id, '');
         }
