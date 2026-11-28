@@ -30,3 +30,4 @@ export { LEAVE_TYPES, addLeave, listLeave, setLeaveStatus, isOnLeave, type Leave
 export { savePushSubscription, listPushSubscriptions, listAllPushSubscriptions, hasPushSubscription, deactivatePushSubscription, type PushSub } from './data/push-subscriptions.ts';
 export { hoursByEmployee, hoursByLocation, attendanceExceptions, writeReportTab, filterAttendanceForReport, reportByObject, reportByPerson, reportSummary, type ReportSheet, type ReportRange } from './data/reports.ts';
 export { repairAttendancePhones } from './data/phone-repair.ts';
+export { CALL_REASONS, CALL_REASON_LABEL, callFromVapiReport, saveCall, listCalls, matchWorkerPhone, formatCallCard, cleanPhone, type Call, type CallReason } from './data/calls.ts';
