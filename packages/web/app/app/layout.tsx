@@ -1,3 +1,4 @@
+import { redirect } from 'next/navigation';
 import { WorkerNav } from './worker-nav';
 import { SwrProvider } from './swr-provider';
 import { requireWorker } from '../../lib/session';
@@ -9,6 +10,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const worker = await requireWorker();
+  if (worker?.onboarding) redirect('/onboarding'); // invited worker hasn't finished the in-app steps
   const lang = resolveLang(worker?.lang);
   return (
     <div className="pb-24">

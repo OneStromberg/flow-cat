@@ -10,7 +10,10 @@ type Opt = { value: string; label: string };
 export type ProfileOptions = { cities: Opt[]; transportation: string[]; hebrewLevel: string[]; schedule: string[] };
 type Answers = ProfileData['answers'];
 
-export function ProfileForm({ initial, options, lang }: { initial: Answers; options: ProfileOptions; lang: Lang }) {
+/** `submitLabel` (onboarding): a plain always-visible submit button instead of the floating save bar; `onSaved` runs after a save. */
+export function ProfileForm({ initial, options, lang, submitLabel, onSaved }: {
+  initial: Answers; options: ProfileOptions; lang: Lang; submitLabel?: string; onSaved?: () => void;
+}) {
   const { mutate } = useSWRConfig();
   const [v, setV] = useState<Answers>(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -37,6 +40,7 @@ export function ProfileForm({ initial, options, lang }: { initial: Answers; opti
         setBaseline(v);
         // Keep the cached copy in step without remounting the form (which would hide "Saved").
         mutate('/api/worker/profile', (d?: ProfileData) => d && { ...d, answers: v }, { revalidate: false });
+        onSaved?.();
       } else {
         if (data.errors) setErrors(data.errors);
         setStatus('failed');
@@ -65,7 +69,7 @@ export function ProfileForm({ initial, options, lang }: { initial: Answers; opti
   const cityLabel = new Map(options.cities.map((c) => [c.value, c.label]));
 
   return (
-    <form onSubmit={submit} className={`space-y-4 ${dirty || status === 'saved' ? 'pb-20' : ''}`}>
+    <form onSubmit={submit} className={`space-y-4 ${!submitLabel && (dirty || status === 'saved') ? 'pb-20' : ''}`}>
       <h2 className="text-base font-semibold">{t('profile.about', lang)}</h2>
       {field('city', 'profile.city', select('city', options.cities))}
       {field('contactPhone', 'profile.contactPhone',
@@ -79,7 +83,15 @@ export function ProfileForm({ initial, options, lang }: { initial: Answers; opti
       </>)}
       {field('hebrewLevel', 'profile.hebrewLevel', select('hebrewLevel', enumOpts('hebrewLevel', options.hebrewLevel)))}
       {field('schedule', 'profile.schedule', select('schedule', enumOpts('schedule', options.schedule)))}
-      {(dirty || status === 'saved') && (
+      {submitLabel && (
+        <>
+          <button type="submit" disabled={status === 'busy'} className="block w-full rounded-xl bg-blue-600 px-4 py-4 text-lg font-semibold text-white disabled:opacity-50">
+            {submitLabel}
+          </button>
+          {status === 'failed' && <p className="text-base text-red-600">{t('profile.saveFailed', lang)}</p>}
+        </>
+      )}
+      {!submitLabel && (dirty || status === 'saved') && (
         // Sits just above the bottom menu (WorkerNav, fixed bottom-0).
         <div className="fixed inset-x-0 bottom-[4.5rem] z-20 border-t border-gray-200 bg-white/95 px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)] backdrop-blur">
           <div className="mx-auto flex max-w-md items-center gap-3">
