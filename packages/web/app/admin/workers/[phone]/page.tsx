@@ -2,9 +2,10 @@ import { redirect, notFound } from 'next/navigation';
 import Link from 'next/link';
 import { requireManagerOrAdmin } from '../../../../lib/session';
 import { getRequestGateway } from '../../../../lib/sheets';
-import { findWorker, todayISO, loadActivePlaces, CITIES, GENDER, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, PAY_STRUCTURE } from '@scourage/worklog-core';
+import { findWorker, listCalls, todayISO, loadActivePlaces, CITIES, GENDER, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, PAY_STRUCTURE } from '@scourage/worklog-core';
 import { WorkerCard } from './worker-card';
 import { ApproveHours } from './approve-hours';
+import { CallItem } from '../../calls/call-item';
 import { COMPANY_TZ } from '../../../../lib/sheets';
 
 export const runtime = 'nodejs';
@@ -20,7 +21,8 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
   const worker = await findWorker(gw, phone);
   if (!worker) notFound();
 
-  const places = await loadActivePlaces(gw);
+  const [places, allCalls] = await Promise.all([loadActivePlaces(gw), listCalls(gw)]);
+  const calls = allCalls.filter((c) => c.workerPhone === worker.phone);
   const cities = CITIES.map((c) => c.value);
 
   return (
@@ -54,6 +56,18 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
         }}
         isAdmin={isAdmin}
       />
+
+      <section className="mt-8">
+        <h2 className="text-lg font-semibold text-gray-900 mb-3">📞 Calls ({calls.length})</h2>
+        {calls.length === 0 ? (
+          <p className="text-sm text-gray-500">No calls from this worker yet.</p>
+        ) : (
+          <ul className="space-y-3">
+            {calls.slice(0, 10).map((c) => <CallItem key={c.id} c={c} />)}
+          </ul>
+        )}
+        {calls.length > 10 && <Link href="/admin/calls" className="mt-2 block text-sm underline">All calls ›</Link>}
+      </section>
     </main>
   );
 }

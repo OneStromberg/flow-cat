@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { sendWithMarkup } from '../../../../lib/telegram';
+import { loadCallerContext } from '../../../../lib/caller-context';
 import { tellManagers, dayOffButtons, datesLine, shiftLine } from '../../../../lib/call-day-off';
 import {
   callFromVapiReport, saveCall, listWorkers, matchWorkerPhone, formatCallCard,
@@ -26,6 +27,7 @@ export async function POST(req: Request) {
   }
   const body = await req.json().catch(() => null);
   const m = body?.message;
+  if (m?.type === 'assistant-request') return assistantRequest(m);
   if (m?.type !== 'end-of-call-report') return Response.json({ ok: true, ignored: m?.type ?? null });
 
   const call = callFromVapiReport(m);
@@ -71,4 +73,24 @@ export async function POST(req: Request) {
     console.error('vapi webhook notify failed:', err); // the call is saved; don't make Vapi retry
   }
   return Response.json({ ok: true, id: call.id, notified: true });
+}
+
+/**
+ * Incoming call: Vapi asks which assistant to use (the phone number has no assistant, only this server).
+ * Vapi drops the call if we don't answer within 7.5 s, so the database lookup gets 4 s and otherwise
+ * Ester just answers without caller context.
+ */
+async function assistantRequest(m: any): Promise<Response> {
+  const assistantId = process.env.VAPI_ASSISTANT_ID?.trim();
+  if (!assistantId) return Response.json({ error: 'VAPI_ASSISTANT_ID not set' }, { status: 500 });
+  const timeout = new Promise<null>((r) => setTimeout(() => r(null), 4000));
+  const ctx = await Promise.race([
+    loadCallerContext(getGateway(), String(m.call?.customer?.number ?? ''), COMPANY_TZ).catch((err) => {
+      console.error('vapi caller context failed:', err);
+      return null;
+    }),
+    timeout,
+  ]);
+  if (!ctx) return Response.json({ assistantId });
+  return Response.json({ assistantId, assistantOverrides: { variableValues: ctx } });
 }
