@@ -98,9 +98,11 @@ export async function findWorkerByToken(gateway: SheetsGateway, token: string): 
   return row ? buildWorker(gateway, row) : null;
 }
 
-/** Teudat zeut / passport as typed: drop spaces, dashes and dots, ignore letter case. */
+/** Teudat zeut / passport as typed: drop spaces, dashes and dots, ignore letter case and leading zeros. */
 export function normalizeTz(s: string): string {
-  return (s ?? '').replace(/[\s\-.]/g, '').toUpperCase();
+  const v = (s ?? '').replace(/[\s\-.]/g, '').toUpperCase();
+  // A numeric ID often loses its leading zero (typed short, or a spreadsheet ate it): compare without it.
+  return /^\d+$/.test(v) ? v.replace(/^0+/, '') : v;
 }
 
 export async function authenticateWorker(

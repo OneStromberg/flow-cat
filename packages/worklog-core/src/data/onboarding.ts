@@ -45,6 +45,15 @@ export async function createInvite(
 ): Promise<{ ok: true; code: string; created: boolean } | { ok: false; reason: 'invalid_phone' | 'already_worker' }> {
   const phone = normalizePhone(input.phone);
   if (!/^\d{9,15}$/.test(phone)) return { ok: false, reason: 'invalid_phone' };
+  // Two managers (or a Telegram retry) pressing at once must not append two rows for one phone.
+  if (!(await gw.tryClaim(`invite|${phone}`, 60_000))) {
+    for (let i = 0; i < 20; i++) {
+      const w = (await listWorkers(gw)).find((x) => x.phone === phone);
+      if (w && !w.onboarding) return { ok: false, reason: 'already_worker' };
+      if (w?.inviteCode) return { ok: true, code: w.inviteCode, created: false };
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
   const workers = await listWorkers(gw);
   const existing = workers.find((w) => w.phone === phone);
   if (existing && !existing.onboarding) return { ok: false, reason: 'already_worker' };
@@ -80,9 +89,9 @@ export async function setInvitePassword(
   const w = await findWorkerByInviteCode(gw, code);
   if (!w) return { ok: false, reason: 'not_found' };
   if (w.teudatZeut) return { ok: false, reason: 'already_set' };
+  // Israeli ID (up to 9 digits) or a foreign passport number; length checked as typed, before zeros are dropped.
+  if (!/^[A-Z0-9]{5,12}$/.test(teudatZeut.replace(/[\s\-.]/g, '').toUpperCase())) return { ok: false, reason: 'invalid' };
   const tz = normalizeTz(teudatZeut);
-  // Israeli ID (up to 9 digits) or a foreign passport number.
-  if (!/^[A-Z0-9]{5,12}$/.test(tz)) return { ok: false, reason: 'invalid' };
   await updateCells(gw, w.phone, { teudat_zeut: tz, onboarding: 'password' });
   return { ok: true, phone: w.phone };
 }

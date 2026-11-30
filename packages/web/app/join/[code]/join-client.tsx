@@ -92,7 +92,6 @@ function PasswordStep({ code, lang, name, onDone }: { code: string; lang: Lang; 
 function InstallStep({ lang, dev }: { lang: Lang; dev: boolean }) {
   const [platform, setPlatform] = useState<InstallPlatform | null>(null);
   const [inApp, setInApp] = useState(false);
-  const [copied, setCopied] = useState(false);
   const installed = useSyncExternalStore(subscribe, getInstalled, getServerSnapshot);
   const promptAvailable = useSyncExternalStore(subscribe, hasPrompt, getServerSnapshot);
 
@@ -119,20 +118,19 @@ function InstallStep({ lang, dev }: { lang: Lang; dev: boolean }) {
       {inApp ? (
         <>
           <p className="rounded-xl bg-amber-50 p-4 text-lg">{t('join.installInApp', lang)}</p>
-          <button
-            type="button"
-            className={BTN_MAIN}
-            onClick={() => navigator.clipboard?.writeText(location.href.split('?')[0]).then(() => setCopied(true))}
-          >
-            {copied ? t('join.copied', lang) : t('join.copyLink', lang)}
-          </button>
+          <CopyLink lang={lang} />
         </>
       ) : platform === 'ios' ? (
+        <>
         <ol className="space-y-4 text-lg">
           <li>1️⃣ {t('install.iosStep1', lang)} <span aria-hidden>⬆️</span></li>
           <li>2️⃣ {t('install.iosStep2', lang)} <span aria-hidden>➕</span></li>
           <li>3️⃣ {t('install.iosStep3', lang)}</li>
         </ol>
+        {/* Telegram / WhatsApp on iPhone open links in a view with a plain Safari user agent and no "Add to Home Screen". */}
+        <p className="text-lg text-gray-700">{t('join.iosNoA2hs', lang)}</p>
+        <CopyLink lang={lang} />
+        </>
       ) : (
         <>
           {promptAvailable && (
@@ -146,6 +144,20 @@ function InstallStep({ lang, dev }: { lang: Lang; dev: boolean }) {
       )}
       <p className="rounded-xl bg-blue-50 p-4 text-lg">{t('join.afterInstall', lang)}</p>
       {dev && <a href="/login" className="block text-center text-sm text-gray-400 underline">{t('join.devContinue', lang)}</a>}
+    </div>
+  );
+}
+
+/** Copy button plus the link as selectable text: clipboard often fails inside in-app browsers. */
+function CopyLink({ lang }: { lang: Lang }) {
+  const [copied, setCopied] = useState(false);
+  const link = typeof location === 'undefined' ? '' : location.href.split('?')[0];
+  return (
+    <div className="space-y-2">
+      <button type="button" className={BTN_MAIN} onClick={() => navigator.clipboard?.writeText(link).then(() => setCopied(true), () => {})}>
+        {copied ? t('join.copied', lang) : t('join.copyLink', lang)}
+      </button>
+      <p className="select-all break-all rounded-xl border border-gray-200 bg-white p-3 font-mono text-base">{link}</p>
     </div>
   );
 }

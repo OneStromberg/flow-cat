@@ -205,8 +205,9 @@ export async function updateWorker(
   const errors: Record<string, string> = {};
 
   // An invited worker sets their own teudat zeut through the invitation link; until then it may stay empty.
+  // Once set it can't be cleared, or the old link could set a new password.
   const onboarding = (rows[i][header.indexOf('onboarding')] ?? '').trim();
-  if (!input.teudatZeut.trim() && !onboarding) errors.teudatZeut = 'Required';
+  if (!input.teudatZeut.trim() && onboarding !== 'invited') errors.teudatZeut = 'Required';
   if (!input.name.trim()) errors.name = 'Required';
   if (input.age.trim() && !Number.isFinite(Number(input.age))) errors.age = 'Must be a number';
   if (!inEnum(input.transportation, TRANSPORTATION)) errors.transportation = 'Invalid';

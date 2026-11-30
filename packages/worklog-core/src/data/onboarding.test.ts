@@ -14,7 +14,44 @@ const editInput = {
   payType: '', payAmount: '', schedule: '', gender: '', payStructure: '', payRate: '', active: true, admin: false, role: '',
 };
 
-test('normalizeTz keeps digits only', () => assert.equal(normalizeTz(' 12-345 678 '), '12345678'));
+test('normalizeTz drops spaces/dashes, uppercases passports, ignores leading zeros of numeric IDs', () => {
+  assert.equal(normalizeTz(' 12-345 678 '), '12345678');
+  assert.equal(normalizeTz('ab 12-34'), 'AB1234');
+  assert.equal(normalizeTz('012345678'), normalizeTz('12345678'));
+});
+
+test('login matches when the leading zero was dropped on either side', async () => {
+  const g = gw();
+  const inv = await createInvite(g, { phone: '0500000077', name: 'Moshe' });
+  await setInvitePassword(g, inv.ok ? inv.code : '', '12345678');
+  assert.equal((await authenticateWorker(g, '0500000077', '012345678'))?.phone, '972500000077');
+});
+
+test('an ID with several leading zeros is still accepted', async () => {
+  const g = gw();
+  const inv = await createInvite(g, { phone: '0500000077', name: 'Moshe' });
+  assert.equal((await setInvitePassword(g, inv.ok ? inv.code : '', '000000018')).ok, true);
+  assert.equal((await authenticateWorker(g, '0500000077', '000000018'))?.phone, '972500000077');
+});
+
+test('two invites for the same phone at once create one row', async () => {
+  const g = gw();
+  const [a, b] = await Promise.all([
+    createInvite(g, { phone: '0500000077', name: 'A' }),
+    createInvite(g, { phone: '0500000077', name: 'A' }),
+  ]);
+  const rows = (await g.readTab('Workers')).slice(1).filter((r) => r[0] === '972500000077');
+  assert.equal(rows.length, 1);
+  assert.ok(a.ok && b.ok);
+});
+
+test('updateWorker: empty teudat zeut is refused once the worker has set one', async () => {
+  const g = gw();
+  const inv = await createInvite(g, { phone: '0500000077', name: 'Moshe' });
+  await setInvitePassword(g, inv.ok ? inv.code : '', '12345678');
+  const r = await updateWorker(g, '0500000077', editInput);
+  assert.ok(!r.ok && r.errors.teudatZeut);
+});
 
 test('createInvite adds a not-onboarded worker with an 8-char code', async () => {
   const g = gw();
