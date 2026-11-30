@@ -29,6 +29,9 @@ export interface Worker {
   workCities?: string[];
   /** Manager approved this worker's hours up to and including this date (YYYY-MM-DD); those hours are locked. */
   hoursApprovedUntil?: string;
+  /** '' = done (every pre-invitation worker); otherwise the onboarding step reached. */
+  onboarding: '' | 'invited' | 'password' | 'profile_done';
+  inviteCode: string;
 }
 
 /** Pure: build a Worker from a sheet row, filtering places against a pre-loaded master list. */
@@ -68,6 +71,9 @@ export function parseWorker(row: Record<string, string>, master: string[]): Work
     lang: (row.lang ?? '').trim(),
     contactPhone: (row.contact_phone ?? '').trim(),
     hoursApprovedUntil: (row.hours_approved_until ?? '').trim(),
+    onboarding: (['invited', 'password', 'profile_done'].includes((row.onboarding ?? '').trim())
+      ? (row.onboarding ?? '').trim() : '') as Worker['onboarding'],
+    inviteCode: (row.invite_code ?? '').trim().toLowerCase(),
     workCities: (row.work_cities ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }
@@ -92,6 +98,11 @@ export async function findWorkerByToken(gateway: SheetsGateway, token: string): 
   return row ? buildWorker(gateway, row) : null;
 }
 
+/** Teudat zeut / passport as typed: drop spaces, dashes and dots, ignore letter case. */
+export function normalizeTz(s: string): string {
+  return (s ?? '').replace(/[\s\-.]/g, '').toUpperCase();
+}
+
 export async function authenticateWorker(
   gateway: SheetsGateway,
   phone: string,
@@ -99,7 +110,7 @@ export async function authenticateWorker(
 ): Promise<Worker | null> {
   const worker = await findWorker(gateway, phone);
   if (!worker || !worker.active) return null;
-  if (worker.teudatZeut === '' || worker.teudatZeut !== teudatZeut.trim()) return null;
+  if (worker.teudatZeut === '' || normalizeTz(worker.teudatZeut) !== normalizeTz(teudatZeut)) return null;
   return worker;
 }
 

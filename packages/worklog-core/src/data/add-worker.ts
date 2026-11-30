@@ -37,6 +37,7 @@ const WORKERS_COLUMNS = [
   'phone', 'name', 'greeting', 'places', 'active', 'token', 'teudat_zeut',
   'admin', 'city', 'age', 'birthdate', 'transportation', 'hebrew_level', 'pay_type', 'pay_amount', 'schedule', 'gender',
   'pay_structure', 'pay_rate', 'telegram_chat_id', 'lang', 'role', 'contact_phone', 'work_cities', 'hours_approved_until',
+  'onboarding', 'invite_code',
 ];
 
 function inEnum(val: string, list: readonly { value: string }[]): boolean {
@@ -203,7 +204,9 @@ export async function updateWorker(
 
   const errors: Record<string, string> = {};
 
-  if (!input.teudatZeut.trim()) errors.teudatZeut = 'Required';
+  // An invited worker sets their own teudat zeut through the invitation link; until then it may stay empty.
+  const onboarding = (rows[i][header.indexOf('onboarding')] ?? '').trim();
+  if (!input.teudatZeut.trim() && !onboarding) errors.teudatZeut = 'Required';
   if (!input.name.trim()) errors.name = 'Required';
   if (input.age.trim() && !Number.isFinite(Number(input.age))) errors.age = 'Must be a number';
   if (!inEnum(input.transportation, TRANSPORTATION)) errors.transportation = 'Invalid';
@@ -257,6 +260,8 @@ export async function updateWorker(
     telegram_chat_id: get('telegram_chat_id'),
     lang: get('lang'),
     hours_approved_until: get('hours_approved_until'),
+    onboarding: get('onboarding'),
+    invite_code: get('invite_code'),
     // undefined = caller doesn't edit these; keep what the worker entered
     contact_phone: input.contactPhone === undefined ? get('contact_phone') : normalizePhone(input.contactPhone),
     work_cities: input.workCities === undefined ? get('work_cities') : input.workCities.join(', '),
