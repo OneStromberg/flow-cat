@@ -164,21 +164,36 @@ function CopyLink({ lang }: { lang: Lang }) {
 
 function Help({ code, lang, managerPhone, canTell, step }: { code: string; lang: Lang; managerPhone: string; canTell: boolean; step: State }) {
   const [sent, setSent] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState('');
+  // Unknown link: we don't know who this is, so ask for a phone number to call back.
+  const needPhone = !canTell;
+  async function send() {
+    if (needPhone && phone.replace(/\D/g, '').length < 9) return setError(t('join.phoneNeeded', lang));
+    setError('');
+    await fetch(`/api/join/${encodeURIComponent(code)}/help`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, phone }),
+    }).catch(() => null);
+    setSent(true);
+  }
   return (
     <div className="space-y-3 border-t border-gray-200 pt-6">
-      {canTell && (sent ? (
+      {sent ? (
         <p className="rounded-xl bg-green-50 p-4 text-lg text-green-800">{t('join.helpSent', lang)}</p>
       ) : (
-        <button
-          type="button"
-          className={BTN_SOFT}
-          onClick={() => fetch(`/api/join/${encodeURIComponent(code)}/help`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step }),
-          }).then(() => setSent(true), () => setSent(true))}
-        >
-          {t('join.help', lang)}
-        </button>
-      ))}
+        <>
+          {needPhone && (
+            <label className="block">
+              <span className="text-lg font-semibold">{t('join.yourPhone', lang)}</span>
+              <input className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-4 text-2xl" type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            </label>
+          )}
+          {error && <p className="rounded-xl bg-red-50 p-4 text-lg text-red-800">{error}</p>}
+          <button type="button" className={BTN_SOFT} onClick={() => void send()}>
+            {t(needPhone ? 'join.sendToManager' : 'join.help', lang)}
+          </button>
+        </>
+      )}
       {managerPhone && <a href={`tel:${managerPhone}`} className={BTN_SOFT}>📞 {t('join.call', lang)}</a>}
     </div>
   );

@@ -1,6 +1,6 @@
 import { getGateway } from '../../../../../lib/sheets';
 import { tellManagers } from '../../../../../lib/tell-managers';
-import { findWorkerByInviteCode, listWorkers, toE164 } from '@scourage/worklog-core';
+import { findWorkerByInviteCode, listWorkers, toE164, normalizePhone } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,7 +13,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   const body = await req.json().catch(() => null);
   const gw = getGateway();
   const w = await findWorkerByInviteCode(gw, code);
-  if (!w) return Response.json({ error: 'not found' }, { status: 404 });
+  if (!w) {
+    // Broken/old link: the person left a phone number to be called back.
+    const phone = normalizePhone(typeof body?.phone === 'string' ? body.phone : '');
+    if (!/^\d{9,15}$/.test(phone)) return Response.json({ error: 'phone required' }, { status: 400 });
+    if (await gw.tryClaim(`joinhelp|bad|${phone}`, 10 * 60_000)) {
+      await tellManagers(gw, (await listWorkers(gw)).filter((x) => x.admin), () =>
+        `🆘 Кто-то открыл неработающую ссылку-приглашение (${code.slice(0, 12)}). Просит перезвонить: ${toE164(phone)}`);
+    }
+    return Response.json({ ok: true });
+  }
   if (!(await gw.tryClaim(`joinhelp|${w.inviteCode}`, 10 * 60_000))) return Response.json({ ok: true, repeat: true });
   const step = STEP[String(body?.step ?? '')] ?? 'регистрация';
   await tellManagers(gw, (await listWorkers(gw)).filter((x) => x.admin), () =>
