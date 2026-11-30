@@ -30,8 +30,8 @@ export interface Worker {
   /** Manager approved this worker's hours up to and including this date (YYYY-MM-DD); those hours are locked. */
   hoursApprovedUntil?: string;
   /** '' = done (every pre-invitation worker); otherwise the onboarding step reached. */
-  onboarding: '' | 'invited' | 'password' | 'profile_done';
-  inviteCode: string;
+  onboarding?: '' | 'invited' | 'password' | 'profile_done';
+  inviteCode?: string;
 }
 
 /** Pure: build a Worker from a sheet row, filtering places against a pre-loaded master list. */

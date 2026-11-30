@@ -82,7 +82,10 @@ export async function POST(req: Request) {
   const unknownPhone = !worker && (call.callbackNumber || call.callerId);
   if (unknownPhone && !buttons) {
     const q = new URLSearchParams({ phone: unknownPhone, ...(call.callerName ? { name: call.callerName } : {}) });
-    buttons = { inline_keyboard: [[{ text: '➕ Добавить работника', url: `${origin}/admin/add?${q}` }]] };
+    buttons = { inline_keyboard: [[
+      { text: '✍️ Добавить вручную', url: `${origin}/admin/add?${q}` },
+      { text: '📨 Пригласить', callback_data: `invite:${call.id}` }, // handled in api/telegram/webhook
+    ]] };
   }
 
   try {
@@ -90,7 +93,7 @@ export async function POST(req: Request) {
     const group = process.env.TELEGRAM_CALLS_CHAT_ID?.trim();
     if (group && buttons) await sendWithMarkup(group, text, buttons);
     else {
-      const link = buttons?.inline_keyboard[0][0].url ? `\n➕ Добавить: ${buttons.inline_keyboard[0][0].url}` : buttons ? `\n➡️ Одобрить: ${origin}/admin/leave` : '';
+      const link = buttons?.inline_keyboard[0][0].url ? `\n✍️ Добавить: ${buttons.inline_keyboard[0][0].url}` : buttons ? `\n➡️ Одобрить: ${origin}/admin/leave` : '';
       await tellManagers(gw, text + link, workers);
     }
   } catch (err) {

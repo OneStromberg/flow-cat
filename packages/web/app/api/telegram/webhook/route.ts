@@ -4,7 +4,7 @@ import { verifyLinkToken } from '../../../../lib/telegram-link';
 import { sendTelegram, answerCallbackQuery } from '../../../../lib/telegram';
 import { notifyRecipients, notifyPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
-import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances } from '@scourage/worklog-core';
+import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite } from '@scourage/worklog-core';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
 
 export const runtime = 'nodejs';
@@ -57,6 +57,22 @@ export async function POST(req: Request) {
           } else {
             const result = await applyCallDayOffDecision(gw, data.slice(data.indexOf(':') + 1), data.startsWith('dayoff_ok:'), worker.name || 'Менеджер');
             await answerCallbackQuery(cq.id, result);
+          }
+        } else if (data.startsWith('invite:')) {
+          // Unknown caller's call card: create an onboarding invitation and post its link here.
+          if (!(worker?.admin || worker?.role === 'manager' || worker?.role === 'admin')) {
+            await answerCallbackQuery(cq.id, 'Только менеджер может пригласить', true);
+          } else {
+            const call = (await listCalls(gw)).find((c) => c.id === data.slice('invite:'.length));
+            const phone = call?.callbackNumber || call?.callerId || '';
+            const r = call ? await createInvite(gw, { phone, name: call.callerName }) : { ok: false as const, reason: 'invalid_phone' as const };
+            if (!r.ok) {
+              await answerCallbackQuery(cq.id, r.reason === 'already_worker' ? 'Уже в базе работников' : 'Нет номера телефона у звонка', true);
+            } else {
+              const link = `${new URL(req.url).origin}/join/${r.code}`;
+              await tellManagers(gw, `📨 Приглашение для ${call?.callerName || phone} (${toE164(phone)}):\n${link}\nПерешлите эту ссылку работнику.`);
+              await answerCallbackQuery(cq.id, r.created ? 'Приглашение создано' : 'Приглашение уже было — ссылка в группе');
+            }
           }
         } else if (data.startsWith('remind:')) {
           // Missed check-in alert: a manager pushes a reminder to the late worker.

@@ -95,5 +95,5 @@ export async function setOnboardingStep(
 ): Promise<boolean> {
   if (!(await findWorker(gw, phone))) return false;
   const name = opts?.name?.trim();
-  return updateCells(gw, phone, { onboarding: step, ...(name ? { name } : {}) });
+  return updateCells(gw, phone, { onboarding: step ?? '', ...(name ? { name } : {}) });
 }
