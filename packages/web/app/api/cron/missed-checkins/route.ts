@@ -89,7 +89,7 @@ export async function GET(req: Request) {
           ) + (usedApp.has(m.employeePhone) ? '' : `\n   ${tf('alert.neverUsedApp', lang, {})}`)),
         ].join('\n'));
         return `${tf('alert.missedGroupHeader', lang, {})} (${adminDue.length})\n\n${blocks.join('\n\n')}`;
-      }, { url: '/admin/attendance' });
+      }, { url: '/admin/attendance', replyMarkup: remindButtons(adminDue, phoneToName) });
 
       await recordAlerts(gw, adminDue); // audit trail
     }
@@ -106,4 +106,14 @@ export async function GET(req: Request) {
     }
     return Response.json({ error: 'detection failed' }, { status: 500 });
   }
+}
+
+/** "🔔 Name" per late worker (2 per row): a manager's tap pushes a check-in reminder (telegram webhook, remind:). */
+function remindButtons(events: Array<{ type: string; employeePhone: string }>, names: Map<string, string>) {
+  const phones = [...new Set(events.filter((m) => m.type === 'in').map((m) => m.employeePhone))];
+  if (!phones.length) return undefined;
+  const buttons = phones.map((p) => ({ text: `🔔 ${(names.get(p) || p).split(' ')[0]}`, callback_data: `remind:${p}` }));
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+  return { inline_keyboard: rows };
 }

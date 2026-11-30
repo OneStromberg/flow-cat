@@ -2,8 +2,8 @@ import { getGateway } from '../../../../lib/sheets';
 import { getSigningKey } from '../../../../lib/session';
 import { verifyLinkToken } from '../../../../lib/telegram-link';
 import { sendTelegram, answerCallbackQuery } from '../../../../lib/telegram';
-import { notifyRecipients } from '../../../../lib/push';
-import { tf } from '../../../../lib/i18n/strings';
+import { notifyRecipients, notifyPhone } from '../../../../lib/push';
+import { tf, resolveLang } from '../../../../lib/i18n/strings';
 import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances } from '@scourage/worklog-core';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
 
@@ -57,6 +57,22 @@ export async function POST(req: Request) {
           } else {
             const result = await applyCallDayOffDecision(gw, data.slice(data.indexOf(':') + 1), data.startsWith('dayoff_ok:'), worker.name || 'Менеджер');
             await answerCallbackQuery(cq.id, result);
+          }
+        } else if (data.startsWith('remind:')) {
+          // Missed check-in alert: a manager pushes a reminder to the late worker.
+          if (!(worker?.admin || worker?.role === 'manager' || worker?.role === 'admin')) {
+            await answerCallbackQuery(cq.id, 'Только менеджер может отправить напоминание', true);
+          } else {
+            const target = await findWorker(gw, data.slice('remind:'.length));
+            const via = target
+              ? await notifyPhone(gw, target, tf('alert.workerRemind', resolveLang(target.lang), {}), { url: '/app/checkin' })
+              : 'none';
+            const who = target?.name || data.slice('remind:'.length);
+            await answerCallbackQuery(
+              cq.id,
+              via === 'none' ? `У ${who} нет уведомлений — позвоните: ${toE164(target?.phone ?? '')}` : `🔔 Напоминание отправлено: ${who}`,
+              via === 'none',
+            );
           }
         } else if (data.startsWith('cover:')) {
           if (!worker) {

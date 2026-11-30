@@ -1,7 +1,7 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import type { Worker } from '@scourage/worklog-core';
 import { notifyRecipients } from './push';
-import { sendTelegram } from './telegram';
+import { sendTelegram, sendWithMarkup } from './telegram';
 import type { Lang } from './i18n/strings';
 
 /** Hebrew names/places make Telegram flip a line right-to-left; a leading LRM keeps every line left-aligned. */
@@ -18,9 +18,10 @@ export async function tellManagers(
   gw: SheetsGateway,
   admins: Worker[],
   build: (lang: Lang) => string,
-  opts?: { url?: string },
+  opts?: { url?: string; replyMarkup?: unknown },
 ): Promise<void> {
   const group = process.env.TELEGRAM_CALLS_CHAT_ID?.trim();
-  if (group) await sendTelegram(group, ltr(build('ru')));
+  if (group && opts?.replyMarkup) await sendWithMarkup(group, ltr(build('ru')), opts.replyMarkup);
+  else if (group) await sendTelegram(group, ltr(build('ru')));
   else await notifyRecipients(gw, admins, build, opts);
 }
