@@ -2,6 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { sendWithMarkup } from '../../../../lib/telegram';
 import { loadCallerContext } from '../../../../lib/caller-context';
+import { loadHoursData } from '../../../../lib/data/worker-hours';
+import { fmtHours } from '../../../../lib/i18n/strings';
 import { tellManagers, dayOffButtons, datesLine, shiftLine } from '../../../../lib/call-day-off';
 import {
   callFromVapiReport, saveCall, listWorkers, matchWorkerPhone, formatCallCard,
@@ -43,7 +45,17 @@ export async function POST(req: Request) {
   const worker = workers.find((w) => w.phone === call.workerPhone);
   const origin = new URL(req.url).origin;
   const lines = [formatCallCard(call, worker?.name ?? '')];
-  if (worker) lines.push(`🔗 ${origin}/admin/workers/${encodeURIComponent(worker.phone)}`);
+  if (worker) {
+    try {
+      const [ctx, hours] = await Promise.all([loadCallerContext(gw, worker.phone, COMPANY_TZ), loadHoursData(gw, worker)]);
+      lines.push(`🟢 Сейчас: ${ctx.current_shift || 'нет смены'}`);
+      lines.push(`➡️ Следующая: ${ctx.next_shift || 'нет в ближайшие 30 дней'}`);
+      lines.push(`⏱ Часы: текущий цикл ${fmtHours(hours.openHours, 'ru')}, всего ${fmtHours(hours.openHours + hours.lockedHours, 'ru')}`);
+    } catch (err) {
+      console.error('vapi webhook worker summary failed:', err); // the card still goes out without it
+    }
+    lines.push(`🔗 ${origin}/admin/workers/${encodeURIComponent(worker.phone)}`);
+  }
 
   let buttons: ReturnType<typeof dayOffButtons> | null = null;
   try {

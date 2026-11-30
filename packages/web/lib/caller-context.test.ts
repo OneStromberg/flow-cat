@@ -31,10 +31,10 @@ test('splits current / future / past shifts and lists their places without rates
     tz,
   });
   assert.equal(c.caller_known, 'yes');
-  assert.match(c.current_shift, /2026-11-30 08:00–16:00, Ayalon/);
-  assert.match(c.next_shift, /^Tue 2026-12-01 07:00/);
-  assert.deepEqual(c.future_shifts.split('\n').map((l) => l.split(' ')[1]), ['2026-12-01', '2026-12-02']);
-  assert.match(c.past_shifts, /2026-11-29 20:00–06:00/);
+  assert.match(c.current_shift, /30.11.2026 08:00–16:00, Ayalon/);
+  assert.match(c.next_shift, /^Вт 01.12.2026 07:00/);
+  assert.deepEqual(c.future_shifts.split('\n').map((l) => l.split(' ')[1]), ['01.12.2026', '02.12.2026']);
+  assert.match(c.past_shifts, /29.11.2026 20:00–06:00/);
   assert.match(c.places, /Azrieli — адрес: Derech Menachem Begin 132 — контакт на объекте: 03-1234567/);
   assert.match(c.places, /Ayalon/);
   assert.doesNotMatch(c.places, /Other|99|internal/);

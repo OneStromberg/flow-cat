@@ -24,8 +24,10 @@ const EMPTY: CallerContext = {
   caller_known: 'no', caller_name: '', current_shift: '', next_shift: '', future_shifts: '', past_shifts: '', places: '', recent_calls: '',
 };
 
-const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const line = (i: ShiftInstance) => `${WD[new Date(i.date + 'T12:00:00Z').getUTCDay()]} ${i.date} ${i.start}–${i.end}, ${i.location}`;
+const WD = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+// "Пн 30.11.2026 23:00–06:00, Place": read by Ester and shown in the Telegram card.
+const line = (i: ShiftInstance) =>
+  `${WD[new Date(i.date + 'T12:00:00Z').getUTCDay()]} ${i.date.split('-').reverse().join('.')} ${i.start}–${i.end}, ${i.location}`;
 
 export function buildCallerContext(input: {
   worker: Worker | undefined;
