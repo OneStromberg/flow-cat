@@ -6,11 +6,14 @@ import { LangSwitcher } from '../lang-switcher';
 import { t, DEFAULT_LANG, type Lang } from '../../../lib/i18n/strings';
 import type { ProfileData } from '../../../lib/data/worker-profile';
 import { swrFetcher } from '../../../lib/swr-fetcher';
+import { useHydrated } from '../../../lib/swr-session-cache';
+import { ProfileForm, type ProfileOptions } from './profile-form';
 
-export function ProfileClient({ lang = DEFAULT_LANG }: { lang?: Lang }) {
+export function ProfileClient({ lang = DEFAULT_LANG, options }: { lang?: Lang; options: ProfileOptions }) {
   const { data } = useSWR<ProfileData>('/api/worker/profile', swrFetcher);
+  const hydrated = useHydrated();
 
-  if (!data) {
+  if (!data || !hydrated) {
     return (
       <main className="mx-auto max-w-md p-5" aria-busy="true" aria-live="polite">
         <div className="animate-pulse space-y-4">
@@ -35,7 +38,7 @@ export function ProfileClient({ lang = DEFAULT_LANG }: { lang?: Lang }) {
           </div>
         </div>
         {data.telegramLinked ? (
-          <p className="text-sm text-green-700">Telegram connected ✓</p>
+          <p className="text-sm text-green-700">{t('profile.tgConnected', lang)}</p>
         ) : data.telegramConnectUrl ? (
           <a
             href={data.telegramConnectUrl}
@@ -43,12 +46,17 @@ export function ProfileClient({ lang = DEFAULT_LANG }: { lang?: Lang }) {
             rel="noopener noreferrer"
             className="inline-block rounded-lg bg-sky-600 px-3 py-2 text-sm text-white"
           >
-            Connect Telegram
+            {t('profile.tgConnect', lang)}
           </a>
         ) : (
-          <p className="text-sm text-gray-400">Telegram not configured.</p>
+          <p className="text-sm text-gray-400">{t('profile.tgNone', lang)}</p>
         )}
-        <LogoutButton />
+      </div>
+      <div className="mt-8 border-t border-gray-200 pt-6">
+        {data.answers && <ProfileForm initial={data.answers} options={options} lang={lang} />}
+      </div>
+      <div className="mt-8">
+        <LogoutButton lang={lang} />
       </div>
     </main>
   );

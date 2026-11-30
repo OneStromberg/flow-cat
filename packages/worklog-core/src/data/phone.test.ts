@@ -24,6 +24,12 @@ test('canonicalizes Israeli numbers to 972…', () => {
   assert.equal(normalizePhone('15551230000'), '15551230000'); // non-0-leading untouched
 });
 
+test('login formats: +972 / 972 / 0 / nothing in front are all the same number', () => {
+  for (const s of ['+972559459844', '972559459844', '0559459844', '055-945-9844', '+9720559459844', '559459844', '+972 55 945 9844']) {
+    assert.equal(normalizePhone(s), '972559459844', s);
+  }
+});
+
 test('toE164 prepends + so Telegram auto-links', () => {
   assert.equal(toE164(normalizePhone('050-123-4567')), '+972501234567');
   assert.equal(toE164('972501234567'), '+972501234567');

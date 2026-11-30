@@ -25,6 +25,10 @@ export interface Worker {
   payRate?: string;
   lang?: string;
   role?: string;
+  contactPhone?: string;
+  workCities?: string[];
+  /** Manager approved this worker's hours up to and including this date (YYYY-MM-DD); those hours are locked. */
+  hoursApprovedUntil?: string;
 }
 
 /** Pure: build a Worker from a sheet row, filtering places against a pre-loaded master list. */
@@ -62,6 +66,9 @@ export function parseWorker(row: Record<string, string>, master: string[]): Work
     payStructure: (row.pay_structure ?? '').trim(),
     payRate: (row.pay_rate ?? '').trim(),
     lang: (row.lang ?? '').trim(),
+    contactPhone: (row.contact_phone ?? '').trim(),
+    hoursApprovedUntil: (row.hours_approved_until ?? '').trim(),
+    workCities: (row.work_cities ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }
 
@@ -171,4 +178,11 @@ export async function linkTelegramChat(gateway: SheetsGateway, phone: string, ch
   row[tgi] = chatId;
   await gateway.updateRow('Workers', i + 1, row);
   return true;
+}
+
+/** Hours on `date` are locked: the manager approved (and pays) this worker's hours up to that day. */
+export function hoursApproved(date: string | undefined, worker: { hoursApprovedUntil?: string }): boolean {
+  const d = (date ?? '').trim();
+  const until = (worker.hoursApprovedUntil ?? '').trim();
+  return !!d && !!until && d <= until;
 }

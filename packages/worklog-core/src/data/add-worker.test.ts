@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { addWorker, updateWorker, setWorkerPhone, setWorkerLang } from './add-worker.ts';
+import { addWorker, updateWorker, setWorkerPhone, setWorkerLang, updateWorkerProfile } from './add-worker.ts';
 import { findWorker, listWorkers } from './workers.ts';
 
 const base = {
@@ -212,4 +212,38 @@ test('addWorker persists role and derives admin from role=admin', async () => {
   const adm = ws.find((w) => w.phone === '972500000002');
   assert.equal(mgr?.role, 'manager'); assert.equal(mgr?.admin, false);
   assert.equal(adm?.role, 'admin');   assert.equal(adm?.admin, true);
+});
+
+test('updateWorkerProfile: writes only profile columns; admin save keeps them and lang', async () => {
+  const g = createMemoryGateway({ Workers: [['phone', 'name', 'teudat_zeut', 'pay_rate', 'lang'], ['972501111111', 'Ann', '123', '50', 'ru']] });
+  const bad = await updateWorkerProfile(g, '0501111111', { city: 'Nowhere', transportation: 'jet', hebrewLevel: '', schedule: '', contactPhone: '12', workCities: ['X'] });
+  assert.deepEqual(bad.ok ? [] : Object.keys(bad.errors).sort(), ['city', 'contactPhone', 'transportation', 'workCities']);
+  const r = await updateWorkerProfile(g, '0501111111', { city: 'חיפה', transportation: 'car', hebrewLevel: 'mid', schedule: 'nights', contactPhone: '052-123-4567', workCities: ['חיפה', 'ירושלים', 'חיפה'] });
+  assert.deepEqual(r, { ok: true });
+  let w = await findWorker(g, '0501111111');
+  assert.equal(w?.city, 'חיפה');
+  assert.equal(w?.contactPhone, '972521234567');
+  assert.deepEqual(w?.workCities, ['חיפה', 'ירושלים']);
+  assert.equal(w?.payRate, '50');
+  assert.equal(w?.teudatZeut, '123');
+
+  await updateWorker(g, '0501111111', { ...base, teudatZeut: '123', name: 'Ann', city: 'חיפה', active: true, admin: false });
+  w = await findWorker(g, '0501111111');
+  assert.equal(w?.contactPhone, '972521234567');
+  assert.deepEqual(w?.workCities, ['חיפה', 'ירושלים']);
+  assert.equal(w?.lang, 'ru');
+});
+
+test('setHoursApprovedUntil + hoursApproved: hours up to the date are locked', async () => {
+  const { hoursApproved } = await import('./workers.ts');
+  const { setHoursApprovedUntil } = await import('./add-worker.ts');
+  const g = createMemoryGateway({ Workers: [['phone', 'name'], ['972501111111', 'Ann']] });
+  assert.equal(await setHoursApprovedUntil(g, '0501111111', 'not-a-date'), false);
+  assert.equal(await setHoursApprovedUntil(g, '0501111111', '2026-11-15'), true);
+  const w = await findWorker(g, '0501111111');
+  assert.equal(w?.hoursApprovedUntil, '2026-11-15');
+  assert.equal(hoursApproved('2026-11-15', w!), true);
+  assert.equal(hoursApproved('2026-11-16', w!), false);
+  assert.equal(hoursApproved('', w!), false);
+  assert.equal(hoursApproved('2026-01-01', { hoursApprovedUntil: '' }), false);
 });

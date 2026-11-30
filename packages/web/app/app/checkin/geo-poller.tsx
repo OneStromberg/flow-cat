@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect } from 'react';
+import { t, type Lang } from '../../../lib/i18n/strings';
 
 // ponytail: foreground-only; browsers can't poll GPS in the background — timers pause when the tab is suspended.
-export function GeoPoller({ instanceId }: { instanceId: string }) {
+export function GeoPoller({ instanceId, lang, onZone }: { instanceId: string; lang: Lang; onZone?: (inZone: boolean) => void }) {
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -29,6 +30,7 @@ export function GeoPoller({ instanceId }: { instanceId: string }) {
               }),
             });
             const data = await res.json().catch(() => ({}));
+            if (typeof data?.inZone === 'boolean') onZone?.(data.inZone);
             if (typeof data?.nextPollMs === 'number' && data.nextPollMs > 0) {
               nextPollMs = data.nextPollMs;
             }
@@ -54,5 +56,5 @@ export function GeoPoller({ instanceId }: { instanceId: string }) {
     };
   }, [instanceId]);
 
-  return <p className="mt-2 text-xs text-gray-400">📍 Location monitoring on for this shift.</p>;
+  return <p className="mt-2 text-sm text-gray-500">{t('checkin.geoOn', lang)}</p>;
 }

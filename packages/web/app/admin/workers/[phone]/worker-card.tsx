@@ -36,8 +36,10 @@ export function WorkerCard({ worker, places, cities, enums, isAdmin }: Props) {
     gender: worker.gender ?? '',
     payStructure: worker.payStructure ?? '',
     payRate: worker.payRate ?? '',
+    contactPhone: worker.contactPhone ?? '',
   });
   const [selPlaces, setSelPlaces] = useState<string[]>(worker.places ?? []);
+  const [workCities, setWorkCities] = useState<string[]>(worker.workCities ?? []);
   const [active, setActive] = useState(worker.active ?? false);
   const [role, setRole] = useState(worker.role ?? 'worker');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -58,7 +60,7 @@ export function WorkerCard({ worker, places, cities, enums, isAdmin }: Props) {
       const res = await fetch(`/api/admin/workers/${worker.phone}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...v, places: selPlaces, active, ...(isAdmin ? { role } : {}) }),
+        body: JSON.stringify({ ...v, places: selPlaces, workCities, active, ...(isAdmin ? { role } : {}) }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
@@ -126,6 +128,18 @@ export function WorkerCard({ worker, places, cities, enums, isAdmin }: Props) {
         </div>
       </div>
       {selectWithFallback('city', 'City', cities)}
+      {input('contactPhone', 'Contact phone', 'tel')}
+      <div>
+        <label className="block text-sm font-medium text-gray-700">Cities happy to work in</label>
+        <div className="mt-1 flex flex-wrap gap-1.5">
+          {[...workCities.filter((c) => !cities.includes(c)), ...cities].map((c) => (
+            <button key={c} type="button" onClick={() => { setWorkCities((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c])); setSaved(false); }}
+              className={`rounded-full border px-2.5 py-1 text-sm ${workCities.includes(c) ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-300 text-gray-700'}`}>
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
       {input('birthdate', 'Date of birth', 'date')}
       {select('transportation', 'Transportation', enums.transportation)}
       {select('gender', 'Gender', enums.gender)}

@@ -96,3 +96,12 @@ test('tf: HE-missing key falls back to EN via the underlying t()', () => {
   // 'hours.noAttended' is present in EN but intentionally not yet filled in HE
   assert.equal(tf('hours.noAttended', 'he', {}), t('hours.noAttended', 'en'));
 });
+
+test('fmtHours: hours and minutes, no decimals', async () => {
+  const { fmtHours } = await import('./strings.ts');
+  assert.equal(fmtHours(10.83, 'ru'), '10ч 50м');
+  assert.equal(fmtHours('8', 'ru'), '8ч');
+  assert.equal(fmtHours(0.25, 'en'), '15m');
+  assert.equal(fmtHours(58.02, 'ru'), '58ч 1м');
+  assert.equal(fmtHours('', 'ru'), '0ч');
+});

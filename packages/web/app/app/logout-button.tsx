@@ -2,8 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { clearClientCache } from '../../lib/clear-client-cache';
+import { t, DEFAULT_LANG, type Lang } from '../../lib/i18n/strings';
 
-export function LogoutButton() {
+export function LogoutButton({ lang = DEFAULT_LANG }: { lang?: Lang }) {
   const router = useRouter();
   return (
     <button
@@ -18,7 +19,7 @@ export function LogoutButton() {
         router.refresh();
       }}
     >
-      Log out
+      {t('common.logout', lang)}
     </button>
   );
 }

@@ -8,9 +8,10 @@ import {
   distanceMeters,
   withinGeofence,
   todayISO,
+  yesterdayISO,
   recordAlerts,
 } from '@scourage/worklog-core';
-import { notifyRecipients } from '../../../../lib/push';
+import { tellManagers } from '../../../../lib/tell-managers';
 import { tf } from '../../../../lib/i18n/strings';
 
 export const runtime = 'nodejs';
@@ -52,7 +53,8 @@ export async function POST(req: Request) {
 
     // Find the instance
     const today = todayISO(COMPANY_TZ);
-    const inst = (await listInstances(gw, { from: today, to: today })).find(
+    // Yesterday too, so a night shift keeps being watched after midnight
+    const inst = (await listInstances(gw, { from: yesterdayISO(COMPANY_TZ), to: today })).find(
       (i) => i.id === instanceId,
     );
     if (!inst) {
@@ -79,9 +81,10 @@ export async function POST(req: Request) {
       try {
         const key = `${instanceId}|${worker.phone}|offsite`;
         const nowIso = new Date().toISOString();
-        if (await gw.tryClaim(key, 15 * 60_000)) {
+        // At most one "left the site" message per hour per worker and shift, to the managers' group.
+        if (await gw.tryClaim(key, 60 * 60_000)) {
           const admins = (await listWorkers(gw)).filter((w) => w.admin);
-          await notifyRecipients(
+          await tellManagers(
             gw,
             admins,
             (lang) => tf('alert.offsite', lang, {

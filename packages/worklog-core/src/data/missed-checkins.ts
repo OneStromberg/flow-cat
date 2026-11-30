@@ -1,5 +1,5 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
-import { localWallClockToUTC } from '../time/dates';
+import { localWallClockToUTC, shiftEndMs } from '../time/dates';
 import { listPlaces, placeGraceMins } from './places';
 import { normalizePhone } from './phone';
 
@@ -9,6 +9,8 @@ export interface MissedEvent {
   type: 'in' | 'out' | 'offsite';
   location: string;
   expectedAt: string;
+  /** The place's grace period, so callers can time a follow-up reminder. */
+  graceMins?: number;
 }
 
 const ALERTS_COLUMNS = ['instance_id', 'employee_phone', 'type', 'sent_at'];
@@ -19,14 +21,7 @@ function startMs(date: string, start: string, tz: string): number {
   return Date.parse(localWallClockToUTC(date, start, tz));
 }
 
-function endMs(date: string, start: string, end: string, tz: string): number {
-  const useNextDay = end < start;
-  const [y, m, d] = date.split('-').map(Number);
-  const endDate = useNextDay
-    ? new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10)
-    : date;
-  return Date.parse(localWallClockToUTC(endDate, end, tz));
-}
+const endMs = shiftEndMs;
 
 // ── Public API ─────────────────────────────────────────────────────────────────
 
@@ -105,6 +100,7 @@ export async function findMissedCheckins(
         type: 'in',
         location,
         expectedAt: new Date(inStart).toISOString(),
+        graceMins: grace / 60000,
       });
     }
 

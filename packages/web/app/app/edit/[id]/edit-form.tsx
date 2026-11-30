@@ -1,9 +1,10 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Widget } from '../../../../lib/form-widgets';
-import { t, DEFAULT_LANG, type Lang } from '../../../../lib/i18n/strings';
+import { t, questionLabel, tValidation, DEFAULT_LANG, type Lang } from '../../../../lib/i18n/strings';
 
 type Props = { id: string; widgets: Widget[]; initial: Record<string, string>; today: string; lang?: Lang };
 
@@ -29,7 +30,7 @@ export function EditForm({ id, widgets, initial, today, lang = DEFAULT_LANG }: P
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        router.replace('/app');
+        router.replace('/app/hours');
         router.refresh();
       } else if (res.status === 400 && data.errors) {
         setErrors(data.errors);
@@ -48,11 +49,11 @@ export function EditForm({ id, widgets, initial, today, lang = DEFAULT_LANG }: P
     <form className="space-y-4" onSubmit={submit}>
       {widgets.map((w) => (
         <div key={w.key}>
-          <label className="block text-sm font-medium text-gray-700">{w.label}</label>
+          <label className="block text-sm font-medium text-gray-700">{questionLabel(w.key, w.label, lang)}</label>
           {w.kind === 'select' ? (
             <select className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base"
               value={answers[w.key] ?? ''} onChange={(e) => set(w.key, e.target.value)}>
-              <option value="">Choose…</option>
+              <option value="">{t('common.choose', lang)}</option>
               {w.options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           ) : (
@@ -61,7 +62,7 @@ export function EditForm({ id, widgets, initial, today, lang = DEFAULT_LANG }: P
               value={answers[w.key] ?? ''} max={w.kind === 'date' ? today : undefined}
               onChange={(e) => set(w.key, e.target.value)} />
           )}
-          {errors[w.key] && <p className="mt-1 text-sm text-red-600">{errors[w.key]}</p>}
+          {errors[w.key] && <p className="mt-1 text-sm text-red-600">{tValidation(errors[w.key], lang)}</p>}
         </div>
       ))}
       {fatal && <p className="text-sm text-red-600">{fatal}</p>}
@@ -70,7 +71,7 @@ export function EditForm({ id, widgets, initial, today, lang = DEFAULT_LANG }: P
           className="flex-1 rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
           {busy ? t('checkin.saving', lang) : t('common.save', lang)}
         </button>
-        <a href="/app" className="rounded-lg border border-gray-300 px-4 py-3 text-base">{t('common.cancel', lang)}</a>
+        <Link href="/app/hours" className="rounded-lg border border-gray-300 px-4 py-3 text-base">{t('common.cancel', lang)}</Link>
       </div>
     </form>
   );

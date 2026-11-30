@@ -2,6 +2,7 @@ import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { findMissedCheckins, recordAlerts, listWorkers, toE164 } from '@scourage/worklog-core';
 import { notifyRecipients, notifyPhone, sendPushToPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
+import { tellManagers } from '../../../../lib/tell-managers';
 import { formatHmInTz } from '../../../../lib/format-time';
 
 export const runtime = 'nodejs';
@@ -19,33 +20,37 @@ export async function GET(req: Request) {
     const missed = await findMissedCheckins(gw, now, 10, COMPANY_TZ);
     const nowMs = Date.parse(now);
     const HORIZON_MS = 2 * 60 * 60 * 1000; // stop re-alerting ~2h after the expected time
-    const CHECKIN_REALERT_MS = 4 * 60_000; // ~ every 5-min cron run
     const workers = await listWorkers(gw);
     const phoneToName = new Map(workers.map((w) => [w.phone, w.name]));
     const phoneToLang = new Map(workers.map((w) => [w.phone, w.lang]));
     const admins = workers.filter((w) => w.admin);
 
-    const adminDue: typeof missed = [];
+    // Managers' Telegram group hears about a late worker once at the grace time and once more
+    // 30 min later if they still haven't checked in; a missed check-out once. No 5-minute nagging.
+    const REMIND_AFTER_MS = 30 * 60_000;
+    const adminDue: Array<(typeof missed)[number] & { again?: boolean }> = [];
     for (const m of missed) {
-      // stale missed check-ins stop re-alerting (check-out has no horizon)
+      // stale missed check-ins stop alerting (check-out has no horizon)
       if (m.type === 'in' && Number.isFinite(nowMs) && nowMs - Date.parse(m.expectedAt) > HORIZON_MS) continue;
 
-      // admin cadence: check-out alerts once ever, check-in re-alerts every cron run
-      const adminTtl = m.type === 'out' ? Infinity : CHECKIN_REALERT_MS;
-      if (await gw.tryClaim(`${m.instanceId}|${m.employeePhone}|${m.type}|admin`, adminTtl, nowMs)) {
+      const key = `${m.instanceId}|${m.employeePhone}|${m.type}`;
+      if (await gw.tryClaim(`${key}|admin`, Infinity, nowMs)) {
         adminDue.push(m);
+      } else if (
+        m.type === 'in' &&
+        nowMs >= Date.parse(m.expectedAt) + (m.graceMins ?? 10) * 60_000 + REMIND_AFTER_MS &&
+        (await gw.tryClaim(`${key}|admin2`, Infinity, nowMs))
+      ) {
+        adminDue.push({ ...m, again: true });
       }
 
-      // worker notify: exactly once per event, no re-nag. Routed through the
-      // push-or-Telegram cutover (notifyPhone) so linked workers without a push
-      // subscription still get reached; falls back to direct push if the worker
-      // record can't be found (shouldn't happen for an assigned worker).
-      if (await gw.tryClaim(`${m.instanceId}|${m.employeePhone}|${m.type}|worker`, Infinity, nowMs)) {
+      // worker: one friendly nudge per event
+      if (await gw.tryClaim(`${key}|worker`, Infinity, nowMs)) {
         const worker = workers.find((w) => w.phone === m.employeePhone);
         const workerLang = resolveLang(worker?.lang ?? phoneToLang.get(m.employeePhone));
-        const body = tf('alert.workerMissed', workerLang, {
-          checkType: tf(m.type === 'in' ? 'alert.checkIn' : 'alert.checkOut', workerLang, {}),
+        const body = tf(m.type === 'in' ? 'alert.workerLate' : 'alert.workerNoCheckout', workerLang, {
           location: m.location,
+          time: formatHmInTz(m.expectedAt, COMPANY_TZ),
         });
         if (worker) {
           await notifyPhone(gw, worker, body, { url: '/app/checkin' });
@@ -64,16 +69,17 @@ export async function GET(req: Request) {
       }
 
       for (const [location, events] of byLocation) {
-        // build+send per admin, in that admin's own language (notifyRecipients calls
-        // this per recipient with their resolved lang — no shared/English-only string)
-        await notifyRecipients(gw, admins, (lang) => {
+        await tellManagers(gw, admins, (lang) => {
           const header = tf('alert.missedGroupHeader', lang, { location });
-          const lines = events.map((m) => tf('alert.missedLine', lang, {
-            name: phoneToName.get(m.employeePhone) || m.employeePhone,
-            checkType: tf(m.type === 'in' ? 'alert.checkIn' : 'alert.checkOut', lang, {}),
-            time: formatHmInTz(m.expectedAt, COMPANY_TZ),
-            phone: toE164(m.employeePhone),
-          }));
+          const lines = events.map((m) => tf(
+            m.type === 'out' ? 'alert.noCheckoutLine' : m.again ? 'alert.lateAgainLine' : 'alert.lateLine',
+            lang,
+            {
+              name: phoneToName.get(m.employeePhone) || m.employeePhone,
+              time: formatHmInTz(m.expectedAt, COMPANY_TZ),
+              phone: toE164(m.employeePhone),
+            },
+          ));
           return `${header}\n${lines.join('\n')}`;
         }, { url: '/admin/attendance' });
       }

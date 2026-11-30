@@ -154,3 +154,43 @@ test('loadCheckinData: closed attendance preferred when no open record exists fo
   assert.equal(data.items[0].attendance?.status, 'closed');
   assert.equal(data.items[0].attendance?.id, 'a1');
 });
+
+test('loadCheckinData: yesterday\'s shift shows while it is still running or still checked in; finished ones drop off', async () => {
+  const { yesterdayISO } = await import('@scourage/worklog-core');
+  const Y = yesterdayISO(COMPANY_TZ);
+  const gw = createMemoryGateway({
+    ShiftTemplates: [TEMPLATES_HEADER],
+    ShiftInstances: [
+      INSTANCES_HEADER,
+      ['running', '', 'Site A', Y, '00:01', '23:59', '1', 'scheduled', ''], // day shift, ended yesterday → hidden
+      ['night', '', 'Site A', Y, '23:59', '23:58', '1', 'scheduled', ''], // overnight: ends today 23:58 → still running
+      ['over', '', 'Site B', Y, '08:00', '16:00', '1', 'scheduled', ''], // ended yesterday → hidden
+      ['forgot', '', 'Site B', Y, '09:00', '10:00', '1', 'scheduled', ''], // ended, but still checked in → shown
+    ],
+    ShiftAssignments: [
+      ASSIGN_HEADER,
+      ...['running', 'night', 'over', 'forgot'].map((id) => [id, worker.phone, 'manual', 'assigned', '', '', '']),
+    ],
+    Places: [PLACES_HEADER],
+    Attendance: [
+      ATTENDANCE_HEADER,
+      attendanceRow({ id: 'a1', instanceId: 'forgot', phone: worker.phone, date: Y, checkInAt: `${Y}T07:00:00.000Z`, checkOutAt: '', hours: '', status: 'open' }),
+    ],
+  });
+  const ids = (await loadCheckinData(gw, worker)).items.map((i) => i.instance.id).sort();
+  assert.deepEqual(ids, ['forgot', 'night']);
+});
+
+test('loadCheckinData: an old shift still checked in shows as stale, not as a card', async () => {
+  const gw = createMemoryGateway({
+    ShiftTemplates: [TEMPLATES_HEADER],
+    ShiftInstances: [INSTANCES_HEADER, ['old', '', 'Site A', '2026-06-29', '08:00', '16:00', '1', 'scheduled', '']],
+    ShiftAssignments: [ASSIGN_HEADER, ['old', worker.phone, 'manual', 'assigned', '', '', '']],
+    Places: [PLACES_HEADER],
+    Attendance: [ATTENDANCE_HEADER,
+      attendanceRow({ id: 'a1', instanceId: 'old', phone: worker.phone, date: '2026-06-29', checkInAt: '2026-06-29T05:00:00.000Z', checkOutAt: '', hours: '', status: 'open' })],
+  });
+  const data = await loadCheckinData(gw, worker);
+  assert.deepEqual(data.items, []);
+  assert.deepEqual(data.stale, [{ instanceId: 'old', date: '2026-06-29', location: 'Site A' }]);
+});

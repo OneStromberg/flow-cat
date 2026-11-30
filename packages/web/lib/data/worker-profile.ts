@@ -15,6 +15,8 @@ export interface ProfileData {
   telegramLinked: boolean;
   /** Deep link to start the Telegram bot conversation; null when already linked or the bot isn't configured. */
   telegramConnectUrl: string | null;
+  /** Answers the worker can edit themselves (Workers record columns). */
+  answers: { city: string; transportation: string; hebrewLevel: string; schedule: string; contactPhone: string; workCities: string[] };
 }
 
 /**
@@ -38,5 +40,16 @@ export async function loadProfileData(gw: SheetsGateway, worker: Worker): Promis
     phone: worker.phone,
     telegramLinked,
     telegramConnectUrl,
+    answers: {
+      city: worker.city ?? '',
+      transportation: worker.transportation ?? '',
+      hebrewLevel: worker.hebrewLevel ?? '',
+      schedule: worker.schedule ?? '',
+      // Defaults to the login phone; shown local-style (050…) since that's how people read their number.
+      contactPhone: localPhone(worker.contactPhone || worker.phone),
+      workCities: worker.workCities ?? [],
+    },
   };
 }
+
+const localPhone = (p: string) => (/^972\d{8,9}$/.test(p) ? '0' + p.slice(3) : p);

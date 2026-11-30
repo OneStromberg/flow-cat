@@ -1,9 +1,10 @@
 'use client';
 
+import { t, fmtHours, questionLabel, tValidation, DEFAULT_LANG, type Lang } from '../../lib/i18n/strings';
 import { useState } from 'react';
 import type { Widget } from '../../lib/form-widgets';
 
-export function EntryForm({ widgets, today }: { widgets: Widget[]; today: string }) {
+export function EntryForm({ widgets, today, lang = DEFAULT_LANG }: { widgets: Widget[]; today: string; lang?: Lang }) {
   const initial: Record<string, string> = {};
   for (const w of widgets) initial[w.key] = w.kind === 'date' ? today : '';
 
@@ -34,11 +35,11 @@ export function EntryForm({ widgets, today }: { widgets: Widget[]; today: string
         setErrors(data.errors);
         setStatus('idle');
       } else {
-        setFatal('Could not save. Please try again.');
+        setFatal(t('entry.saveFailed', lang));
         setStatus('idle');
       }
     } catch {
-      setFatal('Network error. Please try again.');
+      setFatal(t('checkin.network', lang));
       setStatus('idle');
     }
   }
@@ -47,9 +48,9 @@ export function EntryForm({ widgets, today }: { widgets: Widget[]; today: string
     return (
       <div className="rounded-lg border border-green-200 bg-green-50 p-4 text-center">
         <div className="text-2xl">✅</div>
-        <p className="mt-1 font-medium">Logged{hours ? ` ${hours}h` : ''}</p>
+        <p className="mt-1 font-medium">{t('entry.logged', lang)}{hours ? ` ${fmtHours(hours, lang)}` : ''}</p>
         <button className="mt-3 rounded-lg bg-gray-900 px-4 py-2 text-sm text-white"
-          onClick={() => { setAnswers(initial); setStatus('idle'); }}>Log another</button>
+          onClick={() => { setAnswers(initial); setStatus('idle'); }}>{t('entry.logAnother', lang)}</button>
       </div>
     );
   }
@@ -59,12 +60,12 @@ export function EntryForm({ widgets, today }: { widgets: Widget[]; today: string
       {widgets.map((w) => (
         <div key={w.key}>
           <label className="block text-sm font-medium text-gray-700">
-            {w.label}{!w.required && <span className="text-gray-400"> (optional)</span>}
+            {questionLabel(w.key, w.label, lang)}{!w.required && <span className="text-gray-400"> ({t('common.optional', lang)})</span>}
           </label>
           {w.kind === 'select' ? (
             <select className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-3 text-base"
               value={answers[w.key]} onChange={(e) => set(w.key, e.target.value)}>
-              <option value="">Choose…</option>
+              <option value="">{t('common.choose', lang)}</option>
               {w.options.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           ) : (
@@ -73,13 +74,13 @@ export function EntryForm({ widgets, today }: { widgets: Widget[]; today: string
               value={answers[w.key]} max={w.kind === 'date' ? today : undefined}
               onChange={(e) => set(w.key, e.target.value)} />
           )}
-          {errors[w.key] && <p className="mt-1 text-sm text-red-600">{errors[w.key]}</p>}
+          {errors[w.key] && <p className="mt-1 text-sm text-red-600">{tValidation(errors[w.key], lang)}</p>}
         </div>
       ))}
       {fatal && <p className="text-sm text-red-600">{fatal}</p>}
       <button type="submit" disabled={status === 'saving'}
         className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
-        {status === 'saving' ? 'Saving…' : 'Submit'}
+        {status === 'saving' ? t('checkin.saving', lang) : t('common.submit', lang)}
       </button>
     </form>
   );

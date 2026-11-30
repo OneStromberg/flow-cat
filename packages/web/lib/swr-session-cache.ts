@@ -43,3 +43,13 @@ export function sessionStorageProvider(): Map<string, any> {
 
   return map;
 }
+
+// The cache above is seeded from sessionStorage, so after a reload the first client
+// render can already have data the server-rendered skeleton didn't. Screens render
+// their skeleton until hydration is done (avoids React's hydration-mismatch error),
+// then show the cached data on the very next render.
+import { useSyncExternalStore } from 'react';
+const noopSubscribe = () => () => {};
+export function useHydrated(): boolean {
+  return useSyncExternalStore(noopSubscribe, () => true, () => false);
+}

@@ -51,6 +51,8 @@ export async function POST(req: Request, context: { params: Promise<{ phone: str
     active: Boolean(b.active),
     admin: Boolean(b.admin),
     role,
+    contactPhone: str(b.contactPhone),
+    workCities: Array.isArray(b.workCities) ? (b.workCities as unknown[]).map(str).map((c) => c.trim()).filter(Boolean) : [],
   };
 
   try {

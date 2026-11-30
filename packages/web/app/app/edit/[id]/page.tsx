@@ -1,7 +1,8 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireWorker } from '../../../../lib/session';
 import { getRequestGateway, COMPANY_TZ } from '../../../../lib/sheets';
-import { loadQuestions, validateQuestions, getEntry, todayISO, normalizePhone } from '@scourage/worklog-core';
+import { loadQuestions, validateQuestions, getEntry, todayISO, normalizePhone, hoursApproved } from '@scourage/worklog-core';
 import { questionToWidget } from '../../../../lib/form-widgets';
 import { t, resolveLang } from '../../../../lib/i18n/strings';
 import { EditForm } from './edit-form';
@@ -16,17 +17,16 @@ export default async function EditPage({ params }: { params: Promise<{ id: strin
   const lang = resolveLang(worker.lang);
 
   const gw = getRequestGateway();
-  const entry = await getEntry(gw, id);
-  if (!entry || normalizePhone(entry.phone) !== normalizePhone(worker.phone) || entry.locked || !entry.id) {
+  const [entry, questions] = await Promise.all([getEntry(gw, id), loadQuestions(gw)]);
+  if (!entry || normalizePhone(entry.phone) !== normalizePhone(worker.phone) || entry.locked || hoursApproved(entry.values.date, worker) || !entry.id) {
     return (
       <main className="mx-auto max-w-md p-6 text-center">
-        <p className="text-gray-600">This entry can't be edited.</p>
-        <a className="mt-3 inline-block text-blue-600 underline" href="/app">Back</a>
+        <p className="text-gray-600">{t('edit.notEditable', lang)}</p>
+        <Link className="mt-3 inline-block text-blue-600 underline" href="/app/hours">{t('common.back', lang)}</Link>
       </main>
     );
   }
 
-  const questions = await loadQuestions(gw);
   const valid = validateQuestions(questions);
   if (!valid.ok) redirect('/app');
 

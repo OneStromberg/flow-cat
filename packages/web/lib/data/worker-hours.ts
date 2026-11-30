@@ -6,8 +6,8 @@ import {
   listAttendance,
   listInstances,
   todayISO,
+  hoursApproved,
   type Question,
-  type WorkEntry,
   type Worker,
 } from '@scourage/worklog-core';
 
@@ -17,13 +17,19 @@ import {
 // computed locally so `loadHoursData` stays plain-Node testable.
 const COMPANY_TZ = process.env.COMPANY_TIMEZONE ?? 'UTC';
 
-export interface AttendedRow {
+/** One line on the Hours screen: typed-in hours ('entry') or a check-in shift ('shift'). */
+export interface HoursRow {
+  kind: 'entry' | 'shift';
   id: string;
   date: string;
   location: string;
-  checkInAt: string;
-  checkOutAt: string;
+  start: string;
+  end: string;
   hours: string;
+  /** Other form answers, joined — shown under the place name. */
+  extra: string;
+  /** Manager approved it (or the entry was locked by hand): read-only. */
+  locked: boolean;
 }
 
 export interface HoursData {
@@ -32,9 +38,12 @@ export interface HoursData {
   hasPlaces: boolean;
   /** Worker's assigned place names — needed client-side to build the `worker_places` widget. */
   places: string[];
-  entries: WorkEntry[];
-  totalHours: number;
-  attended: AttendedRow[];
+  /** Newest first. */
+  rows: HoursRow[];
+  openHours: number;
+  lockedHours: number;
+  /** Manager approved hours up to this date ('' = none). */
+  approvedUntil: string;
   /** Company-timezone "today" (server-computed) — the EntryForm date field must not drift to the browser's local date. */
   today: string;
 }
@@ -48,7 +57,6 @@ export async function loadHoursData(gw: SheetsGateway, worker: Worker): Promise<
   const questionsValid = validateQuestions(questions).ok;
 
   const entries = await listWorkerEntries(gw, worker.phone);
-  const totalHours = entries.reduce((sum, e) => sum + (parseFloat(e.hours) || 0), 0);
 
   const attendanceRecords = await listAttendance(gw, { employeePhone: worker.phone });
   const closedAttendance = attendanceRecords
@@ -66,23 +74,46 @@ export async function loadHoursData(gw: SheetsGateway, worker: Worker): Promise<
     for (const i of instances) instanceMap.set(i.id, i.location);
   }
 
-  const attended: AttendedRow[] = closedAttendance.map((a) => ({
-    id: a.id,
-    date: a.date,
-    location: instanceMap.get(a.instanceId) || '—',
-    checkInAt: a.checkInAt,
-    checkOutAt: a.checkOutAt,
-    hours: a.hours,
-  }));
+  const hhmm = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: COMPANY_TZ }).format(d);
+  };
+  const extraKeys = questions.map((q) => q.key).filter((k) => !['place', 'date', 'start', 'end'].includes(k));
+  const rows: HoursRow[] = [
+    ...entries.map((e): HoursRow => ({
+      kind: 'entry',
+      id: e.id,
+      date: e.values.date ?? '',
+      location: e.values.place ?? '',
+      start: e.values.start ?? '',
+      end: e.values.end ?? '',
+      hours: e.hours,
+      extra: extraKeys.map((k) => e.values[k]).filter(Boolean).join(' · '),
+      locked: e.locked || !e.id || hoursApproved(e.values.date, worker),
+    })),
+    ...closedAttendance.map((a): HoursRow => ({
+      kind: 'shift',
+      id: a.id,
+      date: a.date,
+      location: instanceMap.get(a.instanceId) || '—',
+      start: hhmm(a.checkInAt),
+      end: hhmm(a.checkOutAt),
+      hours: a.hours,
+      extra: '',
+      locked: hoursApproved(a.date, worker),
+    })),
+  ].sort((x, y) => (y.date + y.start).localeCompare(x.date + x.start));
+  const sum = (list: HoursRow[]) => Math.round(list.reduce((t, x) => t + (parseFloat(x.hours) || 0), 0) * 100) / 100;
 
   return {
     questions,
     questionsValid,
     hasPlaces: worker.places.length > 0,
     places: worker.places,
-    entries,
-    totalHours,
-    attended,
+    rows,
+    openHours: sum(rows.filter((x) => !x.locked)),
+    lockedHours: sum(rows.filter((x) => x.locked)),
+    approvedUntil: worker.hoursApprovedUntil ?? '',
     today: todayISO(COMPANY_TZ),
   };
 }

@@ -13,12 +13,17 @@ import {
   checkIn,
   checkOut,
   todayISO,
+  yesterdayISO,
+  shiftEndMs,
   localWallClockToUTC,
   toE164,
+  placeGraceMins,
   type Worker,
 } from '@scourage/worklog-core';
-import { notifyRecipients } from '../../../lib/push';
-import { tf } from '../../../lib/i18n/strings';
+import { tellManagers } from '../../../lib/tell-managers';
+import { t, tf, type StringKey } from '../../../lib/i18n/strings';
+
+const EARLY_REASONS = ['sick', 'released', 'other'];
 
 export const runtime = 'nodejs';
 
@@ -72,10 +77,20 @@ export async function POST(req: Request) {
 
     // Load today's instances to find the one we need
     const today = todayISO(COMPANY_TZ);
-    const instances = await listInstances(gw, { from: today, to: today });
-    const instance = instances.find((i) => i.id === instanceId);
+    // Yesterday too: a night shift (22:00–06:00) is checked out after midnight.
+    const instances = await listInstances(gw, { from: yesterdayISO(COMPANY_TZ), to: today });
+    const found = instances.find((i) => i.id === instanceId);
+    // Yesterday's shift only while it's still running (checking out of it is always allowed).
+    const instance = found && (found.date === today || action === 'out' || Date.now() < shiftEndMs(found.date, found.start, found.end, COMPANY_TZ)) ? found : undefined;
     if (!instance) {
       return Response.json({ error: 'shift instance not found for today' }, { status: 404 });
+    }
+    if (action === 'in' && instance.status === 'cancelled') {
+      return Response.json({ error: 'cancelled' }, { status: 409 });
+    }
+    // A shift that already ended can't be started; the worker tells the manager instead.
+    if (action === 'in' && Date.now() > shiftEndMs(instance.date, instance.start, instance.end, COMPANY_TZ)) {
+      return Response.json({ error: 'shift over', end: instance.end }, { status: 409 });
     }
 
     // Find the place for geofence computation
@@ -119,6 +134,14 @@ export async function POST(req: Request) {
     }
 
     const at = new Date().toISOString();
+
+    const endMs = shiftEndMs(instance.date, instance.start, instance.end, COMPANY_TZ);
+    const leavingEarly = action === 'out' && Number.isFinite(endMs) && endMs - Date.parse(at) > 15 * 60000;
+    // Leaving >15 min early needs the worker to confirm first (a stray tap shouldn't end the shift).
+    if (leavingEarly && raw.confirmEarly !== true) {
+      return Response.json({ error: 'early_checkout', end: instance.end }, { status: 409 });
+    }
+
     const photoUrl = await storeCheckinPhoto(
       photo,
       `${instanceId}_${worker.phone}`,
@@ -143,7 +166,7 @@ export async function POST(req: Request) {
         const startMs = Date.parse(localWallClockToUTC(instance.date, instance.start, COMPANY_TZ));
         if (Number.isFinite(startMs) && startMs - Date.parse(at) > 15 * 60000) {
           const admins = (await listWorkers(gw)).filter((w) => w.admin);
-          await notifyRecipients(
+          await tellManagers(
             gw,
             admins,
             (lang) => tf('alert.earlyCheckin', lang, {
@@ -157,7 +180,37 @@ export async function POST(req: Request) {
           );
         }
       } catch (e) { console.error('early-checkin alert failed:', e); }
-      return Response.json({ ok: true, inGeofence });
+      // More people checked in than the shift needs: let the manager decide who stays.
+      if (result.over) {
+        try {
+          const admins = (await listWorkers(gw)).filter((w) => w.admin);
+          const over = result.over;
+          await tellManagers(gw, admins, (lang) => tf('alert.overHeadcount', lang, {
+            location: instance.location,
+            start: instance.start,
+            workers: over.workers,
+            headcount: over.headcount,
+            name: worker.name,
+            phone: toE164(worker.phone),
+          }), { url: '/admin/attendance' });
+        } catch (e) { console.error('over-headcount alert failed:', e); }
+      }
+      // Arrived after the grace period: the group already got a "late" alert, so close the loop.
+      try {
+        const startMs = Date.parse(localWallClockToUTC(instance.date, instance.start, COMPANY_TZ));
+        const lateMins = Math.floor((Date.parse(at) - startMs) / 60000);
+        if (Number.isFinite(lateMins) && lateMins > placeGraceMins(place)) {
+          const admins = (await listWorkers(gw)).filter((w) => w.admin);
+          await tellManagers(gw, admins, (lang) => tf('alert.arrivedLate', lang, {
+            name: worker.name,
+            location: instance.location,
+            time: hhmm(at, COMPANY_TZ),
+            mins: lateMins,
+          }), { url: '/admin/attendance' });
+        }
+      } catch (e) { console.error('late-arrival alert failed:', e); }
+      // null = the place has no zone set, so there's nothing to warn about
+      return Response.json({ ok: true, inGeofence: place?.lat && place?.lng ? inGeofence : null });
     } else {
       const result = await checkOut(gw, {
         instanceId,
@@ -167,25 +220,19 @@ export async function POST(req: Request) {
         lng: String(lng),
         photo: photoUrl,
         inGeofence,
+        paidFrom: localWallClockToUTC(instance.date, instance.start, COMPANY_TZ),
       });
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: 409 });
       }
-      // Compute endMs for early-checkout detection (overnight rule applied)
-      const [y, m, d] = instance.date.split('-').map(Number);
-      const endDate = instance.end < instance.start
-        ? new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10)
-        : instance.date;
-      const endMs = Date.parse(localWallClockToUTC(endDate, instance.end, COMPANY_TZ));
-
       // Fetch admins once — shared by all alert blocks below (best-effort)
       let admins: Worker[] = [];
       try { admins = (await listWorkers(gw)).filter((w) => w.admin); } catch { /* no admins available */ }
 
-      // RULE 2: Early-checkout alert (>15 min before scheduled end)
-      if (Number.isFinite(endMs) && endMs - Date.parse(at) > 15 * 60000) {
+      // RULE 2: Early-checkout alert (>15 min before scheduled end) → managers' Telegram group
+      if (leavingEarly) {
         try {
-          await notifyRecipients(
+          await tellManagers(
             gw,
             admins,
             (lang) => tf('alert.earlyCheckout', lang, {
@@ -193,6 +240,7 @@ export async function POST(req: Request) {
               name: worker.name,
               time: hhmm(at, COMPANY_TZ),
               end: instance.end,
+              reason: t(`checkin.reason.${EARLY_REASONS.includes(String(raw.earlyReason)) ? String(raw.earlyReason) : 'other'}` as StringKey, lang),
               phone: toE164(worker.phone),
             }),
             { url: '/admin/attendance' },
@@ -203,8 +251,9 @@ export async function POST(req: Request) {
       // RULE 4: Short shift alert (<10 min)
       try {
         const mins = Math.round(Number(result.hours) * 60);
-        if (Number.isFinite(mins) && mins < 10) {
-          await notifyRecipients(
+        // Leaving early already told the group (with a reason); don't send a second message.
+        if (!leavingEarly && Number.isFinite(mins) && mins < 10) {
+          await tellManagers(
             gw,
             admins,
             (lang) => tf('alert.shortShift', lang, {
@@ -235,7 +284,7 @@ export async function POST(req: Request) {
           if (otherPhones.length === 0) continue;
           const nextAtt = await listAttendance(gw, { instanceId: next.id });
           if (nextAtt.some((a) => a.status === 'open')) continue;
-          await notifyRecipients(
+          await tellManagers(
             gw,
             admins,
             (lang) => tf('alert.coverageGap', lang, {
@@ -249,7 +298,7 @@ export async function POST(req: Request) {
         }
       } catch (e) { console.error('coverage-gap alert failed:', e); }
 
-      return Response.json({ ok: true, hours: result.hours, inGeofence });
+      return Response.json({ ok: true, hours: result.hours, inGeofence: place?.lat && place?.lng ? inGeofence : null });
     }
   } catch (err) {
     console.error('checkin failed:', err);

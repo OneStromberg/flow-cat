@@ -1,6 +1,6 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { normalizePhone } from './phone.ts';
-import { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER } from './worker-fields.ts';
+import { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, CITIES } from './worker-fields.ts';
 
 export function ageFromBirthdate(birthdate: string, now: Date = new Date()): number | null {
   const s = (birthdate ?? '').trim();
@@ -36,7 +36,7 @@ export interface AddWorkerInput {
 const WORKERS_COLUMNS = [
   'phone', 'name', 'greeting', 'places', 'active', 'token', 'teudat_zeut',
   'admin', 'city', 'age', 'birthdate', 'transportation', 'hebrew_level', 'pay_type', 'pay_amount', 'schedule', 'gender',
-  'pay_structure', 'pay_rate', 'telegram_chat_id', 'lang', 'role',
+  'pay_structure', 'pay_rate', 'telegram_chat_id', 'lang', 'role', 'contact_phone', 'work_cities', 'hours_approved_until',
 ];
 
 function inEnum(val: string, list: readonly { value: string }[]): boolean {
@@ -130,6 +130,8 @@ export interface UpdateWorkerInput {
   active: boolean;
   admin: boolean;
   role: string;
+  contactPhone?: string;
+  workCities?: string[];
 }
 
 export async function setWorkerPhone(
@@ -253,8 +255,83 @@ export async function updateWorker(
     pay_structure: (input.payStructure ?? '').trim(),
     pay_rate: (input.payRate ?? '').trim(),
     telegram_chat_id: get('telegram_chat_id'),
+    lang: get('lang'),
+    hours_approved_until: get('hours_approved_until'),
+    // undefined = caller doesn't edit these; keep what the worker entered
+    contact_phone: input.contactPhone === undefined ? get('contact_phone') : normalizePhone(input.contactPhone),
+    work_cities: input.workCities === undefined ? get('work_cities') : input.workCities.join(', '),
   };
 
   await gateway.updateRow('Workers', i + 1, objectToRow(record, fullHeader));
   return { ok: true };
+}
+
+export interface WorkerProfileInput {
+  city: string;
+  transportation: string;
+  hebrewLevel: string;
+  schedule: string;
+  contactPhone: string;
+  workCities: string[];
+}
+
+const CITY_VALUES = new Set<string>(CITIES.map((c) => c.value));
+
+/** Worker edits their own profile answers. Touches only these columns. */
+export async function updateWorkerProfile(
+  gateway: SheetsGateway,
+  phone: string,
+  input: WorkerProfileInput,
+): Promise<{ ok: true } | { ok: false; errors: Record<string, string> }> {
+  const errors: Record<string, string> = {};
+  if (input.city && !CITY_VALUES.has(input.city)) errors.city = 'Invalid';
+  if (!inEnum(input.transportation, TRANSPORTATION)) errors.transportation = 'Invalid';
+  if (!inEnum(input.hebrewLevel, HEBREW_LEVEL)) errors.hebrewLevel = 'Invalid';
+  if (!inEnum(input.schedule, SCHEDULE)) errors.schedule = 'Invalid';
+  const contact = input.contactPhone.trim() ? normalizePhone(input.contactPhone) : '';
+  if (input.contactPhone.trim() && !/^972\d{8,9}$/.test(contact)) errors.contactPhone = 'Invalid';
+  if (input.workCities.some((c) => !CITY_VALUES.has(c))) errors.workCities = 'Invalid';
+  if (Object.keys(errors).length) return { ok: false, errors };
+
+  const rows = await gateway.readTab('Workers');
+  const header = rows[0].map((h) => h.trim());
+  for (const col of WORKERS_COLUMNS) if (!header.includes(col)) header.push(col);
+  if (header.length !== rows[0].length) await gateway.writeHeaderRow('Workers', header);
+  const target = normalizePhone(phone);
+  const phoneIdx = header.indexOf('phone');
+  const i = rows.findIndex((r, idx) => idx > 0 && normalizePhone(r[phoneIdx] ?? '') === target);
+  if (i < 0) return { ok: false, errors: { phone: 'Not found' } };
+
+  const row = [...rows[i]];
+  while (row.length < header.length) row.push('');
+  const set = (col: string, v: string) => { row[header.indexOf(col)] = v; };
+  set('city', input.city);
+  set('transportation', input.transportation);
+  set('hebrew_level', input.hebrewLevel);
+  set('schedule', input.schedule);
+  set('contact_phone', contact);
+  set('work_cities', [...new Set(input.workCities)].join(', '));
+  await gateway.updateRow('Workers', i + 1, row);
+  return { ok: true };
+}
+
+/** Manager approves a worker's hours up to `date` (YYYY-MM-DD, or '' to clear). Locks those hours. */
+export async function setHoursApprovedUntil(gateway: SheetsGateway, phone: string, date: string): Promise<boolean> {
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const rows = await gateway.readTab('Workers');
+  if (rows.length === 0) return false;
+  const header = rows[0].map((h) => h.trim());
+  if (!header.includes('hours_approved_until')) {
+    header.push('hours_approved_until');
+    await gateway.writeHeaderRow('Workers', header);
+  }
+  const target = normalizePhone(phone);
+  const phoneIdx = header.indexOf('phone');
+  const i = rows.findIndex((r, idx) => idx > 0 && normalizePhone(r[phoneIdx] ?? '') === target);
+  if (i < 0) return false;
+  const row = [...rows[i]];
+  while (row.length < header.length) row.push('');
+  row[header.indexOf('hours_approved_until')] = date;
+  await gateway.updateRow('Workers', i + 1, row);
+  return true;
 }

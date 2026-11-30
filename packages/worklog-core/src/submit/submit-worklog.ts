@@ -1,6 +1,6 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import type { Question } from '../questions/types.ts';
-import type { Worker } from '../data/workers.ts';
+import { hoursApproved, type Worker } from '../data/workers.ts';
 import { appendWorkLog } from '../data/worklogs.ts';
 import { validateAnswers } from './validate-answers.ts';
 import { buildWorklogRecord } from './build-record.ts';
@@ -16,6 +16,8 @@ export async function submitWorklog(
 ): Promise<{ ok: true; hours: string | null } | { ok: false; errors: Record<string, string> }> {
   const v = validateAnswers(questions, answers, worker, tz, now);
   if (!v.ok) return v;
+  // No new hours inside a period the manager already approved and paid.
+  if (hoursApproved(answers.date, worker)) return { ok: false, errors: { date: 'Already approved' } };
   const { record, keys } = buildWorklogRecord(worker, questions, answers, now);
   record.id = generateToken();
   record.locked = '';

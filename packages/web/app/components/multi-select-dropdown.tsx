@@ -15,8 +15,8 @@ export function MultiSelectDropdown({ label, options, selected, onChange }: {
   const toggle = (v: string) => onChange(selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v]);
   return (
     <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen((o) => !o)}
-        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-left text-sm">
+      <button type="button" data-chevron onClick={() => setOpen((o) => !o)}
+        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm">
         {label}{selected.length ? ` (${selected.length})` : ''}
       </button>
       {open && (

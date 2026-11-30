@@ -74,15 +74,14 @@ test('loadHoursData aggregates entries + resolves attended locations, sorted new
   assert.equal(data.hasPlaces, true);
   assert.deepEqual(data.places, ['Site A', 'Site B']);
 
-  // entries: only this worker's rows, totalHours summed
-  assert.equal(data.entries.length, 2);
-  assert.equal(data.totalHours, 7.5);
-
-  // attended: only closed/corrected for this worker, newest first, with resolved location
-  assert.equal(data.attended.length, 2);
-  assert.deepEqual(data.attended.map((a) => a.id), ['a2', 'a1']);
-  assert.equal(data.attended[0].location, 'Site B');
-  assert.equal(data.attended[1].location, 'Site A');
+  // one list: this worker's 2 typed-in entries + 2 finished shifts (open/other workers' left out)
+  const shifts = data.rows.filter((x) => x.kind === 'shift');
+  assert.equal(data.rows.filter((x) => x.kind === 'entry').length, 2);
+  assert.deepEqual(shifts.map((a) => a.id), ['a2', 'a1']);
+  assert.equal(shifts[0].location, 'Site B');
+  assert.equal(shifts[1].location, 'Site A');
+  assert.equal(data.openHours, 19.5); // 4 + 3.5 + 8 + 4
+  assert.equal(data.lockedHours, 0);
 
   assert.match(data.today, /^\d{4}-\d{2}-\d{2}$/);
 });
@@ -110,8 +109,8 @@ test('instance scoping (min..max attendance date) still resolves rows at both ex
 
   const data = await loadHoursData(gw, worker);
 
-  assert.equal(data.attended.length, 3);
-  const byId = new Map(data.attended.map((a) => [a.id, a]));
+  assert.equal(data.rows.length, 3);
+  const byId = new Map(data.rows.map((a) => [a.id, a]));
   assert.equal(byId.get('a_early')?.location, 'Early Site');
   assert.equal(byId.get('a_mid')?.location, 'Mid Site');
   assert.equal(byId.get('a_late')?.location, 'Late Site');
@@ -128,8 +127,23 @@ test('no attendance rows -> empty attended, no instance scan needed; hasPlaces f
   const noPlacesWorker: Worker = { ...worker, places: [] };
   const data = await loadHoursData(gw, noPlacesWorker);
 
-  assert.deepEqual(data.attended, []);
-  assert.equal(data.entries.length, 0);
-  assert.equal(data.totalHours, 0);
+  assert.deepEqual(data.rows, []);
+  assert.equal(data.openHours, 0);
   assert.equal(data.hasPlaces, false);
+});
+
+test('approved-until locks both kinds of rows on or before the date', async () => {
+  const gw = createMemoryGateway({
+    Questions: QUESTIONS_TAB,
+    WorkLogs: [['id', 'phone', 'locked', 'hours', 'place', 'date'],
+      ['e_old', '15551230000', '', '4', 'Site A', '2026-06-01'],
+      ['e_new', '15551230000', '', '3', 'Site A', '2026-06-20']],
+    Attendance: [ATTENDANCE_HEADER,
+      attendanceRow({ id: 'a_old', instanceId: 'i1', phone: '15551230000', date: '2026-06-02', checkInAt: '2026-06-02T08:00:00.000Z', checkOutAt: '2026-06-02T16:00:00.000Z', hours: '8', status: 'closed' })],
+    ShiftInstances: [INSTANCES_HEADER, ['i1', 'tpl_1', 'Site A', '2026-06-02', '08:00', '16:00', '1', 'scheduled', '']],
+  });
+  const data = await loadHoursData(gw, { ...worker, hoursApprovedUntil: '2026-06-10' });
+  assert.deepEqual(data.rows.filter((x) => x.locked).map((x) => x.id).sort(), ['a_old', 'e_old']);
+  assert.equal(data.lockedHours, 12);
+  assert.equal(data.openHours, 3);
 });

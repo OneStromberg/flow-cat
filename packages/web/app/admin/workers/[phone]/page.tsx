@@ -2,8 +2,10 @@ import { redirect, notFound } from 'next/navigation';
 import Link from 'next/link';
 import { requireManagerOrAdmin } from '../../../../lib/session';
 import { getRequestGateway } from '../../../../lib/sheets';
-import { findWorker, loadActivePlaces, CITIES, GENDER, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, PAY_STRUCTURE } from '@scourage/worklog-core';
+import { findWorker, todayISO, loadActivePlaces, CITIES, GENDER, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, PAY_STRUCTURE } from '@scourage/worklog-core';
 import { WorkerCard } from './worker-card';
+import { ApproveHours } from './approve-hours';
+import { COMPANY_TZ } from '../../../../lib/sheets';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,6 +37,8 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
         {worker.teudatZeut && <p className="mt-1 text-sm text-gray-600">ID: {worker.teudatZeut}</p>}
         {worker.city && <p className="mt-1 text-sm text-gray-600">{worker.city}</p>}
       </div>
+
+      <ApproveHours phone={worker.phone} approvedUntil={worker.hoursApprovedUntil ?? ''} today={todayISO(COMPANY_TZ)} />
 
       <WorkerCard
         worker={worker}

@@ -1,6 +1,6 @@
 import { objectToRow, type SheetsGateway } from '@scourage/sheets-helper';
 import { normalizePhone } from '../data/phone.ts';
-import type { Worker } from '../data/workers.ts';
+import { hoursApproved, type Worker } from '../data/workers.ts';
 import type { Question } from '../questions/types.ts';
 import { validateAnswers } from '../submit/validate-answers.ts';
 import { buildWorklogRecord } from '../submit/build-record.ts';
@@ -67,7 +67,8 @@ export async function updateEntry(
   const entry = entries.find((e) => e.id === (id ?? '').trim());
   if (!entry) return { ok: false, reason: 'not_found' };
   if (normalizePhone(entry.phone) !== normalizePhone(worker.phone)) return { ok: false, reason: 'forbidden' };
-  if (entry.locked) return { ok: false, reason: 'locked' };
+  // Locked by hand, or the manager approved hours for that day (old date or the new one).
+  if (entry.locked || hoursApproved(entry.values.date, worker) || hoursApproved(answers.date, worker)) return { ok: false, reason: 'locked' };
 
   const v = validateAnswers(questions, answers, worker, tz, now);
   if (!v.ok) return { ok: false, errors: v.errors };

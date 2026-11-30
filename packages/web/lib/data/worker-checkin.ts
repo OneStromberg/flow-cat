@@ -6,6 +6,9 @@ import {
   listTemplates,
   listPlaces,
   todayISO,
+  yesterdayISO,
+  shiftEndMs,
+  placeGraceMins,
   localWallClockToUTC,
   wazeUrl,
   googleMapsUrl,
@@ -31,12 +34,28 @@ export interface InstanceWithAttendance {
   mapsUrl: string;
   selfieStart: boolean;
   selfieEnd: boolean;
+  /** Site centre + zone radius (null when the place has no coordinates). */
+  site: { lat: number; lng: number; radiusM: number } | null;
+  /** Scheduled start as ISO — paid time starts here even if the worker checks in earlier. */
+  startAt: string;
+  /** Scheduled end as ISO (night shifts end the next day). */
+  endAt: string;
+  /** Minutes after the start before it counts as late (place setting, default 10). */
+  graceMins: number;
 }
 
 export interface CheckinData {
   items: InstanceWithAttendance[];
   /** Company-timezone "today" (server-computed) — the header date must not drift to the browser's local date. */
   today: string;
+  /** Company timezone, so times show as the site's wall clock, not the phone's. */
+  tz: string;
+  /** The worker's next shift after today (within 30 days), so an empty day still says what's coming. */
+  next: { date: string; start: string; end: string; location: string } | null;
+  /** Older shifts still checked in (forgot to check out); only the manager can fix the hours. */
+  stale: Array<{ instanceId: string; date: string; location: string }>;
+  /** Number the "Call my manager" button dials (MANAGER_PHONE); '' hides the button. */
+  managerPhone: string;
 }
 
 /**
@@ -47,10 +66,11 @@ export interface CheckinData {
  */
 export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promise<CheckinData> {
   const today = todayISO(COMPANY_TZ);
+  const yesterday = yesterdayISO(COMPANY_TZ);
 
   // Load all today's instances, templates, places, and this worker's active assignments + attendance
   const [todayInstances, templates, places, workerAssignments, workerAttendance] = await Promise.all([
-    listInstances(gw, { from: today, to: today }),
+    listInstances(gw, { from: yesterday, to: addDaysISO(today, 30) }),
     listTemplates(gw),
     listPlaces(gw),
     listAssignments(gw, { employeePhone: worker.phone }),
@@ -62,14 +82,29 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
 
   // Filter instances assigned to this worker
   const assignedInstanceIds = new Set(workerAssignments.map((a) => a.instanceId));
-  const assignedInstances = todayInstances.filter((i) => assignedInstanceIds.has(i.id));
+  // Yesterday's shift stays on screen while it's still running (night shift past midnight)
+  // or while the worker is still checked in to it.
+  const nowMs = Date.now();
+  const upcoming = todayInstances
+    .filter((i) => assignedInstanceIds.has(i.id) && i.date > today && i.status !== 'cancelled')
+    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))[0];
+  const assignedInstances = todayInstances.filter((i) =>
+    i.date <= today &&
+    assignedInstanceIds.has(i.id) && (
+      i.date === today ||
+      nowMs < shiftEndMs(i.date, i.start, i.end, COMPANY_TZ) ||
+      workerAttendance.some((a) => a.instanceId === i.id && a.status === 'open')
+    ));
 
   // Attach attendance + template + place info per instance
   const items: InstanceWithAttendance[] = assignedInstances.map((instance) => {
     // Find the most relevant attendance record: prefer open, then closed
     const records = workerAttendance.filter((a) => a.instanceId === instance.id);
     const openRecord = records.find((a) => a.status === 'open') ?? null;
-    const closedRecord = records.find((a) => a.status === 'closed' || a.status === 'corrected') ?? null;
+    // Latest finished visit (older data may hold more than one per shift)
+    const closedRecord = records
+      .filter((a) => a.status === 'closed' || a.status === 'corrected')
+      .sort((a, b) => b.checkInAt.localeCompare(a.checkInAt))[0] ?? null;
     const tpl = templateMap.get(instance.templateId);
     const place = placeByName.get(instance.location);
     return {
@@ -83,6 +118,12 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
       mapsUrl: place ? googleMapsUrl(place.lat, place.lng, place.placeId) : '',
       selfieStart: tpl?.selfieStart ?? false,
       selfieEnd: tpl?.selfieEnd ?? false,
+      graceMins: placeGraceMins(place),
+      endAt: new Date(shiftEndMs(instance.date, instance.start, instance.end, COMPANY_TZ)).toISOString(),
+      startAt: localWallClockToUTC(instance.date, instance.start, COMPANY_TZ),
+      site: place && Number.isFinite(Number(place.lat)) && Number.isFinite(Number(place.lng)) && place.lat && place.lng
+        ? { lat: Number(place.lat), lng: Number(place.lng), radiusM: Number(place.geofenceRadiusM) || 100 }
+        : null,
     };
   });
 
@@ -96,6 +137,12 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
     const aOpen = a.item.attendance?.status === 'open';
     const bOpen = b.item.attendance?.status === 'open';
     if (aOpen !== bOpen) return aOpen ? -1 : 1;
+    // Finished shifts go to the bottom; the one still to do is the big card.
+    // Done = finished, cancelled, or already over without a check-in.
+    const done = (x: typeof a) => (x.item.attendance ? !(x.item.attendance.status === 'open') : x.item.instance.status === 'cancelled' || now > Date.parse(x.item.endAt));
+    const aDone = done(a);
+    const bDone = done(b);
+    if (aDone !== bDone) return aDone ? 1 : -1;
     return Math.abs(a.startMs - now) - Math.abs(b.startMs - now);
   });
   items.length = 0;
@@ -104,5 +151,26 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
   return {
     items,
     today,
+    tz: COMPANY_TZ,
+    stale: await staleOpen(gw, workerAttendance, new Set(items.map((i) => i.instance.id))),
+    next: upcoming ? { date: upcoming.date, start: upcoming.start, end: upcoming.end, location: upcoming.location } : null,
+    managerPhone: (process.env.MANAGER_PHONE ?? '').replace(/[^\d+]/g, ''),
   };
+}
+
+function addDaysISO(iso: string, n: number): string {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+async function staleOpen(gw: SheetsGateway, attendance: Attendance[], onScreen: Set<string>): Promise<CheckinData['stale']> {
+  const open = attendance.filter((a) => a.status === 'open' && !onScreen.has(a.instanceId));
+  if (!open.length) return [];
+  const dates = open.map((a) => a.date).filter(Boolean).sort();
+  const instances = dates.length ? await listInstances(gw, { from: dates[0], to: dates[dates.length - 1] }) : [];
+  const where = new Map(instances.map((i) => [i.id, i.location]));
+  return open
+    .map((a) => ({ instanceId: a.instanceId, date: a.date, location: where.get(a.instanceId) ?? '' }))
+    .sort((a, b) => b.date.localeCompare(a.date));
 }

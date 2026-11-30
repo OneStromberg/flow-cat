@@ -34,6 +34,29 @@ test('checkIn then checkOut computes hours and closes; double check-in rejected'
   assert.equal(co.ok, true); if (co.ok) assert.equal(co.hours, '8');
   const list = await listAttendance(g, { employeePhone:'15551230000' });
   assert.equal(list.length, 1); assert.equal(list[0].status, 'closed'); assert.equal(list[0].hours, '8');
+  const again = await checkIn(g, { instanceId:'tpl_1_20260701', employeePhone:'15551230000', at:'2026-07-02T06:10:00.000Z', lat:'32.08', lng:'34.78', photo:'', inGeofence:true });
+  assert.deepEqual(again, { ok: false, error: 'already finished' });
+});
+test('checkIn: refused while another shift is still open', async () => {
+  const g = createMemoryGateway({
+    ShiftInstances: [['id','template_id','location','date','start','end','headcount','status','generated_at'],
+      ['a','t','Site A','2026-07-01','08:00','16:00','1','scheduled',''],
+      ['b','t','Site B','2026-07-01','09:00','17:00','1','scheduled','']],
+    Attendance: [['id','instance_id','employee_phone','date','check_in_at','check_in_lat','check_in_lng','check_in_photo','check_in_in_geofence','check_out_at','check_out_lat','check_out_lng','check_out_photo','check_out_in_geofence','hours','status']],
+  });
+  assert.equal((await checkIn(g, { instanceId:'a', employeePhone:'p1', at:'2026-07-01T08:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true })).ok, true);
+  assert.deepEqual(await checkIn(g, { instanceId:'b', employeePhone:'p1', at:'2026-07-01T09:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true }), { ok: false, error: 'open elsewhere' });
+  // a day later the forgotten shift no longer blocks
+  assert.equal((await checkIn(g, { instanceId:'b', employeePhone:'p1', at:'2026-07-02T08:30:00.000Z', lat:'', lng:'', photo:'', inGeofence:true })).ok, true);
+});
+test('checkOut: early arrival is paid from the scheduled start; leaving before the start pays 0', async () => {
+  const g = gw();
+  await checkIn(g, { instanceId:'tpl_1_20260701', employeePhone:'p1', at:'2026-07-01T21:30:00.000Z', lat:'', lng:'', photo:'', inGeofence:true });
+  const co = await checkOut(g, { instanceId:'tpl_1_20260701', employeePhone:'p1', at:'2026-07-02T06:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true, paidFrom:'2026-07-01T22:00:00.000Z' });
+  assert.deepEqual(co, { ok: true, hours: '8' });
+  await checkIn(g, { instanceId:'tpl_1_20260701', employeePhone:'p2', at:'2026-07-01T20:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true });
+  const gone = await checkOut(g, { instanceId:'tpl_1_20260701', employeePhone:'p2', at:'2026-07-01T21:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true, paidFrom:'2026-07-01T22:00:00.000Z' });
+  assert.deepEqual(gone, { ok: true, hours: '0' });
 });
 test('adminCorrect uses an explicit hours override on a closed row', async () => {
   const g = createMemoryGateway({ Attendance: [
@@ -84,17 +107,18 @@ test('adminCorrect: explicit hours still wins over recomputation from timestamps
   assert.equal(row.check_out_at, '2026-07-01T18:30:00.000Z');
   assert.equal(row.hours, '5');
 });
-test('checkIn blocks a new worker once headcount is reached', async () => {
+test('checkIn lets an extra worker in past headcount and reports it', async () => {
   const g = createMemoryGateway({
     ShiftInstances: [['id','template_id','location','date','start','end','headcount','status','generated_at'],
       ['i1','t1','Site A','2026-07-01','08:00','16:00','1','scheduled','']],
     Attendance: [['id','instance_id','employee_phone','date','check_in_at','check_in_lat','check_in_lng','check_in_photo','check_in_in_geofence','check_out_at','check_out_lat','check_out_lng','check_out_photo','check_out_in_geofence','hours','status'],
       ['a1','i1','p1','2026-07-01','2026-07-01T08:00:00.000Z','','','','yes','','','','','','','open']],
   });
-  const blocked = await checkIn(g, { instanceId:'i1', employeePhone:'p2', at:'2026-07-01T08:05:00.000Z', lat:'', lng:'', photo:'', inGeofence:true });
-  assert.deepEqual(blocked, { ok:false, error:'shift is full' });
+  const extra = await checkIn(g, { instanceId:'i1', employeePhone:'p2', at:'2026-07-01T08:05:00.000Z', lat:'', lng:'', photo:'', inGeofence:true });
+  assert.equal(extra.ok, true);
+  assert.deepEqual(extra.ok && extra.over, { workers: 2, headcount: 1 });
 });
-test('checkIn allows up to headcount distinct workers', async () => {
+test('checkIn: no over-headcount flag up to headcount', async () => {
   const g = createMemoryGateway({
     ShiftInstances: [['id','template_id','location','date','start','end','headcount','status','generated_at'],
       ['i1','t1','Site A','2026-07-01','08:00','16:00','2','scheduled','']],
@@ -102,7 +126,8 @@ test('checkIn allows up to headcount distinct workers', async () => {
   });
   assert.equal((await checkIn(g, { instanceId:'i1', employeePhone:'p1', at:'2026-07-01T08:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true })).ok, true);
   assert.equal((await checkIn(g, { instanceId:'i1', employeePhone:'p2', at:'2026-07-01T08:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true })).ok, true);
-  assert.equal((await checkIn(g, { instanceId:'i1', employeePhone:'p3', at:'2026-07-01T08:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true })).ok, false);
+  const third = await checkIn(g, { instanceId:'i1', employeePhone:'p3', at:'2026-07-01T08:00:00.000Z', lat:'', lng:'', photo:'', inGeofence:true });
+  assert.deepEqual(third.ok && third.over, { workers: 3, headcount: 2 });
 });
 test('checkOut rejects a checkout less than 60s after check-in', async () => {
   const g = createMemoryGateway({ Attendance: [

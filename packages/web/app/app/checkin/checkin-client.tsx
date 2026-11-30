@@ -1,12 +1,14 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import type { CheckinData } from '../../../lib/data/worker-checkin';
 import { GeoPoller } from './geo-poller';
-import { t, DEFAULT_LANG, type Lang } from '../../../lib/i18n/strings';
+import { DebugGeoPanel } from './debug-geo-panel';
+import { t, tf, fmtHours, DEFAULT_LANG, type Lang } from '../../../lib/i18n/strings';
 import { compressImage } from '../../../lib/image-compress';
 import { swrFetcher } from '../../../lib/swr-fetcher';
+import { useHydrated } from '../../../lib/swr-session-cache';
 
 interface CheckinClientProps {
   workerName: string;
@@ -15,11 +17,26 @@ interface CheckinClientProps {
 
 export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClientProps) {
   const { data } = useSWR<CheckinData>('/api/worker/checkin', swrFetcher);
+  const hydrated = useHydrated();
   const { mutate } = useSWRConfig();
   const [busy, setBusy] = useState<string | null>(null);
   const [geofenceWarning, setGeofenceWarning] = useState<string | null>(null);
-  const [geoError, setGeoError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Shift the last action was for, so any error can be reported to the manager.
+  const [lastInstanceId, setLastInstanceId] = useState<string | null>(null);
+  const [problemCode, setProblemCode] = useState<string | null>(null);
+  // Can't check in/out because of location (outside the zone, permission blocked, no GPS fix):
+  // keep what we know so "Tell my manager" can send it and "Try again" can repeat the action.
+  const [outside, setOutside] = useState<{ instanceId: string; action: 'in' | 'out'; kind: 'zone' | 'denied' | 'nosignal' | 'offline'; lat?: number; lng?: number } | null>(null);
+  // Per-shift "tell my manager" from a card or notice (missed shift, unfinished old shift).
+  const [reported, setReported] = useState<Record<string, 'sending' | 'sent' | 'failed'>>({});
+  // Location check during an open shift says they're away from the site.
+  const [offsite, setOffsite] = useState(false);
+  // Leaving early: the server asked to confirm; keep the fix + photo so "Yes" doesn't re-ask for them.
+  const [early, setEarly] = useState<{ instanceId: string; end: string; lat?: number; lng?: number; photo?: string } | null>(null);
+  // Selfie needed: explain first, open the camera only when the worker taps "Open camera".
+  const [selfieFor, setSelfieFor] = useState<{ instanceId: string; action: 'in' | 'out'; reason?: string; lat: number; lng: number; cancelled?: boolean } | null>(null);
+  const [helpState, setHelpState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const items = data?.items ?? [];
 
@@ -60,36 +77,50 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
     });
   }
 
-  async function handleAction(instanceId: string, action: 'in' | 'out') {
+  async function handleAction(instanceId: string, action: 'in' | 'out', confirmed?: { lat?: number; lng?: number; photo?: string; reason?: string }) {
     // Guard: items haven't loaded yet (data undefined) — the buttons that call this
     // aren't rendered until data is present, but stay defensive rather than trust that.
     if (!data) return;
 
     setGeofenceWarning(null);
-    setGeoError(null);
     setActionError(null);
+    setOutside(null);
+    setEarly(null);
+    setHelpState('idle');
+    setSelfieFor(null);
+    setLastInstanceId(instanceId);
+    setProblemCode(null);
     setBusy(instanceId + ':' + action);
 
     try {
       const item = items.find((it) => it.instance.id === instanceId);
       const needsSelfie = action === 'in' ? !!item?.selfieStart : !!item?.selfieEnd;
-      let photo: string | undefined;
-      if (needsSelfie) {
-        const captured = await captureSelfie();
-        if (!captured) {
-          setActionError(t('checkin.cameraFailed', lang));
+      // Leaving early: ask why first, before any camera or location step.
+      if (action === 'out' && !confirmed?.reason && item && Date.now() < Date.parse(item.endAt) - 15 * 60000) {
+        setEarly({ instanceId, end: item.instance.end });
+        setBusy(null);
+        return;
+      }
+      const photo: string | undefined = confirmed?.photo;
+      const { lat, lng } = confirmed?.lat !== undefined ? (confirmed as { lat: number; lng: number }) : await getPosition();
+
+      if (needsSelfie && !photo) {
+        // Not at the site: say so now, rather than after they've taken the selfie.
+        if (item?.site && distanceM(lat, lng, item.site.lat, item.site.lng) > item.site.radiusM) {
+          setOutside({ instanceId, action, kind: 'zone', lat, lng });
           setBusy(null);
           return;
         }
-        photo = await compressImage(captured);
+        setSelfieFor({ instanceId, action, reason: confirmed?.reason, lat, lng });
+        setBusy(null);
+        return;
       }
 
-      const { lat, lng } = await getPosition();
 
       const res = await fetch('/api/checkin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ instanceId, action, lat, lng, photo }),
+        body: JSON.stringify({ instanceId, action, lat, lng, photo, confirmEarly: !!confirmed?.reason, earlyReason: confirmed?.reason }),
       });
 
       const result = (await res.json()) as {
@@ -98,6 +129,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
         message?: string;
         hours?: string;
         inGeofence?: boolean;
+        end?: string;
       };
 
       if (res.ok && result.ok) {
@@ -106,15 +138,39 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
         }
         // Revalidate the shift list so the button flips in→out (was router.refresh()).
         await mutate('/api/worker/checkin');
+      } else if (result.error === 'early_checkout') {
+        setEarly({ instanceId, end: result.end ?? '', lat, lng, photo });
+      } else if (result.error === 'open elsewhere') {
+        setActionError(t('checkin.openElsewhere', lang));
+        await mutate('/api/worker/checkin');
+      } else if (result.error === 'already finished') {
+        setActionError(t('checkin.alreadyFinished', lang));
+        await mutate('/api/worker/checkin');
+      } else if (result.error === 'too_soon') {
+        setActionError(t('checkin.tooSoon', lang));
+      } else if (result.error === 'outside_geofence') {
+        setOutside({ instanceId, action, kind: 'zone', lat, lng });
       } else {
         // Regression note: a geofence-blocked checkout returns 422 (res.ok === false), so it
         // always lands here as a blocking actionError — it can never fall into the soft
         // geofenceWarning branch above, which only fires on a successful (res.ok) response.
-        setActionError(result.message ?? result.error ?? t('checkin.generic', lang));
+        // Server wording is English/technical: show a plain message, send the raw reason to the manager.
+        const known: Record<string, string> = {
+          'shift over': tf('checkin.missedShift', lang, { end: result.end ?? '' }),
+          cancelled: t('checkin.cancelled', lang),
+        };
+        setActionError(known[result.error ?? ''] ?? t('checkin.generic', lang));
+        setProblemCode(result.error ?? `http ${res.status}`);
+        if (known[result.error ?? '']) await mutate('/api/worker/checkin');
       }
     } catch (err: unknown) {
       if (err instanceof GeolocationDeniedError) {
-        setGeoError(t('checkin.geoDenied', lang));
+        setOutside({ instanceId, action, kind: 'denied' });
+      } else if (err instanceof NoSignalError) {
+        setOutside({ instanceId, action, kind: 'nosignal' });
+      } else if (!navigator.onLine || err instanceof TypeError) {
+        // fetch() throws TypeError when there's no connection
+        setOutside({ instanceId, action, kind: 'offline' });
       } else {
         setActionError(t('checkin.network', lang));
       }
@@ -123,7 +179,103 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
     }
   }
 
-  if (!data) {
+  // Message boxes sit above the cards; bring them into view when one opens.
+  const anyPanel = !!(selfieFor || early || outside || actionError);
+  useEffect(() => {
+    if (anyPanel) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [anyPanel]);
+
+  async function takeSelfie() {
+    if (!selfieFor) return;
+    // Opened straight from the tap, so the phone allows the camera.
+    const captured = await captureSelfie();
+    if (!captured) {
+      setSelfieFor({ ...selfieFor, cancelled: true });
+      return;
+    }
+    const { instanceId, action, reason, lat, lng } = selfieFor;
+    setSelfieFor(null);
+    await handleAction(instanceId, action, { lat, lng, reason, photo: await compressImage(captured) });
+  }
+
+  async function tellManager() {
+    let pos: { lat?: number; lng?: number } = {};
+    if (items.length === 0) {
+      try { pos = await getPosition(); } catch { /* location is optional here */ }
+    }
+    const body = items.length === 0
+      ? { kind: 'noshift', noneAhead: !data?.next, ...pos }
+      : outside
+        ? { instanceId: outside.instanceId, kind: outside.kind, lat: outside.lat, lng: outside.lng }
+        : { instanceId: lastInstanceId, kind: 'other', problem: problemCode ? `${actionError} (${problemCode})` : actionError };
+    if (!('instanceId' in body) && body.kind !== 'noshift') return;
+    if ('instanceId' in body && !body.instanceId) return;
+    setHelpState('sending');
+    try {
+      const res = await fetch('/api/checkin/help', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      setHelpState(res.ok ? 'sent' : 'failed');
+    } catch {
+      setHelpState('failed');
+    }
+  }
+
+  const callButton = data?.managerPhone ? (
+    <a href={`tel:${data.managerPhone}`} className="block w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-center text-base font-medium text-gray-900">
+      📞 {t('checkin.callManager', lang)}
+    </a>
+  ) : null;
+
+  async function report(instanceId: string, problem: string) {
+    setReported((r) => ({ ...r, [instanceId]: 'sending' }));
+    try {
+      const res = await fetch('/api/checkin/help', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instanceId, kind: 'other', problem }) });
+      setReported((r) => ({ ...r, [instanceId]: res.ok ? 'sent' : 'failed' }));
+    } catch {
+      setReported((r) => ({ ...r, [instanceId]: 'failed' }));
+    }
+  }
+
+  const reportButton = (instanceId: string, problem: string) => (
+    <>
+      {reported[instanceId] === 'sent' ? (
+        <p className="font-medium text-green-700">{t('checkin.toldManager', lang)}</p>
+      ) : (
+        <button type="button" onClick={() => report(instanceId, problem)} disabled={reported[instanceId] === 'sending'}
+          className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
+          {reported[instanceId] === 'sending' ? t('checkin.saving', lang) : t('checkin.tellManager', lang)}
+        </button>
+      )}
+      {reported[instanceId] === 'failed' && <p className="text-sm text-red-700">{t('checkin.network', lang)}</p>}
+      {callButton}
+    </>
+  );
+
+  // "Tell my manager" (+ "Call" when a number is set) — offered with every problem, so the worker is never stuck.
+  const helpButtons = (
+    <>
+      {helpState === 'sent' ? (
+        <p className="font-medium text-green-700">{t('checkin.toldManager', lang)}</p>
+      ) : (
+        <button type="button" onClick={tellManager} disabled={helpState === 'sending'}
+          className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
+          {helpState === 'sending' ? t('checkin.saving', lang) : t('checkin.tellManager', lang)}
+        </button>
+      )}
+      {helpState === 'failed' && <p className="text-sm text-red-700">{t('checkin.network', lang)}</p>}
+      {callButton}
+    </>
+  );
+
+  // "Next shift: Wednesday, 02.12 · ТЕСТ · 08:00–16:00"
+  const nextShift = data?.next ? (
+    <div className="rounded-xl border border-gray-200 bg-white p-4">
+      <div className="text-sm font-medium uppercase tracking-wide text-gray-500">{t('checkin.nextShift', lang)}</div>
+      <div className="mt-1 text-lg font-semibold text-gray-900">{fmtDay(data.next.date, lang)}</div>
+      <div className="text-gray-700">{data.next.location} · {data.next.start}–{data.next.end}</div>
+    </div>
+  ) : null;
+
+  if (!data || !hydrated) {
     return (
       <main className="mx-auto max-w-md p-5" aria-busy="true" aria-live="polite">
         <div className="animate-pulse space-y-4">
@@ -142,111 +294,184 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
 
   return (
     <main className="mx-auto max-w-md p-5">
+      {process.env.NODE_ENV !== 'production' && <DebugGeoPanel site={items[0]?.site ?? null} />}
       <h1 className="text-xl font-semibold">{t('checkin.title', lang)}</h1>
-      <p className="mt-1 text-sm text-gray-500">{t('checkin.today', lang)} · {data.today}</p>
+      <p className="mt-1 text-gray-500">{fmtDay(data.today, lang)}</p>
+      {/* Old shifts still checked in: shown whatever today looks like. */}
+      <div className="mt-6 space-y-3 empty:hidden">
+        {(data.stale ?? []).map((st) => (
+          <div key={st.instanceId} className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+            <p className="text-amber-900">{tf('checkin.stale', lang, { date: fmtShortDate(st.date), location: st.location || '—' })}</p>
+            {reportButton(st.instanceId, `Не отметил(а) уход: ${st.date} ${st.location}`)}
+          </div>
+        ))}
+      </div>
       <div className="mt-6">
         {items.length === 0 ? (
-          <p className="text-sm text-gray-600">
-            {t('checkin.empty', lang)}
-          </p>
+          <div className="space-y-4">
+            <p className="text-lg text-gray-800">{t('checkin.empty', lang)}</p>
+            {nextShift ?? <p className="text-gray-700">{t('checkin.noUpcoming', lang)}</p>}
+            <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
+              <p className="text-gray-700">{t(data.next ? 'checkin.noShiftHelp' : 'checkin.noShiftsHelp', lang)}</p>
+              {helpButtons}
+            </div>
+          </div>
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-gray-500">{t('checkin.hi', lang)} {workerName}</p>
 
-            {openInstanceId && <GeoPoller instanceId={openInstanceId} />}
+            {openInstanceId && <GeoPoller instanceId={openInstanceId} lang={lang} onZone={(inZone) => setOffsite(!inZone)} />}
 
             {geofenceWarning && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                 {geofenceWarning}
               </div>
             )}
-            {geoError && (
-              <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
-                {geoError}
-              </div>
-            )}
             {actionError && (
-              <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
-                {actionError}
+              <div className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4">
+                <p className="text-red-800">{actionError}</p>
+                {lastInstanceId && helpButtons}
               </div>
             )}
+
+            {selfieFor && (
+              <div className="space-y-3 rounded-xl border border-sky-300 bg-sky-50 p-4">
+                <p className="text-sky-900">{t(selfieFor.action === 'in' ? 'checkin.selfieStartWhy' : 'checkin.selfieEndWhy', lang)}</p>
+                {selfieFor.cancelled && <p className="font-medium text-red-700">{t('checkin.selfieCancelled', lang)}</p>}
+                <button type="button" onClick={takeSelfie}
+                  className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white">
+                  📷 {t('checkin.openCamera', lang)}
+                </button>
+                <button type="button" onClick={() => setSelfieFor(null)}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-base font-medium text-gray-900">
+                  {t('common.cancel', lang)}
+                </button>
+              </div>
+            )}
+
+            {early && (
+              <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                <p className="text-amber-900">{tf('checkin.earlyConfirm', lang, { end: early.end })}</p>
+                <p className="font-medium text-amber-900">{t('checkin.earlyWhy', lang)}</p>
+                {(['sick', 'released', 'other'] as const).map((reason) => (
+                  <button key={reason} type="button" disabled={busy !== null}
+                    onClick={() => handleAction(early.instanceId, 'out', { ...early, reason })}
+                    className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
+                    {t(`checkin.reason.${reason}`, lang)}
+                  </button>
+                ))}
+                <button type="button" onClick={() => setEarly(null)}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-base font-medium text-gray-900">
+                  {t('checkin.earlyNo', lang)}
+                </button>
+              </div>
+            )}
+
+            {outside && (
+              <div className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4">
+                <p className="text-red-800">{t(outside.kind === 'zone' ? 'checkin.outsideBlocked' : outside.kind === 'denied' ? 'checkin.geoDenied' : outside.kind === 'offline' ? 'checkin.offline' : 'checkin.noSignal', lang)}</p>
+                {outside.kind === 'denied' && <p className="text-sm text-red-800">{t('checkin.geoDeniedHow', lang)}</p>}
+                {outside.kind !== 'zone' && (
+                  <button type="button" disabled={busy !== null} onClick={() => handleAction(outside.instanceId, outside.action)}
+                    className="w-full rounded-lg border-2 border-gray-900 bg-white px-4 py-3 text-base font-medium text-gray-900 disabled:opacity-50">
+                    {busy ? t('checkin.saving', lang) : t('checkin.retry', lang)}
+                  </button>
+                )}
+                {outside.kind === 'offline' ? callButton : helpButtons}
+              </div>
+            )}
+
+            {offsite && openInstanceId && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">{t('checkin.offsite', lang)}</div>
+            )}
+
 
             <input ref={fileRef} type="file" accept="image/*" capture="user" className="hidden" />
 
             <ul className="space-y-3">
-              {items.map(({ instance, attendance, role, instructions, address, contact, wazeUrl: navUrl, mapsUrl }, index) => {
+              {items.map(({ instance, attendance, role, instructions, address, contact, wazeUrl: navUrl, mapsUrl, startAt, endAt, graceMins, selfieStart, selfieEnd }, index) => {
                 const isOpen = attendance?.status === 'open';
                 const isClosed = attendance?.status === 'closed' || attendance?.status === 'corrected';
+                const isCancelled = instance.status === 'cancelled' && !attendance;
+                const isMissed = !attendance && !isCancelled && Date.now() > Date.parse(endAt);
                 const busyKey = instance.id + (isOpen ? ':out' : ':in');
                 const isBusy = busy === busyKey;
                 const isPrimary = index === 0;
+                const lateMins = attendance?.checkInAt ? Math.floor((Date.parse(attendance.checkInAt) - Date.parse(startAt)) / 60000) : 0;
 
                 return (
                   <li
                     key={instance.id}
-                    className={
-                      isPrimary
-                        ? 'flex items-start justify-between gap-4 rounded-lg border-2 border-gray-900 bg-gray-50 p-4'
-                        : 'flex items-start justify-between gap-4 rounded-lg border border-gray-200 p-3'
-                    }
+                    className={`rounded-xl bg-white p-4 ${isPrimary ? 'border-2 border-gray-900' : 'border border-gray-200'}`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className={isPrimary ? 'text-base font-semibold text-gray-900' : 'text-sm font-medium text-gray-700'}>
-                        {instance.location}
+                    <div className="flex items-baseline justify-between gap-3">
+                      <div className="min-w-0 text-lg font-semibold text-gray-900">{instance.location}</div>
+                      <div className="shrink-0 text-right font-medium tabular-nums text-gray-700">
+                        {instance.start}{instance.date !== data.today && <span className="text-sm font-normal text-gray-500"> {t('checkin.yesterday', lang)}</span>}
+                        –{instance.end}{instance.date === data.today && instance.end < instance.start && <span className="text-sm font-normal text-gray-500"> {t('checkin.tomorrow', lang)}</span>}
                       </div>
-                      <div className="mt-0.5 text-sm text-gray-500">
-                        {instance.start} – {instance.end}
+                    </div>
+                    {role && <div className="mt-1 font-medium text-gray-800">{role}</div>}
+                    {((!attendance && selfieStart) || (isOpen && selfieEnd)) && (
+                      <div className="mt-1 text-gray-600">📷 {t(isOpen ? 'checkin.selfieEndHint' : 'checkin.selfieStartHint', lang)}</div>
+                    )}
+                    {isOpen && attendance?.checkInAt && (
+                      <div className="mt-2 font-medium text-green-700">
+                        {t('checkin.checkedInAt', lang)} {formatTime(attendance.checkInAt, data.tz)}
                       </div>
-                      {role && (
-                        <div className="mt-1 text-sm font-bold text-gray-800">{role}</div>
-                      )}
-                      {(instructions || address || contact) && (
-                        <details className="mt-2 text-sm text-gray-600">
-                          <summary className="cursor-pointer font-medium text-gray-700">{t('checkin.details', lang)}</summary>
-                          <div className="mt-1 space-y-1">
-                            {instructions && <div className="whitespace-pre-wrap"><span className="font-medium">{t('checkin.instructions', lang)}: </span>{instructions}</div>}
-                            {address && <div><span className="font-medium">{t('checkin.address', lang)}: </span>{address}</div>}
-                            {contact && <div><span className="font-medium">{t('checkin.contact', lang)}: </span>{contact}</div>}
-                            {navUrl && <a href={navUrl} target="_blank" rel="noreferrer" className="text-blue-600 underline">{t('checkin.waze', lang)}</a>}
-                            {mapsUrl && <a href={mapsUrl} target="_blank" rel="noreferrer" className="ml-3 text-blue-600 underline">{t('checkin.maps', lang)}</a>}
+                    )}
+                    {lateMins > graceMins && (
+                      <div className="font-medium text-amber-700">{tf('checkin.late', lang, { time: fmtHours(lateMins / 60, lang) })}</div>
+                    )}
+                    {isOpen && attendance?.checkInAt && attendance.checkInAt < startAt && (
+                      <div className="text-gray-600">{tf('checkin.paidFrom', lang, { start: instance.start })}</div>
+                    )}
+                    {isClosed && attendance?.checkInAt && attendance?.checkOutAt && (
+                      <div className="mt-2 font-medium text-green-700">{t('checkin.finished', lang)}</div>
+                    )}
+                    {isClosed && attendance?.checkInAt && attendance?.checkOutAt && (
+                      <div className="mt-1 text-gray-600 tabular-nums">
+                        {formatTime(attendance.checkInAt, data.tz)}–{formatTime(attendance.checkOutAt, data.tz)}{attendance.hours ? ` · ${fmtHours(attendance.hours, lang)}` : ''}
+                      </div>
+                    )}
+                    {(instructions || address || contact) && (
+                      <details className="mt-3 text-gray-700">
+                        <summary className="cursor-pointer font-medium">{t('checkin.details', lang)}</summary>
+                        <div className="mt-2 space-y-2">
+                          {instructions && <div className="whitespace-pre-wrap"><span className="font-medium">{t('checkin.instructions', lang)}: </span>{instructions}</div>}
+                          {address && <div><span className="font-medium">{t('checkin.address', lang)}: </span>{address}</div>}
+                          {contact && <div><span className="font-medium">{t('checkin.contact', lang)}: </span>{contact}</div>}
+                          <div className="flex gap-4">
+                            {navUrl && <a href={navUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">{t('checkin.waze', lang)}</a>}
+                            {mapsUrl && <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">{t('checkin.maps', lang)}</a>}
                           </div>
-                        </details>
-                      )}
-                      {isOpen && attendance?.checkInAt && (
-                        <div className="mt-1 text-xs text-green-700">
-                          {t('checkin.checkedInAt', lang)} {formatTime(attendance.checkInAt)}
                         </div>
-                      )}
-                      {isClosed && attendance?.checkInAt && attendance?.checkOutAt && (
-                        <div className="mt-1 text-xs text-gray-500">
-                          {t('checkin.checkedIn', lang)} {formatTime(attendance.checkInAt)} → {t('checkin.out', lang)} {formatTime(attendance.checkOutAt)}{attendance.hours ? ` · ${attendance.hours}h` : ''}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex-shrink-0">
-                      {isOpen ? (
-                        <button
-                          disabled={isBusy}
-                          onClick={() => handleAction(instance.id, 'out')}
-                          className="rounded-lg bg-gray-900 px-5 py-3 text-base font-medium text-white disabled:opacity-50"
-                        >
-                          {isBusy ? t('checkin.saving', lang) : t('checkin.end', lang)}
-                        </button>
-                      ) : (
-                        <button
-                          disabled={isBusy}
-                          onClick={() => handleAction(instance.id, 'in')}
-                          className="rounded-lg bg-gray-900 px-5 py-3 text-base font-medium text-white disabled:opacity-50"
-                        >
-                          {isBusy ? t('checkin.saving', lang) : t('checkin.start', lang)}
-                        </button>
-                      )}
-                    </div>
+                      </details>
+                    )}
+                    {isCancelled && <p className="mt-3 font-medium text-gray-500">{t('checkin.cancelled', lang)}</p>}
+                    {isMissed && (
+                      <div className="mt-3 space-y-3">
+                        <p className="text-red-800">{tf('checkin.missedShift', lang, { end: instance.end })}</p>
+                        {reportButton(instance.id, `Смена прошла без отметки: ${instance.date} ${instance.start}–${instance.end}`)}
+                      </div>
+                    )}
+                    {!isClosed && !isCancelled && !isMissed && !isOpen && openInstanceId && (
+                      <p className="mt-4 rounded-lg bg-gray-100 px-4 py-3 text-center text-gray-600">
+                        {tf('checkin.finishOtherFirst', lang, { location: items.find((it) => it.instance.id === openInstanceId)?.instance.location ?? '' })}
+                      </p>
+                    )}
+                    {!isClosed && !isCancelled && !isMissed && (isOpen || !openInstanceId) && <button
+                      disabled={isBusy}
+                      onClick={() => handleAction(instance.id, isOpen ? 'out' : 'in')}
+                      className={`mt-4 w-full rounded-lg px-5 py-3.5 text-lg font-semibold disabled:opacity-50 ${isOpen ? 'border-2 border-gray-900 bg-white text-gray-900' : 'bg-gray-900 text-white'}`}
+                    >
+                      {isBusy ? t('checkin.saving', lang) : t(isOpen ? 'checkin.end' : 'checkin.start', lang)}
+                    </button>}
                   </li>
                 );
               })}
             </ul>
+            {items.every((it) => (it.attendance ? it.attendance.status !== 'open' : it.instance.status === 'cancelled' || Date.now() > Date.parse(it.endAt))) && nextShift}
           </div>
         )}
       </div>
@@ -257,32 +482,58 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
 class GeolocationDeniedError extends Error {}
+class NoSignalError extends Error {}
 
-function getPosition(): Promise<{ lat: number; lng: number }> {
+function locate(highAccuracy: boolean): Promise<{ lat: number; lng: number }> {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new GeolocationDeniedError('Geolocation not supported'));
-      return;
-    }
     navigator.geolocation.getCurrentPosition(
       (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          reject(new GeolocationDeniedError('Permission denied'));
-        } else {
-          reject(new Error('Geolocation error'));
-        }
-      },
-      // High-accuracy GPS, fresh fix (no cached position), 10s ceiling.
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+      (err) => reject(err.code === err.PERMISSION_DENIED ? new GeolocationDeniedError('Permission denied') : new NoSignalError(err.message)),
+      highAccuracy
+        ? { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 } // fresh GPS fix
+        : { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }, // Wi-Fi/cell: works indoors
     );
   });
 }
 
-function formatTime(iso: string): string {
+/** GPS first; indoors GPS often times out, so fall back to the coarser Wi-Fi/cell position. */
+async function getPosition(): Promise<{ lat: number; lng: number }> {
+  if (!navigator.geolocation) throw new GeolocationDeniedError('Geolocation not supported');
   try {
-    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return await locate(true);
+  } catch (err) {
+    if (err instanceof GeolocationDeniedError) throw err;
+    return locate(false);
+  }
+}
+
+/** Straight-line distance in metres (the server makes the real zone decision). */
+function distanceM(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const rad = Math.PI / 180;
+  const a = Math.sin(((lat2 - lat1) * rad) / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lng2 - lng1) * rad) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(a));
+}
+
+/** 2026-06-29 → 29.06 */
+function fmtShortDate(iso: string): string {
+  const m = iso.match(/^\d{4}-(\d{2})-(\d{2})$/);
+  return m ? `${m[2]}.${m[1]}` : iso;
+}
+
+function formatTime(iso: string, tz: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz }).format(new Date(iso));
   } catch {
     return iso;
   }
+}
+
+const LOCALE: Record<Lang, string> = { ru: 'ru-RU', en: 'en-GB', he: 'he-IL' };
+
+/** 2026-11-30 → "Понедельник, 30.11" */
+function fmtDay(iso: string, lang: Lang): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso;
+  const wd = new Intl.DateTimeFormat(LOCALE[lang], { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
+  return `${wd.charAt(0).toUpperCase()}${wd.slice(1)}, ${m[3]}.${m[2]}`;
 }

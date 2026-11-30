@@ -67,3 +67,10 @@ export function localWallClockToUTC(date: string, hhmm: string, tz: string): str
   const offset = Date.parse(wallClockISO(probe, tz) + 'Z') - Date.parse(wallClockISO(probe, 'UTC') + 'Z');
   return new Date(asUTC - offset).toISOString();
 }
+
+/** When a shift ends, as epoch ms. A shift whose end is before its start (22:00–06:00) ends the next day. */
+export function shiftEndMs(date: string, start: string, end: string, tz: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  const endDate = end < start ? new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10) : date;
+  return Date.parse(localWallClockToUTC(endDate, end, tz));
+}

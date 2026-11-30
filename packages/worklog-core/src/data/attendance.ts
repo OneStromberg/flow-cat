@@ -118,7 +118,7 @@ export async function checkIn(
     photo: string;
     inGeofence: boolean;
   },
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; id: string; over?: { workers: number; headcount: number } } | { ok: false; error: string }> {
   // Look up the ShiftInstance to get the date
   const instanceRows = rowsToObjects(await gateway.readTab('ShiftInstances'));
   const instance = instanceRows.find(
@@ -141,17 +141,43 @@ export async function checkIn(
     return { ok: false, error: 'already checked in' };
   }
 
-  // Headcount cap: distinct workers already on this instance must not exceed headcount.
+  // One visit per shift: once checked out, the manager corrects mistakes (no second check-in).
+  const finished = attRows.some(
+    (o) =>
+      (o.instance_id ?? '').trim() === params.instanceId &&
+      (o.employee_phone ?? '').trim() === params.employeePhone &&
+      ['closed', 'corrected'].includes((o.status ?? '').trim()),
+  );
+  if (finished) {
+    return { ok: false, error: 'already finished' };
+  }
+
+  // One shift at a time: finish the open one before starting another. Only shifts started in the
+  // last 24 h count — an old forgotten check-out is the manager's to fix and must not lock the worker out.
+  const nowMs = Date.parse(params.at);
+  const openElsewhere = attRows.some(
+    (o) =>
+      (o.employee_phone ?? '').trim() === params.employeePhone &&
+      (o.status ?? '').trim() === 'open' &&
+      (o.instance_id ?? '').trim() !== params.instanceId &&
+      nowMs - Date.parse((o.check_in_at ?? '').trim()) < 24 * 3600_000,
+  );
+  if (openElsewhere) {
+    return { ok: false, error: 'open elsewhere' };
+  }
+
+  // Headcount: an assigned worker is never turned away at the site (the manager assigned them).
+  // Going over is reported back so the caller can tell the managers.
   const headcount = Number((instance.headcount ?? '').trim());
+  let over: { workers: number; headcount: number } | undefined;
   if (Number.isFinite(headcount) && headcount > 0) {
     const workersOnInstance = new Set(
       attRows
         .filter((o) => (o.instance_id ?? '').trim() === params.instanceId && (o.employee_phone ?? '').trim() !== '')
         .map((o) => (o.employee_phone ?? '').trim()),
     );
-    if (!workersOnInstance.has(params.employeePhone) && workersOnInstance.size >= headcount) {
-      return { ok: false, error: 'shift is full' };
-    }
+    workersOnInstance.add(params.employeePhone);
+    if (workersOnInstance.size > headcount) over = { workers: workersOnInstance.size, headcount };
   }
 
   const header = await ensureAttHeader(gateway);
@@ -177,7 +203,7 @@ export async function checkIn(
   };
 
   await gateway.appendRow('Attendance', objectToRow(record, header));
-  return { ok: true, id };
+  return over ? { ok: true, id, over } : { ok: true, id };
 }
 
 export async function checkOut(
@@ -190,6 +216,8 @@ export async function checkOut(
     lng: string;
     photo: string;
     inGeofence: boolean;
+    /** Scheduled start (ISO). Arriving early doesn't add paid time: hours count from here at the earliest. */
+    paidFrom?: string;
   },
 ): Promise<{ ok: true; hours: string } | { ok: false; error: string }> {
   const rows = await gateway.readTab('Attendance');
@@ -220,7 +248,8 @@ export async function checkOut(
     return { ok: false, error: 'too_soon' };
   }
 
-  const hours = String(hoursBetween(checkInAt, params.at));
+  const from = params.paidFrom && Date.parse(params.paidFrom) > ci ? params.paidFrom : checkInAt;
+  const hours = String(Math.max(0, hoursBetween(from, params.at)));
 
   const newRow = [...rows[i]];
   newRow[header.indexOf('check_out_at')] = params.at;
