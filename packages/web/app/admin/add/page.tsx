@@ -7,12 +7,13 @@ import { AddWorkerForm } from './add-worker-form';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default async function AddWorkerPage() {
+export default async function AddWorkerPage({ searchParams }: { searchParams: Promise<{ phone?: string; name?: string }> }) {
   const admin = await requireManagerOrAdmin();
   if (!admin) redirect('/');
   const isAdmin = admin.role === 'admin';
   const gw = getRequestGateway();
   const places = await loadActivePlaces(gw);
+  const { phone = '', name = '' } = await searchParams; // prefilled from a Telegram call card
   return (
     <main className="mx-auto max-w-md p-5">
       <div className="flex items-center justify-between">
@@ -24,6 +25,7 @@ export default async function AddWorkerPage() {
         cities={CITIES}
         enums={{ transportation: TRANSPORTATION, hebrewLevel: HEBREW_LEVEL, payType: PAY_TYPE, schedule: SCHEDULE, gender: GENDER, payStructure: PAY_STRUCTURE }}
         isAdmin={isAdmin}
+        initial={{ phone, name }}
       />
     </main>
   );

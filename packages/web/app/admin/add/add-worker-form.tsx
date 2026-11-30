@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 type EnumOpt = readonly { value: string; label: string }[];
-type Props = { places: string[]; cities: EnumOpt; enums: { transportation: EnumOpt; hebrewLevel: EnumOpt; payType: EnumOpt; schedule: EnumOpt; gender: EnumOpt; payStructure: EnumOpt }; isAdmin: boolean };
+type Props = { places: string[]; cities: EnumOpt; enums: { transportation: EnumOpt; hebrewLevel: EnumOpt; payType: EnumOpt; schedule: EnumOpt; gender: EnumOpt; payStructure: EnumOpt }; isAdmin: boolean; initial?: { phone?: string; name?: string } };
 
 const FIELDS0 = {
   phone: '', teudatZeut: '', name: '', city: '', birthdate: '',
@@ -12,9 +12,9 @@ const FIELDS0 = {
   payStructure: '', payRate: '', role: 'worker',
 };
 
-export function AddWorkerForm({ places, cities, enums, isAdmin }: Props) {
+export function AddWorkerForm({ places, cities, enums, isAdmin, initial }: Props) {
   const router = useRouter();
-  const [v, setV] = useState({ ...FIELDS0 });
+  const [v, setV] = useState({ ...FIELDS0, phone: initial?.phone ?? '', name: initial?.name ?? '' });
   const [selPlaces, setSelPlaces] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [fatal, setFatal] = useState<string | null>(null);

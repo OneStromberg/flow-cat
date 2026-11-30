@@ -59,7 +59,7 @@ export async function POST(req: Request) {
     lines.push(`🔗 ${origin}/admin/workers/${encodeURIComponent(worker.phone)}`);
   }
 
-  let buttons: ReturnType<typeof dayOffButtons> | null = null;
+  let buttons: { inline_keyboard: Array<Array<Record<string, string>>> } | null = null;
   try {
     if (call.reason === 'day_off_request') {
       const dates = normalizeRequestedDates(call.reasonDetails.requested_dates, todayISO(COMPANY_TZ));
@@ -78,11 +78,21 @@ export async function POST(req: Request) {
     lines.push('⚠️ Не удалось создать заявку на выходной — оформи вручную.');
   }
 
+  // Unknown caller: one tap opens Add worker with their number (and name, if Ester got it) filled in.
+  const unknownPhone = !worker && (call.callbackNumber || call.callerId);
+  if (unknownPhone && !buttons) {
+    const q = new URLSearchParams({ phone: unknownPhone, ...(call.callerName ? { name: call.callerName } : {}) });
+    buttons = { inline_keyboard: [[{ text: '➕ Добавить работника', url: `${origin}/admin/add?${q}` }]] };
+  }
+
   try {
     const text = lines.join('\n');
     const group = process.env.TELEGRAM_CALLS_CHAT_ID?.trim();
     if (group && buttons) await sendWithMarkup(group, text, buttons);
-    else await tellManagers(gw, buttons ? `${text}\n➡️ Одобрить: ${origin}/admin/leave` : text, workers);
+    else {
+      const link = buttons?.inline_keyboard[0][0].url ? `\n➕ Добавить: ${buttons.inline_keyboard[0][0].url}` : buttons ? `\n➡️ Одобрить: ${origin}/admin/leave` : '';
+      await tellManagers(gw, text + link, workers);
+    }
   } catch (err) {
     console.error('vapi webhook notify failed:', err); // the call is saved; don't make Vapi retry
   }
