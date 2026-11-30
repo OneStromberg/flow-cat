@@ -4,6 +4,12 @@ import { notifyRecipients } from './push';
 import { sendTelegram } from './telegram';
 import type { Lang } from './i18n/strings';
 
+/** Hebrew names/places make Telegram flip a line right-to-left; a leading LRM keeps every line left-aligned. */
+export const ltr = (text: string): string => text.split('\n').map((l) => (l ? '\u200E' + l : l)).join('\n');
+
+/** Keeps a Hebrew name or place from reordering the Russian text around it. */
+export const iso = (s: string): string => `\u2068${s}\u2069`;
+
 /**
  * Messages meant for the managers go to their Telegram group (the one the call secretary posts to),
  * in Russian. Without a group configured, fall back to each admin's own push/Telegram.
@@ -15,6 +21,6 @@ export async function tellManagers(
   opts?: { url?: string },
 ): Promise<void> {
   const group = process.env.TELEGRAM_CALLS_CHAT_ID?.trim();
-  if (group) await sendTelegram(group, build('ru'));
+  if (group) await sendTelegram(group, ltr(build('ru')));
   else await notifyRecipients(gw, admins, build, opts);
 }

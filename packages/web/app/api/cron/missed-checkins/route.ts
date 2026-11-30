@@ -2,7 +2,7 @@ import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { findMissedCheckins, recordAlerts, listWorkers, toE164 } from '@scourage/worklog-core';
 import { notifyRecipients, notifyPhone, sendPushToPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
-import { tellManagers } from '../../../../lib/tell-managers';
+import { tellManagers, iso } from '../../../../lib/tell-managers';
 import { formatHmInTz } from '../../../../lib/format-time';
 
 export const runtime = 'nodejs';
@@ -68,21 +68,22 @@ export async function GET(req: Request) {
         byLocation.set(m.location, arr);
       }
 
-      for (const [location, events] of byLocation) {
-        await tellManagers(gw, admins, (lang) => {
-          const header = tf('alert.missedGroupHeader', lang, { location });
-          const lines = events.map((m) => tf(
+      // One message per run: places as sub-headers, so a 15:00 shift change is one Telegram post.
+      await tellManagers(gw, admins, (lang) => {
+        const blocks = [...byLocation].map(([location, events]) => [
+          `📍 ${iso(location)}`,
+          ...events.map((m) => tf(
             m.type === 'out' ? 'alert.noCheckoutLine' : m.again ? 'alert.lateAgainLine' : 'alert.lateLine',
             lang,
             {
-              name: phoneToName.get(m.employeePhone) || m.employeePhone,
+              name: iso(phoneToName.get(m.employeePhone) || m.employeePhone),
               time: formatHmInTz(m.expectedAt, COMPANY_TZ),
               phone: toE164(m.employeePhone),
             },
-          ));
-          return `${header}\n${lines.join('\n')}`;
-        }, { url: '/admin/attendance' });
-      }
+          )),
+        ].join('\n'));
+        return `${tf('alert.missedGroupHeader', lang, {})} (${adminDue.length})\n\n${blocks.join('\n\n')}`;
+      }, { url: '/admin/attendance' });
 
       await recordAlerts(gw, adminDue); // audit trail
     }

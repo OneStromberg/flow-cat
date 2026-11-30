@@ -4,8 +4,26 @@ export async function sendTelegram(chatId: string, text: string): Promise<void> 
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) return;
   try {
-    await fetch(buildSendUrl(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text }) });
+    for (const part of splitForTelegram(text)) {
+      await fetch(buildSendUrl(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text: part }) });
+    }
   } catch (err) { console.error('sendTelegram failed:', err); }
+}
+
+/** Telegram rejects messages over 4096 chars: split at line breaks (a single huge line is cut). */
+export function splitForTelegram(text: string, max = 4000): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  for (const line of text.split('\n')) {
+    for (let l = line; ; l = l.slice(max)) {
+      const piece = l.slice(0, max);
+      if (cur && cur.length + 1 + piece.length > max) { parts.push(cur); cur = ''; }
+      cur = cur ? `${cur}\n${piece}` : piece;
+      if (l.length <= max) break;
+    }
+  }
+  if (cur) parts.push(cur);
+  return parts.length ? parts : [text];
 }
 
 /** Best-effort send to multiple chat IDs; returns count of sends attempted. Never throws. */
