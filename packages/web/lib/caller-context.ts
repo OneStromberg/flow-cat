@@ -1,8 +1,9 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
-  listWorkers, listInstances, listAssignments, listCalls, listPlaces, normalizePhone, shiftEndMs, todayISO,
-  CALL_REASON_LABEL, type Worker, type ShiftInstance, type Call, type Place,
+  listWorkers, listInstances, listAssignments, listCalls, listPlaces, listAttendance, normalizePhone, shiftEndMs, todayISO,
+  CALL_REASON_LABEL, type Worker, type ShiftInstance, type Call, type Place, type Attendance,
 } from '@scourage/worklog-core';
+import { formatHmInTz } from './format-time';
 import { addDaysISO } from './data/worker-checkin';
 
 /**
@@ -13,6 +14,7 @@ export interface CallerContext {
   caller_known: 'yes' | 'no';
   caller_name: string;
   current_shift: string;
+  current_checkin: string; // '' without a current shift, else 'отметился в 08:02' / 'ушёл в 15:50' / 'не отметился'
   next_shift: string;
   future_shifts: string; // one per line, up to 10, next 30 days
   past_shifts: string; // one per line, newest first, up to 10, last 30 days
@@ -21,7 +23,7 @@ export interface CallerContext {
 }
 
 const EMPTY: CallerContext = {
-  caller_known: 'no', caller_name: '', current_shift: '', next_shift: '', future_shifts: '', past_shifts: '', places: '', recent_calls: '',
+  caller_known: 'no', caller_name: '', current_shift: '', current_checkin: '', next_shift: '', future_shifts: '', past_shifts: '', places: '', recent_calls: '',
 };
 
 const WD = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
@@ -33,6 +35,7 @@ export function buildCallerContext(input: {
   worker: Worker | undefined;
   shifts: ShiftInstance[]; // this worker's, not cancelled
   places: Place[];
+  attendance: Attendance[]; // this worker's
   calls: Call[]; // this worker's, newest first
   now: Date;
   tz: string;
@@ -45,6 +48,11 @@ export function buildCallerContext(input: {
   const endMs = (i: ShiftInstance) => shiftEndMs(i.date, i.start, i.end, tz);
   const sorted = [...input.shifts].sort((a, b) => startMs(a) - startMs(b));
   const current = sorted.find((i) => startMs(i) <= t && t < endMs(i));
+  const att = current && input.attendance.find((a) => a.instanceId === current.id);
+  const checkin = !current ? ''
+    : att?.checkOutAt ? `ушёл в ${formatHmInTz(att.checkOutAt, tz)}`
+    : att?.checkInAt ? `отметился в ${formatHmInTz(att.checkInAt, tz)}`
+    : 'не отметился';
   const future = sorted.filter((i) => startMs(i) > t).slice(0, 10);
   const past = sorted.filter((i) => endMs(i) <= t).reverse().slice(0, 10);
 
@@ -62,6 +70,7 @@ export function buildCallerContext(input: {
     caller_known: 'yes',
     caller_name: worker.name,
     current_shift: current ? line(current) : '',
+    current_checkin: checkin,
     next_shift: future[0] ? line(future[0]) : '',
     future_shifts: future.map(line).join('\n'),
     past_shifts: past.map(line).join('\n'),
@@ -76,17 +85,19 @@ export async function loadCallerContext(gw: SheetsGateway, callerNumber: string,
   const worker = (await listWorkers(gw)).find((w) => w.phone === phone);
   if (!worker) return EMPTY;
   const today = todayISO(tz, now);
-  const [instances, assignments, places, calls] = await Promise.all([
+  const [instances, assignments, places, calls, attendance] = await Promise.all([
     listInstances(gw, { from: addDaysISO(today, -30), to: addDaysISO(today, 30) }),
     listAssignments(gw, { employeePhone: phone }),
     listPlaces(gw),
     listCalls(gw),
+    listAttendance(gw, { employeePhone: phone, from: addDaysISO(today, -1) }),
   ]);
   const mine = new Set(assignments.map((a) => a.instanceId));
   return buildCallerContext({
     worker,
     shifts: instances.filter((i) => mine.has(i.id) && i.status !== 'cancelled'),
     places,
+    attendance,
     calls: calls.filter((c) => c.workerPhone === phone),
     now,
     tz,

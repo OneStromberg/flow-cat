@@ -45,10 +45,12 @@ export async function POST(req: Request) {
   const worker = workers.find((w) => w.phone === call.workerPhone);
   const origin = new URL(req.url).origin;
   const lines = [formatCallCard(call, worker?.name ?? '')];
+  if (!worker) lines.push('⚠️ Нет в базе работников');
   if (worker) {
     try {
       const [ctx, hours] = await Promise.all([loadCallerContext(gw, worker.phone, COMPANY_TZ), loadHoursData(gw, worker)]);
-      lines.push(`🟢 Сейчас: ${ctx.current_shift || 'нет смены'}`);
+      const mark = ctx.current_checkin.startsWith('не') ? '❌' : '✅';
+      lines.push(`🟢 Сейчас: ${ctx.current_shift ? `${ctx.current_shift} — ${mark} ${ctx.current_checkin}` : 'нет смены'}`);
       lines.push(`➡️ Следующая: ${ctx.next_shift || 'нет в ближайшие 30 дней'}`);
       lines.push(`⏱ Часы: текущий цикл ${fmtHours(hours.openHours, 'ru')}, всего ${fmtHours(hours.openHours + hours.lockedHours, 'ru')}`);
     } catch (err) {

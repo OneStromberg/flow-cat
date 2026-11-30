@@ -10,7 +10,7 @@ const place = (name: string, address: string, contact = '') =>
 const worker = { name: 'Моше', phone: '972501234567', places: ['Ayalon'] } as any;
 
 test('unknown caller gets empty context', () => {
-  const c = buildCallerContext({ worker: undefined, shifts: [], places: [], calls: [], now: new Date(), tz });
+  const c = buildCallerContext({ worker: undefined, shifts: [], places: [], attendance: [], calls: [], now: new Date(), tz });
   assert.equal(c.caller_known, 'no');
   assert.equal(c.next_shift, '');
 });
@@ -26,12 +26,14 @@ test('splits current / future / past shifts and lists their places without rates
       shift('soon', '2026-12-01', '07:00', '15:00'),
     ],
     places: [place('Azrieli', 'Derech Menachem Begin 132', '03-1234567'), place('Ayalon', 'Ramat Gan'), place('Other', 'x')],
+    attendance: [{ instanceId: 'now', checkInAt: '2026-11-30T06:02:00Z', checkOutAt: '' } as any],
     calls: [{ isSpam: false, startedAt: '2026-11-28T09:00:00Z', createdAt: '', reason: 'running_late', summary: 'Опоздает на 20 минут' } as any],
     now,
     tz,
   });
   assert.equal(c.caller_known, 'yes');
   assert.match(c.current_shift, /30.11.2026 08:00–16:00, Ayalon/);
+  assert.equal(c.current_checkin, 'отметился в 08:02');
   assert.match(c.next_shift, /^Вт 01.12.2026 07:00/);
   assert.deepEqual(c.future_shifts.split('\n').map((l) => l.split(' ')[1]), ['01.12.2026', '02.12.2026']);
   assert.match(c.past_shifts, /29.11.2026 20:00–06:00/);
@@ -39,4 +41,9 @@ test('splits current / future / past shifts and lists their places without rates
   assert.match(c.places, /Ayalon/);
   assert.doesNotMatch(c.places, /Other|99|internal/);
   assert.match(c.recent_calls, /2026-11-28 Опаздывает: Опоздает на 20 минут/);
+});
+
+test('current shift without attendance says not checked in', () => {
+  const c = buildCallerContext({ worker, shifts: [shift('now', '2026-11-30', '08:00', '16:00')], places: [], attendance: [], calls: [], now: new Date('2026-11-30T10:00:00+02:00'), tz });
+  assert.equal(c.current_checkin, 'не отметился');
 });
