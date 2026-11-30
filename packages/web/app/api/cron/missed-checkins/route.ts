@@ -1,5 +1,5 @@
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
-import { findMissedCheckins, recordAlerts, listWorkers, toE164 } from '@scourage/worklog-core';
+import { findMissedCheckins, recordAlerts, listWorkers, listAttendance, toE164 } from '@scourage/worklog-core';
 import { notifyRecipients, notifyPhone, sendPushToPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
 import { tellManagers, iso } from '../../../../lib/tell-managers';
@@ -68,6 +68,12 @@ export async function GET(req: Request) {
         byLocation.set(m.location, arr);
       }
 
+      // Who has ever checked in through the app: tells "never set up the app" apart from "forgot today".
+      const duePhones = new Set(adminDue.map((m) => m.employeePhone));
+      const usedApp = new Set(
+        (await listAttendance(gw, {})).filter((a) => duePhones.has(a.employeePhone) && a.checkInAt).map((a) => a.employeePhone),
+      );
+
       // One message per run: places as sub-headers, so a 15:00 shift change is one Telegram post.
       await tellManagers(gw, admins, (lang) => {
         const blocks = [...byLocation].map(([location, events]) => [
@@ -80,7 +86,7 @@ export async function GET(req: Request) {
               time: formatHmInTz(m.expectedAt, COMPANY_TZ),
               phone: toE164(m.employeePhone),
             },
-          )),
+          ) + (usedApp.has(m.employeePhone) ? '' : `\n   ${tf('alert.neverUsedApp', lang, {})}`)),
         ].join('\n'));
         return `${tf('alert.missedGroupHeader', lang, {})} (${adminDue.length})\n\n${blocks.join('\n\n')}`;
       }, { url: '/admin/attendance' });
