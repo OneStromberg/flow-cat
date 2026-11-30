@@ -6,6 +6,7 @@ import { findWorker, listCalls, todayISO, loadActivePlaces, CITIES, GENDER, TRAN
 import { WorkerCard } from './worker-card';
 import { ApproveHours } from './approve-hours';
 import { CallItem } from '../../calls/call-item';
+import { InviteBox } from './invite-box';
 import { COMPANY_TZ } from '../../../../lib/sheets';
 
 export const runtime = 'nodejs';
@@ -39,6 +40,8 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
         {worker.teudatZeut && <p className="mt-1 text-sm text-gray-600">ID: {worker.teudatZeut}</p>}
         {worker.city && <p className="mt-1 text-sm text-gray-600">{worker.city}</p>}
       </div>
+
+      {worker.onboarding && worker.inviteCode && <InviteBox phone={worker.phone} code={worker.inviteCode} step={worker.onboarding} />}
 
       <ApproveHours phone={worker.phone} approvedUntil={worker.hoursApprovedUntil ?? ''} today={todayISO(COMPANY_TZ)} />
 

@@ -1,5 +1,8 @@
 'use client';
 
+/** Invited workers who haven't finished: where they stopped. */
+const ONBOARDING_LABEL = { invited: 'не открыл ссылку', password: 'не вошёл в приложение', profile_done: 'не включил уведомления' } as const;
+
 import { useMemo, useState } from 'react';
 import type { Worker } from '@scourage/worklog-core';
 import { filterWorkers, type WorkerFilters } from '../../lib/filter-workers';
@@ -64,7 +67,7 @@ export function WorkersFilter({ workers, cities, places, enums }: Props) {
           <tbody>
             {shown.map((wk) => (
               <tr key={wk.phone} className="border-t border-gray-100">
-                <td className="p-2 font-medium"><a href={`/admin/workers/${wk.phone}`} className="underline hover:text-gray-600">{wk.name}{wk.admin ? ' ★' : ''}</a></td>
+                <td className="p-2 font-medium"><a href={`/admin/workers/${wk.phone}`} className="underline hover:text-gray-600">{wk.name}{wk.admin ? ' ★' : ''}</a>{wk.onboarding && <span className="ml-2 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">📨 {ONBOARDING_LABEL[wk.onboarding]}</span>}</td>
                 <td className="p-2">{wk.phone}</td>
                 <td className="p-2">{wk.city}</td>
                 <td className="p-2">{wk.age}</td>
