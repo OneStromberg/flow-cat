@@ -4,6 +4,7 @@ import { verifyLinkToken } from '../../../../lib/telegram-link';
 import { sendTelegram, answerCallbackQuery } from '../../../../lib/telegram';
 import { notifyRecipients, notifyPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
+import { isManagerTap } from '../../../../lib/manager-tap';
 import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite } from '@scourage/worklog-core';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
 
@@ -52,15 +53,15 @@ export async function POST(req: Request) {
           await answerCallbackQuery(cq.id, place?.contact ? `Контакт: ${place.contact}` : 'Контакт не указан', true);
         } else if (data.startsWith('dayoff_ok:') || data.startsWith('dayoff_no:')) {
           // Day-off request taken by the AI call secretary; only admins may decide.
-          if (!(worker?.admin || worker?.role === 'manager' || worker?.role === 'admin')) {
+          if (!isManagerTap(cq, worker)) {
             await answerCallbackQuery(cq.id, 'Только менеджер может это решить', true);
           } else {
-            const result = await applyCallDayOffDecision(gw, data.slice(data.indexOf(':') + 1), data.startsWith('dayoff_ok:'), worker.name || 'Менеджер');
+            const result = await applyCallDayOffDecision(gw, data.slice(data.indexOf(':') + 1), data.startsWith('dayoff_ok:'), worker?.name || cq.from?.first_name || 'Менеджер');
             await answerCallbackQuery(cq.id, result);
           }
         } else if (data.startsWith('invite:')) {
           // Unknown caller's call card: create an onboarding invitation and post its link here.
-          if (!(worker?.admin || worker?.role === 'manager' || worker?.role === 'admin')) {
+          if (!isManagerTap(cq, worker)) {
             await answerCallbackQuery(cq.id, 'Только менеджер может пригласить', true);
           } else {
             const call = (await listCalls(gw)).find((c) => c.id === data.slice('invite:'.length));
@@ -76,7 +77,7 @@ export async function POST(req: Request) {
           }
         } else if (data.startsWith('remind:')) {
           // Missed check-in alert: a manager pushes a reminder to the late worker.
-          if (!(worker?.admin || worker?.role === 'manager' || worker?.role === 'admin')) {
+          if (!isManagerTap(cq, worker)) {
             await answerCallbackQuery(cq.id, 'Только менеджер может отправить напоминание', true);
           } else {
             const target = await findWorker(gw, data.slice('remind:'.length));
