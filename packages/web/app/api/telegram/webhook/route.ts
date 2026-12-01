@@ -67,7 +67,7 @@ export async function POST(req: Request) {
             const phone = call?.callbackNumber || call?.callerId || '';
             const r = call ? await createInvite(gw, { phone, name: call.callerName }) : { ok: false as const, reason: 'invalid_phone' as const };
             if (!r.ok) {
-              await answerCallbackQuery(cq.id, r.reason === 'already_worker' ? 'Уже в базе работников' : 'Нет номера телефона у звонка', true);
+              await answerCallbackQuery(cq.id, !call ? 'Звонок не найден' : r.reason === 'already_worker' ? 'Уже в базе работников' : 'Нет номера телефона у звонка', true);
             } else {
               const link = `${new URL(req.url).origin}/join/${r.code}`;
               await tellManagers(gw, `📨 Приглашение для ${call?.callerName || phone} (${toE164(phone)}):\n${link}\nПерешлите эту ссылку работнику.`);

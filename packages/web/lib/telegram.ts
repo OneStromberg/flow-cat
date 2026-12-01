@@ -1,8 +1,13 @@
 import type { Worker } from '@scourage/worklog-core';
 
+/** No bot token (local dev): print what would have gone to Telegram, so flows can be checked in the server log. */
+function devLog(...parts: unknown[]): void {
+  if (process.env.NODE_ENV !== 'production') console.log('[telegram:dev]', ...parts);
+}
+
 export async function sendTelegram(chatId: string, text: string): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
-  if (!token) return;
+  if (!token) return devLog('send', chatId, text);
   try {
     for (const part of splitForTelegram(text)) {
       await fetch(buildSendUrl(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text: part }) });
@@ -62,7 +67,7 @@ export async function notifyAdmins(text: string, chatIds: string[]): Promise<voi
 /** Send message with inline keyboard markup. Best-effort; never throws. */
 export async function sendWithMarkup(chatId: string, text: string, replyMarkup: unknown): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
-  if (!token) return;
+  if (!token) return devLog('send+buttons', chatId, text, JSON.stringify(replyMarkup));
   try {
     await fetch(buildSendUrl(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text, reply_markup: replyMarkup }) });
   } catch (e) {
@@ -83,7 +88,7 @@ export async function sendOfferToChatIds(chatIds: string[], text: string, replyM
 /** Answer a callback query from an inline button tap. Best-effort; never throws. */
 export async function answerCallbackQuery(callbackQueryId: string, text: string, showAlert = false): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
-  if (!token) return;
+  if (!token) return devLog('button reply', text);
   try {
     await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callback_query_id: callbackQueryId, text, show_alert: showAlert }) });
   } catch (e) {
