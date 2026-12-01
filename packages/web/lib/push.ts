@@ -158,9 +158,10 @@ export async function notifyPhone(
   gw: SheetsGateway,
   worker: Worker,
   message: string,
-  opts?: { url?: string; title?: string },
+  /** urgent: also send to Telegram even when push was accepted — an accepted push may land on an old phone. */
+  opts?: { url?: string; title?: string; urgent?: boolean },
   deps?: Parameters<typeof sendPushToPhone>[3],
-): Promise<'push' | 'telegram' | 'none'> {
+): Promise<'push' | 'telegram' | 'push+telegram' | 'none'> {
   try {
     const hasPush = await hasPushSubscription(gw, worker.phone);
     const channel = chooseChannel({
@@ -183,6 +184,10 @@ export async function notifyPhone(
       if (sent === 0 && telegramChatId) {
         await sendTelegram(telegramChatId, message);
         return 'telegram';
+      }
+      if (opts?.urgent && telegramChatId) {
+        await sendTelegram(telegramChatId, message);
+        return 'push+telegram';
       }
       return 'push';
     } else if (channel === 'telegram') {

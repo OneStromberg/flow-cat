@@ -82,12 +82,12 @@ export async function POST(req: Request) {
           } else {
             const target = await findWorker(gw, data.slice('remind:'.length));
             const via = target
-              ? await notifyPhone(gw, target, tf('alert.workerRemind', resolveLang(target.lang), {}), { url: '/app/checkin' })
+              ? await notifyPhone(gw, target, tf('alert.workerRemind', resolveLang(target.lang), {}), { url: '/app/checkin', urgent: true })
               : 'none';
             const who = target?.name || data.slice('remind:'.length);
             await answerCallbackQuery(
               cq.id,
-              via === 'none' ? `У ${who} нет уведомлений — позвоните: ${toE164(target?.phone ?? '')}` : `🔔 Напоминание отправлено: ${who}`,
+              via === 'none' ? `У ${who} нет уведомлений — позвоните: ${toE164(target?.phone ?? '')}` : `🔔 Напоминание отправлено: ${who} (${via === 'push' ? 'уведомление' : via === 'telegram' ? 'Telegram' : 'уведомление + Telegram'})`,
               via === 'none',
             );
           }

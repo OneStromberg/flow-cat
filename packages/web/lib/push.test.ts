@@ -362,3 +362,17 @@ test('notifyRecipients: an empty recipient list is a no-op that resolves', async
   await assert.doesNotReject(() => notifyRecipients(g, [], build));
   assert.equal(await notifyRecipients(g, [], build), 0);
 });
+
+// --- notifyPhone: urgent messages go to every channel ---
+
+test('notifyPhone urgent: push accepted by the push service still also goes to linked Telegram', async () => {
+  // A push to an old/abandoned device is accepted by FCM but never seen; urgent reminders must not rely on it alone.
+  await withVapidEnv(async () => {
+    const g = gw();
+    await savePushSubscription(g, '0501234567', makeSub('https://push.example/old-phone'));
+    const worker = makeWorker({ phone: '0501234567', telegramChatId: '12345' });
+    const ok = { send: async () => ({ statusCode: 201 }) };
+    assert.equal(await notifyPhone(g, worker, 'check in please', { urgent: true }, ok), 'push+telegram');
+    assert.equal(await notifyPhone(g, worker, 'shift offer', undefined, ok), 'push');
+  });
+});

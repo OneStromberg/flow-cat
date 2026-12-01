@@ -53,7 +53,7 @@ export async function GET(req: Request) {
           time: formatHmInTz(m.expectedAt, COMPANY_TZ),
         });
         if (worker) {
-          await notifyPhone(gw, worker, body, { url: '/app/checkin' });
+          await notifyPhone(gw, worker, body, { url: '/app/checkin', urgent: true });
         } else {
           await sendPushToPhone(gw, m.employeePhone, { title: 'FlowCat', body, url: '/app/checkin' });
         }
