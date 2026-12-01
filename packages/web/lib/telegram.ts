@@ -95,3 +95,16 @@ export async function answerCallbackQuery(callbackQueryId: string, text: string,
     console.error('answerCallbackQuery failed:', e);
   }
 }
+
+/** Public site address (Vercel sets VERCEL_PROJECT_PRODUCTION_URL); '' locally. */
+export function appUrl(path: string): string {
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  return host ? `https://${host}${path.startsWith('/') ? path : `/${path}`}` : '';
+}
+
+/** Message to a worker: with a "📱 Открыть FlowCat" button when there is an in-app page to open. */
+export async function sendTelegramWithLink(chatId: string, text: string, path?: string): Promise<void> {
+  const url = path ? appUrl(path) : '';
+  if (!url) return sendTelegram(chatId, text);
+  await sendWithMarkup(chatId, text, { inline_keyboard: [[{ text: '📱 Открыть FlowCat', url }]] });
+}

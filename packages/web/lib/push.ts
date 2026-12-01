@@ -7,7 +7,7 @@ import {
   type PushSub,
   type Worker,
 } from '@scourage/worklog-core';
-import { sendTelegram } from './telegram';
+import { sendTelegramWithLink } from './telegram';
 import { resolveLang, type Lang } from './i18n/strings';
 
 export interface PushPayload {
@@ -182,16 +182,16 @@ export async function notifyPhone(
       );
       const telegramChatId = (worker.telegramChatId ?? '').trim();
       if (sent === 0 && telegramChatId) {
-        await sendTelegram(telegramChatId, message);
+        await sendTelegramWithLink(telegramChatId, message, opts?.url);
         return 'telegram';
       }
       if (opts?.urgent && telegramChatId) {
-        await sendTelegram(telegramChatId, message);
+        await sendTelegramWithLink(telegramChatId, message, opts?.url);
         return 'push+telegram';
       }
       return 'push';
     } else if (channel === 'telegram') {
-      await sendTelegram((worker.telegramChatId ?? '').trim(), message);
+      await sendTelegramWithLink((worker.telegramChatId ?? '').trim(), message, opts?.url);
     }
     return channel;
   } catch (err) {

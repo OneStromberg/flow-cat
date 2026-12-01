@@ -13,3 +13,13 @@ test('long text splits at line breaks under the limit and keeps every line', () 
 });
 
 test('ltr marks every non-empty line', () => assert.equal(ltr('a\n\nb'), '‎a\n\n‎b'));
+
+test('appUrl builds https links from the Vercel production host, empty without it', async () => {
+  const { appUrl } = await import('./telegram');
+  const prev = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  process.env.VERCEL_PROJECT_PRODUCTION_URL = 'flow-cat.vercel.app';
+  assert.equal(appUrl('/app/checkin'), 'https://flow-cat.vercel.app/app/checkin');
+  delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  assert.equal(appUrl('/app/checkin'), '');
+  if (prev) process.env.VERCEL_PROJECT_PRODUCTION_URL = prev;
+});
