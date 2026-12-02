@@ -37,6 +37,16 @@ export function SmsClient() {
     } catch { setMsg({ lang, text: 'Нет связи, попробуйте ещё раз' }); } finally { setBusy(false); }
   }
 
+  async function test(lang: Lang) {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await fetch('/api/admin/sms', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'test', lang }) });
+      const j = await r.json().catch(() => ({}));
+      setMsg({ lang, ok: !!j.ok, text: j.ok ? 'Тест отправлен на ваш номер ✅' : `Не отправлено: ${String(j.result ?? '').split('(')[1]?.split(')')[0] || 'ошибка'}` });
+      await load();
+    } catch { setMsg({ lang, text: 'Нет связи, попробуйте ещё раз' }); } finally { setBusy(false); }
+  }
+
   if (!d) return <main className="mx-auto max-w-lg px-4 py-8 text-gray-500">Загружаем…</main>;
   return (
     <main className="mx-auto max-w-lg px-4 py-8 pb-24">
@@ -56,6 +66,8 @@ export function SmsClient() {
             {msg?.lang === lang && <p role="status" className={`text-sm font-medium ${msg.ok ? 'text-green-700' : 'text-red-700'}`}>{msg.text}</p>}
             <button type="button" disabled={busy} onClick={() => save(lang)}
               className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+            <button type="button" disabled={busy} onClick={() => test(lang)}
+              className="w-full rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-800 disabled:opacity-50">Отправить тест себе (сохранённый текст)</button>
           </section>
         );
       })}
