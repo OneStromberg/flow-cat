@@ -12,6 +12,7 @@ const TABS = [
   { href: '/admin/leave', label: 'Leave', icon: '🏖' },
   { href: '/admin/calls', label: 'Calls', icon: '📞' },
   { href: '/admin/whatsapp', label: 'WhatsApp', icon: '💬' },
+  { href: '/admin/sms', label: 'SMS', icon: '✉️' },
   { href: '/admin/broadcast', label: 'Broadcast', icon: '📣' },
   { href: '/admin/reports', label: 'Reports', icon: '📊' },
   { href: '/app/checkin', label: 'My shifts', icon: '🙋' },
@@ -20,7 +21,7 @@ const TABS = [
 export function AdminNav({ role }: { role: string }) {
   const path = usePathname();
   const isAdmin = role === 'admin';
-  const tabs = TABS.filter((t) => isAdmin || (t.href !== '/admin/payroll' && t.href !== '/admin/reports' && t.href !== '/admin/whatsapp'));
+  const tabs = TABS.filter((t) => isAdmin || (t.href !== '/admin/payroll' && t.href !== '/admin/reports' && t.href !== '/admin/whatsapp' && t.href !== '/admin/sms'));
   return (
     <nav className="fixed inset-x-0 bottom-0 z-10 flex overflow-x-auto border-t border-gray-200 bg-white pb-[env(safe-area-inset-bottom)]">
       {tabs.map((t) => {
