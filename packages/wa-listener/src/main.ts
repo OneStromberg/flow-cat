@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMessage, normalizeMessageContent, fetchLatestBaileysVersion, type WAMessage } from '@whiskeysockets/baileys';
-import { keep, type Person } from './filter.ts';
+import { keep, acceptUpsert, type Person } from './filter.ts';
 import { Batcher, type Item } from './batch.ts';
 import { syncState, type StateBody } from './sync.ts';
 import { postBatch } from './hermes.ts';
@@ -111,12 +111,15 @@ async function connect() {
       setTimeout(() => void connect(), code === DisconnectReason.loggedOut ? 2_000 : 10_000);
     }
   });
-  sock.ev.on('messages.upsert', ({ messages, type }) => { if (type === 'notify') void onMessages(messages); });
+  sock.ev.on('messages.upsert', ({ messages, type }) => { if (acceptUpsert(type)) void onMessages(messages); });
 }
 
 setInterval(() => {
   const out = batcher.flush(listen);
-  if (out.length) void postBatch(out, HERMES, HERMES_SECRET).then((ok) => console.log('hermes delivery', ok ? 'ok' : 'failed', 'people:', out.length));
+  if (out.length) void postBatch(out, HERMES, HERMES_SECRET).then((ok) => {
+    if (!ok) batcher.requeue(out); // retried on the next flush (30 s)
+    console.log('hermes delivery', ok ? 'ok' : 'failed, will retry', 'people:', out.length);
+  });
 }, 30_000);
 setInterval(() => void checkMatched().then(report), 60_000);
 

@@ -13,6 +13,14 @@ export class Batcher {
     this.buf.set(person.phone, b);
   }
 
+  /** Put batches Hermes didn't accept back in front of anything newer; capped so a long outage can't grow without end. */
+  requeue(batches: Batch[]): void {
+    for (const b of batches) {
+      const cur = this.buf.get(b.person.phone);
+      this.buf.set(b.person.phone, { person: b.person, items: [...b.items, ...(cur?.items ?? [])].slice(-200) });
+    }
+  }
+
   /** Empties the buffer; drops people no longer listened to and chats where only Roma wrote. */
   flush(listen: Map<string, Person>): Batch[] {
     const out = [...this.buf.values()].filter((b) => listen.has(b.person.phone) && b.items.some((i) => i.from === 'person'))

@@ -30,3 +30,8 @@ export function keep(m: { jid: string; altJid?: string; tsSec: number }, listen:
   const phone = phoneOfJid(m.jid) ?? phoneOfJid(m.altJid);
   return phone ? listen.get(normalizePhone(phone)) ?? null : null;
 }
+
+/** "notify" = live; "append" = queued while we were offline (still subject to the 10-minute cut). History sync never. */
+export function acceptUpsert(type: string): boolean {
+  return type === 'notify' || type === 'append';
+}

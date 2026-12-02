@@ -30,3 +30,15 @@ test('each batch carries Roma\'s latest note about the person', () => {
   const out = b.flush(listenMap([{ ...avi, note: 'Старший на объекте: сообщает о поломках' }]));
   assert.equal(out[0].person.note, 'Старший на объекте: сообщает о поломках');
 });
+
+test('batches Hermes did not accept go back in the queue (still checked against the list)', () => {
+  const b = new Batcher();
+  b.add(avi, { at: '10:00', from: 'person', text: 'Камера сломана' });
+  const first = b.flush(listenMap([avi, dana]));
+  b.requeue(first);
+  b.add(avi, { at: '10:01', from: 'person', text: 'Уже починили' });
+  const again = b.flush(listenMap([avi, dana]));
+  assert.deepEqual(again[0].items.map((i) => i.at), ['10:00', '10:01']);
+  b.requeue(again);
+  assert.deepEqual(b.flush(listenMap([dana])), [], 'removed person is still dropped');
+});

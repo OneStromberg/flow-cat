@@ -89,6 +89,8 @@ export async function saveWaStatus(gw: SheetsGateway, patch: Partial<WaStatus>):
   const cur = await getWaStatus(gw);
   const next = { ...cur, ...patch };
   if (patch.state !== undefined && (patch.state !== cur.state || !cur.since)) next.since = patch.since ?? patch.updatedAt ?? new Date().toISOString();
+  // Back online: the next outage deserves its own alarm, not the 6-hour quiet of the last one.
+  if (patch.state === 'connected' && cur.state !== 'connected' && patch.alertedAt === undefined) next.alertedAt = '';
   const row = [next.state, next.qr, next.updatedAt, next.alertedAt, next.since];
   if (!raw.length || raw[0].length < STATUS_COLS.length) await gw.writeHeaderRow(STATUS_TAB, STATUS_COLS);
   if (raw.length > 1) await gw.updateRow(STATUS_TAB, 2, row);

@@ -106,3 +106,15 @@ test('Roma\'s note on what to expect from the person is stored and listed', asyn
   assert.equal((await listWaListen(g))[0].note, 'Только больничные и отказы', 'turning off and on keeps the note');
   assert.equal(await setWaNote(g, '0509999999', 'x'), false);
 });
+
+test('reconnecting clears the alarm mark, so a second outage alarms again', async () => {
+  const g = gw();
+  await saveWaStatus(g, { state: 'disconnected', updatedAt: '2026-12-02T10:00:00Z' });
+  await saveWaStatus(g, { alertedAt: '2026-12-02T10:15:00Z' });
+  await saveWaStatus(g, { state: 'connected', updatedAt: '2026-12-02T10:30:00Z' });
+  assert.equal((await getWaStatus(g)).alertedAt, '');
+  await saveWaStatus(g, { state: 'connected', updatedAt: '2026-12-02T10:31:00Z' });
+  await saveWaStatus(g, { alertedAt: '2026-12-02T12:20:00Z' });
+  await saveWaStatus(g, { state: 'connected', updatedAt: '2026-12-02T12:21:00Z' });
+  assert.equal((await getWaStatus(g)).alertedAt, '2026-12-02T12:20:00Z', 'only a state change to connected clears it');
+});

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { keep, phoneOfJid, listenMap, normalizePhone } from './filter.ts';
+import { keep, phoneOfJid, listenMap, normalizePhone, acceptUpsert } from './filter.ts';
 
 const listen = listenMap([{ phone: '0501234567', name: 'Ави', role: 'manager' }]);
 const now = 1_800_000_000;
@@ -24,4 +24,10 @@ test('filter drops groups, status, unknown numbers and messages older than 10 mi
   assert.equal(keep({ jid: '5555@lid', tsSec: now }, listen, now), null);
   assert.equal(keep({ jid: '972501234567@s.whatsapp.net', tsSec: now - 11 * 60 }, listen, now), null);
   assert.ok(keep({ jid: '972501234567@s.whatsapp.net', tsSec: now - 9 * 60 }, listen, now));
+});
+
+test('messages queued while offline ("append") are taken too; history is not', () => {
+  assert.equal(acceptUpsert('notify'), true);
+  assert.equal(acceptUpsert('append'), true);
+  assert.equal(acceptUpsert('history' as never), false);
 });
