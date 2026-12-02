@@ -166,6 +166,8 @@ export async function listBrokenWorkers(gateway: SheetsGateway): Promise<BrokenW
     const token = (o.token ?? '').trim();
     const name = (o.name ?? '').trim();
     if (!rawPhone) {
+      // A fully empty row is a removed record (rows are blanked, never deleted) — nothing to fix.
+      if (!Object.values(o).some((v) => (v ?? '').trim())) continue;
       result.push({ token, name, phone: rawPhone, reason: 'blank' });
     } else if ((counts.get(normalizePhone(rawPhone)) ?? 0) > 1) {
       result.push({ token, name, phone: rawPhone, reason: 'duplicate' });

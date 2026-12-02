@@ -197,3 +197,17 @@ test('requireManagerOrAdmin proxy: an inactive worker never resolves as manager/
   assert.equal(w.role, 'manager'); // role itself still parses correctly...
   // ...but requireManagerOrAdmin's `!worker.active` guard would reject this worker regardless of role.
 });
+
+test('listBrokenWorkers ignores fully blanked (removed) rows but still flags a real person without a phone', async () => {
+  const { createMemoryGateway } = await import('@scourage/sheets-helper');
+  const g = createMemoryGateway({
+    Workers: [
+      ['phone', 'name', 'token', 'active'],
+      ['', '', '', ''],
+      ['', 'Без телефона', 'tok1', 'yes'],
+      ['972500000001', 'Анна', 'tok2', 'yes'],
+    ],
+  });
+  const broken = await listBrokenWorkers(g);
+  assert.deepEqual(broken.map((b) => b.name), ['Без телефона']);
+});
