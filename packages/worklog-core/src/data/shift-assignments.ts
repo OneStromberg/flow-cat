@@ -12,10 +12,12 @@ export interface ShiftAssignment {
   source: string;
   status: string;
   rate: string;
+  /** Worker's answer to "coming to this shift?": '' = not asked/answered. */
+  confirmed?: '' | 'yes' | 'no';
 }
 
 const RECURRING_COLUMNS = ['template_id', 'employee_phone', 'active', 'created_at'];
-const ASSIGN_COLUMNS = ['instance_id', 'employee_phone', 'source', 'status', 'assigned_at', 'assigned_by', 'rate'];
+const ASSIGN_COLUMNS = ['instance_id', 'employee_phone', 'source', 'status', 'assigned_at', 'assigned_by', 'rate', 'confirmed', 'confirmed_at'];
 
 async function ensureRecurringHeader(gateway: SheetsGateway): Promise<string[]> {
   const rows = await gateway.readTab('RecurringAssignments');
@@ -28,7 +30,7 @@ async function ensureRecurringHeader(gateway: SheetsGateway): Promise<string[]> 
   return header;
 }
 
-async function ensureAssignHeader(gateway: SheetsGateway): Promise<string[]> {
+export async function ensureAssignHeader(gateway: SheetsGateway): Promise<string[]> {
   const rows = await gateway.readTab('ShiftAssignments');
   const existing = rows[0] && rows[0].length ? rows[0].map((h) => h.trim()) : [];
   const header = [...existing];
@@ -113,6 +115,7 @@ export async function listAssignments(
       source: (o.source ?? '').trim(),
       status: (o.status ?? '').trim(),
       rate: (o.rate ?? '').trim(),
+      confirmed: ((o.confirmed ?? '').trim() === 'yes' ? 'yes' : (o.confirmed ?? '').trim() === 'no' ? 'no' : '') as ShiftAssignment['confirmed'],
     }))
     .filter((a) => a.instanceId && a.employeePhone);
 }

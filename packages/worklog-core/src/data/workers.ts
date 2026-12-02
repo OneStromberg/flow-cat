@@ -32,6 +32,8 @@ export interface Worker {
   /** '' = done (every pre-invitation worker); otherwise the onboarding step reached. */
   onboarding?: '' | 'invited' | 'password' | 'profile_done';
   inviteCode?: string;
+  /** Last day (YYYY-MM-DD, company time) the worker opened the app; '' = never seen since tracking began. */
+  lastSeen?: string;
 }
 
 /** Pure: build a Worker from a sheet row, filtering places against a pre-loaded master list. */
@@ -74,6 +76,7 @@ export function parseWorker(row: Record<string, string>, master: string[]): Work
     onboarding: (['invited', 'password', 'profile_done'].includes((row.onboarding ?? '').trim())
       ? (row.onboarding ?? '').trim() : '') as Worker['onboarding'],
     inviteCode: (row.invite_code ?? '').trim().toLowerCase(),
+    lastSeen: (row.last_seen ?? '').trim(),
     workCities: (row.work_cities ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }

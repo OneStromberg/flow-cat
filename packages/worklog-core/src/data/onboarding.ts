@@ -12,7 +12,7 @@ export { normalizeTz };
  */
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
-function newCode(): string {
+export function newInviteCode(): string {
   return [...randomBytes(8)].map((b) => ALPHABET[b % ALPHABET.length]).join('');
 }
 
@@ -26,7 +26,7 @@ async function workersHeader(gw: SheetsGateway, need: string[]): Promise<{ rows:
   return { rows, header: full };
 }
 
-async function updateCells(gw: SheetsGateway, phone: string, cells: Record<string, string>): Promise<boolean> {
+export async function updateWorkerCells(gw: SheetsGateway, phone: string, cells: Record<string, string>): Promise<boolean> {
   const { rows, header } = await workersHeader(gw, Object.keys(cells));
   const target = normalizePhone(phone);
   const phoneIdx = header.indexOf('phone');
@@ -60,11 +60,11 @@ export async function createInvite(
   if (existing?.inviteCode) return { ok: true, code: existing.inviteCode, created: false };
 
   const taken = new Set(workers.map((w) => w.inviteCode).filter(Boolean));
-  let code = newCode();
-  while (taken.has(code)) code = newCode();
+  let code = newInviteCode();
+  while (taken.has(code)) code = newInviteCode();
 
   if (existing) {
-    await updateCells(gw, phone, { invite_code: code });
+    await updateWorkerCells(gw, phone, { invite_code: code });
     return { ok: true, code, created: false };
   }
   const { header } = await workersHeader(gw, ['phone', 'name', 'active', 'teudat_zeut', 'onboarding', 'invite_code']);
@@ -92,7 +92,7 @@ export async function setInvitePassword(
   // Israeli ID (up to 9 digits) or a foreign passport number; length checked as typed, before zeros are dropped.
   if (!/^[A-Z0-9]{5,12}$/.test(teudatZeut.replace(/[\s\-.]/g, '').toUpperCase())) return { ok: false, reason: 'invalid' };
   const tz = normalizeTz(teudatZeut);
-  await updateCells(gw, w.phone, { teudat_zeut: tz, onboarding: 'password' });
+  await updateWorkerCells(gw, w.phone, { teudat_zeut: tz, onboarding: 'password' });
   return { ok: true, phone: w.phone };
 }
 
@@ -104,5 +104,5 @@ export async function setOnboardingStep(
 ): Promise<boolean> {
   if (!(await findWorker(gw, phone))) return false;
   const name = opts?.name?.trim();
-  return updateCells(gw, phone, { onboarding: step ?? '', ...(name ? { name } : {}) });
+  return updateWorkerCells(gw, phone, { onboarding: step ?? '', ...(name ? { name } : {}) });
 }
