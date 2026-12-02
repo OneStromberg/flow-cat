@@ -1,0 +1,20 @@
+[Unit]
+Description=FlowCat WhatsApp listener (read-only, Roma's number) -> Hermes
+After=network-online.target hermes-gateway-7944f2ae.service
+Wants=network-online.target
+
+[Service]
+User=walistener
+WorkingDirectory=/opt/wa-listener
+EnvironmentFile=/etc/wa-listener.env
+ExecStart=/opt/node/bin/node --import tsx src/main.ts
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/wa-listener
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
