@@ -4,6 +4,7 @@ import { notifyRecipients, notifyPhone, sendPushToPhone } from '../../../../lib/
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
 import { tellManagers, iso } from '../../../../lib/tell-managers';
 import { formatHmInTz } from '../../../../lib/format-time';
+import { checkWaHeartbeat } from '../../../../lib/wa-state';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -93,6 +94,9 @@ export async function GET(req: Request) {
 
       await recordAlerts(gw, adminDue); // audit trail
     }
+
+    // Same schedule doubles as the WhatsApp listener's heartbeat check (a dead VM can't alarm for itself).
+    try { await checkWaHeartbeat(gw, nowMs, (t) => tellManagers(gw, admins, () => t)); } catch (e) { console.error('wa heartbeat check failed:', e); }
 
     return Response.json({ ok: true, missed: missed.length, alerted: adminDue.length });
   } catch (err) {
