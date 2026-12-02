@@ -7,6 +7,7 @@ import { WorkerCard } from './worker-card';
 import { ApproveHours } from './approve-hours';
 import { CallItem } from '../../calls/call-item';
 import { InviteBox } from './invite-box';
+import { WaToggle } from './wa-toggle';
 import { COMPANY_TZ } from '../../../../lib/sheets';
 
 export const runtime = 'nodejs';
@@ -40,6 +41,8 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
         {worker.teudatZeut && <p className="mt-1 text-sm text-gray-600">ID: {worker.teudatZeut}</p>}
         {worker.city && <p className="mt-1 text-sm text-gray-600">{worker.city}</p>}
       </div>
+
+      {isAdmin && <WaToggle phone={worker.phone} initial={!!worker.waListen} />}
 
       {worker.onboarding && worker.inviteCode && <InviteBox phone={worker.phone} code={worker.inviteCode} step={worker.onboarding} />}
 

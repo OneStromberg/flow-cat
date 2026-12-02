@@ -1,0 +1,119 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+
+interface Person { phone: string; name: string; role: string; matched: '' | 'yes' | 'no'; by: string; at: string }
+interface Status { state: '' | 'qr' | 'connected' | 'disconnected'; qr: string; updatedAt: string; people: Person[] }
+
+const ROLE: Record<string, string> = { worker: 'работник', manager: 'менеджер', admin: 'админ' };
+type ContactsApi = { select: (props: string[], opts?: { multiple?: boolean }) => Promise<Array<{ name?: string[]; tel?: string[] }>> };
+
+export function WhatsappClient() {
+  const [s, setS] = useState<Status | null>(null);
+  const [svg, setSvg] = useState('');
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
+  const [role, setRole] = useState<'worker' | 'manager'>('worker');
+  const [needName, setNeedName] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [canPick, setCanPick] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await fetch('/api/admin/whatsapp/status', { cache: 'no-store' });
+    if (r.ok) setS(await r.json());
+  }, []);
+
+  useEffect(() => {
+    setCanPick(typeof navigator !== 'undefined' && 'contacts' in navigator);
+    void load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  useEffect(() => {
+    if (s?.state === 'qr' && s.qr) QRCode.toString(s.qr, { type: 'svg', margin: 1 }).then(setSvg).catch(() => setSvg(''));
+    else setSvg('');
+  }, [s?.state, s?.qr]);
+
+  async function send(body: Record<string, unknown>) {
+    setBusy(true); setErr('');
+    try {
+      const r = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { setPhone(''); setName(''); setNeedName(false); await load(); return; }
+      if (j.error === 'need_name') setNeedName(true);
+      else setErr(j.error === 'invalid_phone' ? 'Неверный номер' : 'Не получилось, попробуйте ещё раз');
+    } catch { setErr('Нет связи, попробуйте ещё раз'); } finally { setBusy(false); }
+  }
+
+  async function pick() {
+    try {
+      const [c] = await (navigator as unknown as { contacts: ContactsApi }).contacts.select(['name', 'tel']);
+      if (c?.tel?.[0]) { setPhone(c.tel[0]); setName(c.name?.[0] ?? ''); }
+    } catch { /* closed the picker */ }
+  }
+
+  const state = s?.state ?? '';
+  return (
+    <main className="mx-auto max-w-lg px-4 py-8">
+      <h1 className="text-2xl font-bold text-gray-900">WhatsApp Ромы</h1>
+      <p className="mt-1 text-sm text-gray-600">Слушаем только номера из списка ниже. Остальные чаты не читаются и не сохраняются.</p>
+
+      <section className="mt-6 rounded-xl border border-gray-200 bg-white p-4">
+        {state === 'connected' && <p className="font-medium text-green-700">Подключено ✅</p>}
+        {state === 'qr' && (
+          <div>
+            <p className="font-medium text-gray-900">Отсканируйте QR в WhatsApp → Связанные устройства</p>
+            {svg ? <div className="mx-auto mt-3 w-64" dangerouslySetInnerHTML={{ __html: svg }} /> : <p className="mt-2 text-gray-500">Загружаем QR…</p>}
+          </div>
+        )}
+        {(state === 'disconnected' || state === '') && <p className="font-medium text-amber-700">Отключено — ждём слушателя</p>}
+      </section>
+
+      <section className="mt-6">
+        <h2 className="text-lg font-semibold text-gray-900">Кого слушаем ({s?.people.length ?? 0})</h2>
+        <ul className="mt-3 space-y-2">
+          {(s?.people ?? []).map((p) => (
+            <li key={p.phone} className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
+              <div>
+                <a href={`/admin/workers/${encodeURIComponent(p.phone)}`} className="font-medium text-gray-900 hover:underline">{p.name || p.phone}</a>
+                <div className="text-sm text-gray-600">
+                  {ROLE[p.role] ?? p.role} · {p.matched === 'yes' ? '✅ в WhatsApp' : p.matched === 'no' ? '❌ не найден в WhatsApp' : '… проверяется'}
+                </div>
+              </div>
+              <button type="button" disabled={busy} onClick={() => send({ action: 'remove', phone: p.phone })}
+                className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-800 disabled:opacity-50">Убрать</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="mt-6 space-y-3 rounded-xl border border-gray-200 bg-white p-4">
+        <h2 className="text-lg font-semibold text-gray-900">Добавить номер</h2>
+        <div className="flex gap-2">
+          <input value={phone} onChange={(e) => { setPhone(e.target.value); setNeedName(false); }} inputMode="tel" placeholder="050-123-4567"
+            className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 text-base" />
+          {canPick && <button type="button" onClick={pick} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">Из контактов</button>}
+        </div>
+        {needName && (
+          <div className="space-y-2">
+            <p className="text-sm text-gray-700">Этого номера нет в FlowCat — добавим человека:</p>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Имя" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-base" />
+            <select value={role} onChange={(e) => setRole(e.target.value as 'worker' | 'manager')} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-base">
+              <option value="worker">Работник</option>
+              <option value="manager">Менеджер (например, на объекте)</option>
+            </select>
+          </div>
+        )}
+        {err && <p className="text-sm text-red-700">{err}</p>}
+        <button type="button" disabled={busy || !phone.trim() || (needName && !name.trim())}
+          onClick={() => send({ action: 'add', phone, name, role })}
+          className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
+          {busy ? 'Сохраняем…' : 'Добавить номер'}
+        </button>
+      </section>
+    </main>
+  );
+}

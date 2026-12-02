@@ -34,6 +34,8 @@ export interface Worker {
   inviteCode?: string;
   /** Last day (YYYY-MM-DD, company time) the worker opened the app; '' = never seen since tracking began. */
   lastSeen?: string;
+  /** Roma's WhatsApp listener reads this person's 1:1 chat. */
+  waListen?: boolean;
 }
 
 /** Pure: build a Worker from a sheet row, filtering places against a pre-loaded master list. */
@@ -77,6 +79,7 @@ export function parseWorker(row: Record<string, string>, master: string[]): Work
       ? (row.onboarding ?? '').trim() : '') as Worker['onboarding'],
     inviteCode: (row.invite_code ?? '').trim().toLowerCase(),
     lastSeen: (row.last_seen ?? '').trim(),
+    waListen: (row.wa_listen ?? '').trim() === 'yes',
     workCities: (row.work_cities ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }
