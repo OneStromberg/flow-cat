@@ -80,3 +80,26 @@ test('deliverInvites: no name → a friendly word, never "Привет, !"', asy
   await deliverInvites(gw, [{ phone: '972500000005', name: '', link: 'L' }], { send: async (_t, b) => { bodies.push(b); return { ok: true }; }, now: () => Date.now() });
   assert.ok(bodies[0].startsWith('Привет, друг!'), bodies[0]);
 });
+
+test('deliverInvites: a store error never loses the links', async () => {
+  const base = createMemoryGateway({});
+  const gw = { ...base, readTab: async (t: string) => { if (t === 'SmsLog' || t === 'SmsTemplates') throw new Error('firestore down'); return base.readTab(t); },
+    appendRow: async () => { throw new Error('firestore down'); } } as typeof base;
+  const text = await deliverInvites(gw, [{ phone: '972500000006', name: 'Гена', link: 'https://f/join/G' }], { send: async () => ({ ok: true }), now: () => Date.now() });
+  assert.ok(text.includes('https://f/join/G'), text);
+});
+
+test('deliverInvites: daily budget holds when many go at once; duplicates sent once; Twilio reason shown', async () => {
+  const gw = createMemoryGateway({});
+  const now = Date.parse('2026-12-02T10:00:00Z');
+  const { logSms } = await import('@scourage/worklog-core');
+  for (let i = 0; i < 25; i++) await logSms(gw, { phone: `9725100000${String(i).padStart(2, '0')}`, kind: 'invite', status: 'sent', segments: 1 }, now - 3600_000 * 2);
+  let calls = 0;
+  const people = Array.from({ length: 10 }, (_, i) => ({ phone: `97252000000${i}`, name: `P${i}`, link: `L${i}` }));
+  const text = await deliverInvites(gw, [...people, people[0]], { send: async () => { calls++; return { ok: true }; }, now: () => now });
+  assert.equal(calls, 5);
+  assert.ok(text.includes('лимит 30 SMS в день'));
+  assert.equal((text.match(/P0\u2069/g) ?? []).length, 1, 'duplicate person listed once');
+  const t2 = await deliverInvites(createMemoryGateway({}), [{ phone: '972500000007', name: 'Ж', link: 'L' }], { send: async () => ({ ok: false, error: 'http_400: Sender ID not allowed' }), now: () => now });
+  assert.ok(t2.includes('ошибка Twilio: Sender ID not allowed'), t2);
+});

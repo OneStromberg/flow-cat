@@ -11,7 +11,7 @@ export async function sendSms(to: string, body: string, doFetch: typeof fetch = 
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}` },
       body: new URLSearchParams({ To: toE164(normalizePhone(to)), From: from, Body: body }).toString(),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(10_000),
     });
     if (r.ok) return { ok: true };
     const j = (await r.json().catch(() => ({}))) as { message?: string };
