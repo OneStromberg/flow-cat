@@ -1,7 +1,7 @@
 import { getGateway } from '../../../../lib/sheets';
 import { requireAdmin } from '../../../../lib/session';
 import { parseWaAdminBody } from '../../../../lib/wa-admin';
-import { addListenedPerson, setWaListen, findWorker } from '@scourage/worklog-core';
+import { addListenedPerson, setWaListen, setWaNote, findWorker } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,8 +16,11 @@ export async function POST(req: Request) {
   const by = admin.name || admin.phone;
   if (a.action === 'add') {
     if (!(await findWorker(gw, a.phone)) && !a.name) return Response.json({ error: 'need_name' }, { status: 400 });
-    const r = await addListenedPerson(gw, { phone: a.phone, name: a.name, role: a.role }, by);
+    const r = await addListenedPerson(gw, { phone: a.phone, name: a.name, role: a.role, note: a.note }, by);
     return r.ok ? Response.json(r) : Response.json({ error: r.reason }, { status: 400 });
+  }
+  if (a.action === 'note') {
+    return (await setWaNote(gw, a.phone, a.note)) ? Response.json({ ok: true }) : Response.json({ error: 'not_found' }, { status: 404 });
   }
   const ok = await setWaListen(gw, a.phone, a.action === 'toggle' ? a.on : false, by);
   return ok ? Response.json({ ok: true }) : Response.json({ error: 'not_found' }, { status: 404 });

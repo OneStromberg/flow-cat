@@ -36,6 +36,8 @@ export interface Worker {
   lastSeen?: string;
   /** Roma's WhatsApp listener reads this person's 1:1 chat. */
   waListen?: boolean;
+  /** Roma's note: what we expect from this person on WhatsApp. */
+  waNote?: string;
 }
 
 /** Pure: build a Worker from a sheet row, filtering places against a pre-loaded master list. */
@@ -80,6 +82,7 @@ export function parseWorker(row: Record<string, string>, master: string[]): Work
     inviteCode: (row.invite_code ?? '').trim().toLowerCase(),
     lastSeen: (row.last_seen ?? '').trim(),
     waListen: (row.wa_listen ?? '').trim() === 'yes',
+    waNote: (row.wa_note ?? '').trim(),
     workCities: (row.work_cities ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }

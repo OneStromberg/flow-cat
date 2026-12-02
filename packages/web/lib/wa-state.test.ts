@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { setWaListen, getWaStatus, saveWaStatus, listWaListen } from '@scourage/worklog-core';
+import { setWaListen, setWaNote, getWaStatus, saveWaStatus, listWaListen } from '@scourage/worklog-core';
 import { handleWaState, checkWaHeartbeat, WA_ALERT_TEXT } from './wa-state';
 
 const gw = () => createMemoryGateway({
@@ -17,10 +17,11 @@ test('state saves status and returns the listen list', async () => {
   const g = gw();
   await setWaListen(g, '0500000001', true, 'Рома');
   await setWaListen(g, '0500000002', true, 'Рома');
+  await setWaNote(g, '0500000002', 'Менеджер объекта: жалобы и изменения смен');
   const r = await handleWaState(g, { state: 'connected', matched: { '972500000001': true, '972500000002': false } });
   assert.deepEqual(r.listen, [
-    { phone: '972500000001', name: 'Анна', role: 'worker' },
-    { phone: '972500000002', name: 'Борис', role: 'manager' },
+    { phone: '972500000001', name: 'Анна', role: 'worker', note: '' },
+    { phone: '972500000002', name: 'Борис', role: 'manager', note: 'Менеджер объекта: жалобы и изменения смен' },
   ]);
   assert.equal((await getWaStatus(g)).state, 'connected');
   assert.ok((await getWaStatus(g)).updatedAt);

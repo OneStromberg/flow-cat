@@ -38,7 +38,7 @@ const WORKERS_COLUMNS = [
   'admin', 'city', 'age', 'birthdate', 'transportation', 'hebrew_level', 'pay_type', 'pay_amount', 'schedule', 'gender',
   'pay_structure', 'pay_rate', 'telegram_chat_id', 'lang', 'role', 'contact_phone', 'work_cities', 'hours_approved_until',
   'onboarding', 'invite_code', 'last_seen',
-  'wa_listen', 'wa_matched', 'wa_listen_by', 'wa_listen_at',
+  'wa_listen', 'wa_matched', 'wa_listen_by', 'wa_listen_at', 'wa_note',
 ];
 
 function inEnum(val: string, list: readonly { value: string }[]): boolean {
@@ -269,6 +269,7 @@ export async function updateWorker(
     wa_matched: get('wa_matched'),
     wa_listen_by: get('wa_listen_by'),
     wa_listen_at: get('wa_listen_at'),
+    wa_note: get('wa_note'),
     // undefined = caller doesn't edit these; keep what the worker entered
     contact_phone: input.contactPhone === undefined ? get('contact_phone') : normalizePhone(input.contactPhone),
     work_cities: input.workCities === undefined ? get('work_cities') : input.workCities.join(', '),

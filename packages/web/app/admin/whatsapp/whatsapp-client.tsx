@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
-interface Person { phone: string; name: string; role: string; matched: '' | 'yes' | 'no'; by: string; at: string }
+interface Person { phone: string; name: string; role: string; matched: '' | 'yes' | 'no'; by: string; at: string; note: string }
 interface Status { state: '' | 'qr' | 'connected' | 'disconnected'; qr: string; updatedAt: string; people: Person[] }
 
 const ROLE: Record<string, string> = { worker: 'работник', manager: 'менеджер', admin: 'админ' };
@@ -13,6 +13,8 @@ export function WhatsappClient() {
   const [s, setS] = useState<Status | null>(null);
   const [svg, setSvg] = useState('');
   const [phone, setPhone] = useState('');
+  const [note, setNote] = useState('');
+  const [editing, setEditing] = useState<{ phone: string; note: string } | null>(null);
   const [name, setName] = useState('');
   const [role, setRole] = useState<'worker' | 'manager'>('worker');
   const [needName, setNeedName] = useState(false);
@@ -42,7 +44,7 @@ export function WhatsappClient() {
     try {
       const r = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
-      if (r.ok) { setPhone(''); setName(''); setNeedName(false); await load(); return; }
+      if (r.ok) { setPhone(''); setName(''); setNote(''); setNeedName(false); setEditing(null); await load(); return; }
       if (j.error === 'need_name') setNeedName(true);
       else setErr(j.error === 'invalid_phone' ? 'Неверный номер' : 'Не получилось, попробуйте ещё раз');
     } catch { setErr('Нет связи, попробуйте ещё раз'); } finally { setBusy(false); }
@@ -82,6 +84,18 @@ export function WhatsappClient() {
                 <div className="text-sm text-gray-600">
                   {ROLE[p.role] ?? p.role} · {p.matched === 'yes' ? '✅ в WhatsApp' : p.matched === 'no' ? '❌ не найден в WhatsApp' : '… проверяется'}
                 </div>
+                {editing?.phone === p.phone ? (
+                  <div className="mt-2 space-y-2">
+                    <textarea value={editing.note} onChange={(e) => setEditing({ phone: p.phone, note: e.target.value })} rows={3}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                    <button type="button" disabled={busy || !editing.note.trim()} onClick={() => send({ action: 'note', phone: p.phone, note: editing.note })}
+                      className="rounded-lg bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Сохранить</button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setEditing({ phone: p.phone, note: p.note })} className="mt-1 block text-left text-sm text-gray-800">
+                    {p.note ? `📝 ${p.note}` : '📝 Нет описания — нажмите, чтобы добавить'}
+                  </button>
+                )}
               </div>
               <button type="button" disabled={busy} onClick={() => send({ action: 'remove', phone: p.phone })}
                 className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-800 disabled:opacity-50">Убрать</button>
@@ -107,9 +121,14 @@ export function WhatsappClient() {
             </select>
           </div>
         )}
+        <label className="block text-sm text-gray-700">Что именно и как мы ждём от этого человека?
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3}
+            placeholder="Например: старший на объекте Азриэли — сообщает о проблемах и изменениях смен, присылает фото журнала"
+            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base" />
+        </label>
         {err && <p className="text-sm text-red-700">{err}</p>}
-        <button type="button" disabled={busy || !phone.trim() || (needName && !name.trim())}
-          onClick={() => send({ action: 'add', phone, name, role })}
+        <button type="button" disabled={busy || !phone.trim() || !note.trim() || (needName && !name.trim())}
+          onClick={() => send({ action: 'add', phone, name, role, note })}
           className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
           {busy ? 'Сохраняем…' : 'Добавить номер'}
         </button>

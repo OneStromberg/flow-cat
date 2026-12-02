@@ -42,7 +42,7 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
         {worker.city && <p className="mt-1 text-sm text-gray-600">{worker.city}</p>}
       </div>
 
-      {isAdmin && <WaToggle phone={worker.phone} initial={!!worker.waListen} />}
+      {isAdmin && <WaToggle phone={worker.phone} initial={!!worker.waListen} initialNote={worker.waNote ?? ''} />}
 
       {worker.onboarding && worker.inviteCode && <InviteBox phone={worker.phone} code={worker.inviteCode} step={worker.onboarding} />}
 

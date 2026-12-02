@@ -1,5 +1,6 @@
 /** Which incoming messages may leave the listener: only 1:1 chats with numbers FlowCat admins added, recent ones. */
-export interface Person { phone: string; name: string; role: string }
+/** note = Roma's text: what we expect from this person (FlowCat admin), sent to Hermes with every batch. */
+export interface Person { phone: string; name: string; role: string; note?: string }
 
 /** Same rules as FlowCat's normalizePhone (worklog-core/src/data/phone.ts). */
 export function normalizePhone(s: string): string {

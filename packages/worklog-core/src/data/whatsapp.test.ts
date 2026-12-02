@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { setWaListen, listWaListen, setWaMatched, addListenedPerson, getWaStatus, saveWaStatus, waAlertDue } from './whatsapp.ts';
+import { setWaListen, listWaListen, setWaMatched, addListenedPerson, getWaStatus, saveWaStatus, waAlertDue, setWaNote } from './whatsapp.ts';
 import { findWorker } from './workers.ts';
 import { updateWorker } from './add-worker.ts';
 
@@ -93,4 +93,16 @@ test('status round-trips and waAlertDue follows 10 min / 6 h rules', async () =>
   assert.equal(waAlertDue(s('qr', min(12), min(7 * 60)), now), true);
   assert.equal(waAlertDue(s('qr', min(1), '', min(15)), now), true, 'QR waiting 15 min while reporting every minute');
   assert.equal(waAlertDue(s('connected', min(1), '', min(600)), now), false);
+});
+
+test('Roma\'s note on what to expect from the person is stored and listed', async () => {
+  const g = gw();
+  await addListenedPerson(g, { phone: '0500000001', name: '', role: 'worker', note: 'Отчитывается о смене в Азриэли, присылает фото журнала' }, 'Рома');
+  assert.equal((await listWaListen(g))[0].note, 'Отчитывается о смене в Азриэли, присылает фото журнала');
+  assert.equal(await setWaNote(g, '0500000001', 'Только больничные и отказы'), true);
+  assert.equal((await listWaListen(g))[0].note, 'Только больничные и отказы');
+  await setWaListen(g, '0500000001', false, 'Рома');
+  await setWaListen(g, '0500000001', true, 'Рома');
+  assert.equal((await listWaListen(g))[0].note, 'Только больничные и отказы', 'turning off and on keeps the note');
+  assert.equal(await setWaNote(g, '0509999999', 'x'), false);
 });

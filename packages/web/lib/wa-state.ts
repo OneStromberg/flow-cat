@@ -14,10 +14,10 @@ export function parseWaStateBody(b: unknown): WaStateBody | null {
   return { state: o.state, qr: typeof o.qr === 'string' ? o.qr.slice(0, 1000) : '', matched };
 }
 
-export async function handleWaState(gw: SheetsGateway, body: WaStateBody): Promise<{ listen: Array<{ phone: string; name: string; role: string }> }> {
+export async function handleWaState(gw: SheetsGateway, body: WaStateBody): Promise<{ listen: Array<{ phone: string; name: string; role: string; note: string }> }> {
   await saveWaStatus(gw, { state: body.state, qr: body.state === 'qr' ? body.qr ?? '' : '', updatedAt: new Date().toISOString() });
   if (body.matched && Object.keys(body.matched).length) await setWaMatched(gw, body.matched);
-  return { listen: (await listWaListen(gw)).map(({ phone, name, role }) => ({ phone, name, role })) };
+  return { listen: (await listWaListen(gw)).map(({ phone, name, role, note }) => ({ phone, name, role, note })) };
 }
 
 /** Runs on FlowCat's side (missed-checkins schedule), so a dead listener or VM still raises the alarm. */

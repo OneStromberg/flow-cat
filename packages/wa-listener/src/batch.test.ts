@@ -23,3 +23,10 @@ test('batcher drops buffered messages of a person removed from the list', () => 
   b.add(avi, { at: '10:00', from: 'person', text: 'x' });
   assert.deepEqual(b.flush(listenMap([dana])), []);
 });
+
+test('each batch carries Roma\'s latest note about the person', () => {
+  const b = new Batcher();
+  b.add(avi, { at: '10:00', from: 'person', text: 'Камера не работает' });
+  const out = b.flush(listenMap([{ ...avi, note: 'Старший на объекте: сообщает о поломках' }]));
+  assert.equal(out[0].person.note, 'Старший на объекте: сообщает о поломках');
+});

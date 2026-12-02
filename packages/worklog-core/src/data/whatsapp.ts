@@ -8,14 +8,20 @@ import { updateWorkerCells, createInvite } from './onboarding.ts';
  * (wa_listen / wa_matched / wa_listen_by / wa_listen_at); the listener's own state in tab WaStatus.
  * No message content is ever stored here.
  */
-export interface WaListened { phone: string; name: string; role: 'worker' | 'manager' | 'admin'; matched: '' | 'yes' | 'no'; by: string; at: string }
+/** note = Roma's free text: what exactly we expect from this person on WhatsApp (passed to Hermes). */
+export interface WaListened { phone: string; name: string; role: 'worker' | 'manager' | 'admin'; matched: '' | 'yes' | 'no'; by: string; at: string; note: string }
 
 export async function setWaListen(gw: SheetsGateway, phone: string, on: boolean, by: string): Promise<boolean> {
   const w = await findWorker(gw, phone);
   if (!w) return false;
   return updateWorkerCells(gw, w.phone, on
     ? { wa_listen: 'yes', wa_listen_by: by, wa_listen_at: new Date().toISOString() }
-    : { wa_listen: '', wa_matched: '', wa_listen_by: '', wa_listen_at: '' });
+    : { wa_listen: '', wa_matched: '', wa_listen_by: '', wa_listen_at: '' }); // the note stays for next time
+}
+
+export async function setWaNote(gw: SheetsGateway, phone: string, note: string): Promise<boolean> {
+  const w = await findWorker(gw, phone);
+  return w ? updateWorkerCells(gw, w.phone, { wa_note: note.trim().slice(0, 1000) }) : false;
 }
 
 export async function listWaListen(gw: SheetsGateway): Promise<WaListened[]> {
@@ -28,6 +34,7 @@ export async function listWaListen(gw: SheetsGateway): Promise<WaListened[]> {
     return [{
       phone: w.phone, name: w.name, role: (w.admin ? 'admin' : w.role === 'manager' ? 'manager' : 'worker') as WaListened['role'],
       matched: (m === 'yes' || m === 'no' ? m : '') as WaListened['matched'], by: (o.wa_listen_by ?? '').trim(), at: (o.wa_listen_at ?? '').trim(),
+      note: (o.wa_note ?? '').trim(),
     }];
   });
 }
@@ -44,7 +51,7 @@ export async function setWaMatched(gw: SheetsGateway, matched: Record<string, bo
 /** Existing person → just listen. New number → a FlowCat person (invited, no ID yet) with this role. */
 export async function addListenedPerson(
   gw: SheetsGateway,
-  input: { phone: string; name: string; role: 'worker' | 'manager' },
+  input: { phone: string; name: string; role: 'worker' | 'manager'; note?: string },
   by: string,
 ): Promise<{ ok: true; phone: string; created: boolean } | { ok: false; reason: 'invalid_phone' }> {
   const phone = normalizePhone(input.phone);
@@ -52,12 +59,14 @@ export async function addListenedPerson(
   const existing = await findWorker(gw, phone);
   if (existing) {
     await setWaListen(gw, phone, true, by);
+    if (input.note !== undefined) await setWaNote(gw, phone, input.note);
     return { ok: true, phone: existing.phone, created: false };
   }
   const r = await createInvite(gw, { phone, name: input.name.trim() });
   if (!r.ok) return { ok: false, reason: 'invalid_phone' };
   await updateWorkerCells(gw, phone, { role: input.role });
   await setWaListen(gw, phone, true, by);
+  if (input.note !== undefined) await setWaNote(gw, phone, input.note);
   return { ok: true, phone, created: true };
 }
 
