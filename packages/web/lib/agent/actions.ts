@@ -1,3 +1,4 @@
+import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
 import { deliverInvites, type InvitePerson } from '../sms-invite';
 import { randomBytes } from 'node:crypto';
 import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
@@ -17,7 +18,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template', 'change_sms_template'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -32,6 +33,7 @@ const TITLE: Record<AgentKind, string> = {
   reassign_shift: '🔁 Перевести на смену',
   create_template: '🗓 Создать постоянный график',
   assign_template: '🗓 Поставить в постоянный график',
+  change_sms_template: '✏️ Изменить шаблон SMS-приглашения',
 };
 
 /** Recurring pattern from the agent: days are 0–6 with 0 = Sunday (Israeli week). */
@@ -104,11 +106,11 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string } },
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[] } | { ok: false; error: string; skipped?: string[] }> {
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
-  if (input.targets.length > MAX_TARGETS || (!input.targets.length && kind !== 'create_template')) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
+  if (input.targets.length > MAX_TARGETS || (!input.targets.length && !NO_TARGETS.includes(kind))) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
   if (['remind_confirm', 'assign_shift', 'reassign_shift'].includes(kind) && input.targets.some((t) => !t.instanceId)) return { ok: false, error: 'instance_id is required for every target of this kind' };
   let header = '';
   let payload = '';
@@ -128,6 +130,15 @@ export async function proposeAction(
     header = `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''} — ${scheduleLine(tpl.dayTimes)}`;
     payload = JSON.stringify({ templateId: tpl.id });
   }
+  if (kind === 'change_sms_template') {
+    const st = input.smsTemplate;
+    if (!st || !['ru', 'he', 'en'].includes(st.lang)) return { ok: false, error: 'sms_template: {lang: ru|he|en, text}' };
+    const problem = checkSmsTemplate(st.text);
+    if (problem) return { ok: false, error: problem };
+    header = smsCardHeader(st.lang, (await getSmsTemplates(gw))[st.lang as SmsLang].text, st.text.trim());
+    payload = JSON.stringify({ smsTemplate: { lang: st.lang, text: st.text.trim() } });
+    input = { ...input, targets: [] };
+  }
   const all = await allInstances(gw);
   const ok: Array<{ t: Target; c: Checked }> = [];
   const skipped: string[] = [];
@@ -141,7 +152,7 @@ export async function proposeAction(
     if (typeof c === 'string') skipped.push(c);
     else ok.push({ t: { phone: c.worker.phone, instanceId: t.instanceId }, c });
   }
-  if (!ok.length && kind !== 'create_template') return { ok: false, error: 'nobody left to propose', skipped };
+  if (!ok.length && !NO_TARGETS.includes(kind)) return { ok: false, error: 'nobody left to propose', skipped };
   await rows(gw);
   const id = randomBytes(6).toString('hex');
   const reason = input.reason.trim().slice(0, 500);
@@ -175,7 +186,19 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string } }; } catch { return {}; } })();
+  if (kind === 'change_sms_template') {
+    const st = pl.smsTemplate;
+    const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
+    if (!r.ok) {
+      await save('rejected', r.error);
+      return { popup: `Нельзя выполнить: ${r.error}`.slice(0, 190), cardNote: `⚠️ Не выполнено: ${r.error}` };
+    }
+    const result = `✏️ Шаблон SMS (${st!.lang}) обновлён`;
+    await say(`${result}\n(решение: ${by})`);
+    await save('done', result);
+    return { popup: result, cardNote: `✅ Выполнено (${by}): ${result}` };
+  }
   const today = todayISO(COMPANY_TZ);
   let templateId = pl.templateId ?? '';
   const done0: string[] = [];
@@ -241,4 +264,12 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   await save(okCount ? 'done' : 'rejected', result.slice(0, 2000));
   const note = `✅ Выполнено (${by}): ${okCount}${failed.length ? `, не удалось: ${failed.length}` : ''}`;
   return { popup: note, cardNote: note };
+}
+
+const NO_TARGETS: AgentKind[] = ['create_template', 'change_sms_template'];
+
+/** Card body for a template change: what workers get now vs. after ✅, and what one SMS will cost. */
+export function smsCardHeader(lang: string, current: string, next: string): string {
+  const seg = smsSegments(renderSms(next, { name: 'Александр', link: 'https://flow-cat.vercel.app/join/XXXXXXXX' }));
+  return `Язык: ${lang}\nБыло: «${current}»\nСтанет: «${next}»\n≈ ${seg} сегм. · $${(seg * SMS_PRICE_USD).toFixed(2)} за SMS`;
 }

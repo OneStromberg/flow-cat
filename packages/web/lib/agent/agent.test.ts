@@ -152,3 +152,30 @@ test('reassign_shift: one tap moves the worker off overlapping shifts onto the n
   await decideAction(g, row.id, true, 'Рома', 'https://x');
   assert.deepEqual((await listAssignments(g, { employeePhone: '972500000002' })).map((a) => a.instanceId), ['i1']);
 });
+
+test('change_sms_template: card shows было/станет; ✅ saves, ❌ keeps, no {link} refused', async () => {
+  const { getSmsTemplates, DEFAULT_SMS_TEMPLATES } = await import('@scourage/worklog-core');
+  const g = gw();
+  const bad = await call(g, 'propose_action', { kind: 'change_sms_template', reason: 'короче', sms_template: { lang: 'ru', text: 'Без ссылки' } });
+  assert.equal(bad.result.isError, true);
+  const text = 'Рома зовёт тебя в FlowCat: {link}';
+  const ok = await call(g, 'propose_action', { kind: 'change_sms_template', reason: 'короче', sms_template: { lang: 'ru', text } });
+  assert.ok(!ok.result.isError, ok.result.content[0].text);
+  const [row] = await pending(g);
+  assert.equal(row.kind, 'change_sms_template');
+  await decideAction(g, row.id, false, 'Рома', 'https://x');
+  assert.equal((await getSmsTemplates(g)).ru.text, DEFAULT_SMS_TEMPLATES.ru);
+  await call(g, 'propose_action', { kind: 'change_sms_template', reason: 'короче', sms_template: { lang: 'ru', text } });
+  const row2 = (await pending(g))[1];
+  assert.match((await decideAction(g, row2.id, true, 'Рома', 'https://x')).cardNote, /Выполнено/);
+  assert.equal((await getSmsTemplates(g)).ru.text, text);
+  assert.match((await pending(g))[1].result, /Шаблон SMS \(ru\) обновлён/);
+});
+
+test('change_sms_template card text has old, new, segments and price', async () => {
+  const { smsCardHeader } = await import('./actions');
+  const h = smsCardHeader('ru', 'Старый {link}', 'Новый {name} {link}');
+  assert.match(h, /Было: «Старый \{link\}»/);
+  assert.match(h, /Станет: «Новый \{name\} \{link\}»/);
+  assert.match(h, /≈ \d+ сегм\. · \$0\.\d+ за SMS/);
+});

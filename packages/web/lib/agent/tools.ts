@@ -129,6 +129,7 @@ export const TOOLS: Tool[] = [
       '- reassign_shift: moves the worker to the shift (instance_id) in one step: removes them from any of their shifts that overlap it, then assigns. The card lists what they will be taken off. Not notified.',
       '- create_template: creates a RECURRING shift pattern (like the admin "new shift" form). Give template = {place (exact FlowCat place name from get_worker/list_shifts), label (e.g. "משמרת בוקר"), schedule: [{days: [0..6, 0 = Sunday], start "HH:MM", end "HH:MM"}, ...], valid_from YYYY-MM-DD, valid_to optional, headcount optional}. Example Sun–Thu 07–15 and Fri 07–13: schedule [{days:[0,1,2,3,4],start:"07:00",end:"15:00"},{days:[5],start:"07:00",end:"13:00"}]. Optional targets = people to put on it permanently. On ✅ FlowCat creates it and generates the shifts for the coming weeks.',
       '- assign_template: puts people (targets) permanently on an existing pattern (template_id from list_templates); their future shifts are generated.',
+      '- change_sms_template: new wording for the SMS invitation (the only SMS FlowCat sends). Give sms_template = {lang: ru|he|en, text}; text MUST contain {link} and may contain {name}; max 500 chars. No targets. The card shows the current and new text with segments and price ($0.2575 per segment; Cyrillic/Hebrew = 70 chars per segment). Short texts are cheaper.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
     inputSchema: {
@@ -145,6 +146,7 @@ export const TOOLS: Tool[] = [
           required: ['place', 'schedule', 'valid_from'],
         },
         template_id: { type: 'string' },
+        sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
         reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
       },
       required: ['kind', 'reason'],
@@ -155,6 +157,7 @@ export const TOOLS: Tool[] = [
         kind: str(a.kind), targets, reason: str(a.reason),
         template: a.template && typeof a.template === 'object' ? (a.template as TemplateSpec) : undefined,
         templateId: str(a.template_id) || undefined,
+        smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
       });
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
       return { posted: true, id: r.id, people: r.proposed, skipped: r.skipped, note: 'One card posted to the group; waiting for a manager to tap.' };
