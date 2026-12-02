@@ -37,3 +37,14 @@ function parseGroupAction(o: Record<string, unknown>): WaAdminAction | { error: 
   if (o.action === 'group_add') return { action: 'group_add', jid, name: typeof o.name === 'string' ? o.name.trim() : '', note };
   return { error: 'bad action' };
 }
+
+/** Why a WhatsApp admin form can't be saved yet ('' = ready). Buttons never sit silently disabled. */
+export function waFormProblem(f: { phone?: string; group?: string; note: string; needName?: boolean; name?: string }): string {
+  if (f.group !== undefined) {
+    if (!f.group) return 'Выберите группу';
+    return f.note.trim() ? '' : 'Напишите, что мы ждём от этой группы';
+  }
+  if (!f.phone?.trim()) return 'Впишите номер телефона';
+  if (f.needName && !f.name?.trim()) return 'Впишите имя';
+  return f.note.trim() ? '' : 'Напишите, что мы ждём от этого человека';
+}

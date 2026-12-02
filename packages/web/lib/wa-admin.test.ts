@@ -26,3 +26,14 @@ test('groups: add needs a group id, name and note; note and remove need the id',
   assert.deepEqual(parseWaAdminBody({ action: 'group_note', jid: '1@g.us', note: 'Новое' }), { action: 'group_note', jid: '1@g.us', note: 'Новое' });
   assert.deepEqual(parseWaAdminBody({ action: 'group_remove', jid: '1@g.us' }), { action: 'group_remove', jid: '1@g.us' });
 });
+
+test('a save button always answers: what is missing, in plain Russian', async () => {
+  const { waFormProblem } = await import('./wa-admin');
+  assert.equal(waFormProblem({ phone: '', note: 'x' }), 'Впишите номер телефона');
+  assert.equal(waFormProblem({ phone: '050', note: ' ' }), 'Напишите, что мы ждём от этого человека');
+  assert.equal(waFormProblem({ phone: '050', note: 'x', needName: true, name: '' }), 'Впишите имя');
+  assert.equal(waFormProblem({ phone: '050', note: 'x' }), '');
+  assert.equal(waFormProblem({ group: '', note: 'x' }), 'Выберите группу');
+  assert.equal(waFormProblem({ group: '1@g.us', note: '' }), 'Напишите, что мы ждём от этой группы');
+  assert.equal(waFormProblem({ group: '1@g.us', note: 'x' }), '');
+});

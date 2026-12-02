@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import { waFormProblem } from '../../../lib/wa-admin';
 
 interface Person { phone: string; name: string; role: string; matched: '' | 'yes' | 'no'; by: string; at: string; note: string }
 interface Group { jid: string; name: string; note: string }
@@ -20,7 +21,7 @@ export function WhatsappClient() {
   const [role, setRole] = useState<'worker' | 'manager'>('worker');
   const [needName, setNeedName] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState<{ where: string; text: string; ok?: boolean } | null>(null);
   const [canPick, setCanPick] = useState(false);
   const [gjid, setGjid] = useState('');
   const [gnote, setGnote] = useState('');
@@ -43,16 +44,26 @@ export function WhatsappClient() {
     else setSvg('');
   }, [s?.state, s?.qr]);
 
-  async function send(body: Record<string, unknown>) {
-    setBusy(true); setErr('');
+  /** where: which form the answer is shown under ('person', 'group', 'edit:<id>'). problem: what's missing, if anything. */
+  async function send(where: string, body: Record<string, unknown>, problem = '') {
+    if (problem) { setMsg({ where, text: problem }); return; }
+    setBusy(true); setMsg(null);
     try {
       const r = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
-      if (r.ok) { setPhone(''); setName(''); setNote(''); setNeedName(false); setEditing(null); setGjid(''); setGnote(''); setGedit(null); await load(); return; }
-      if (j.error === 'need_name') setNeedName(true);
-      else setErr(j.error === 'invalid_phone' ? 'Неверный номер' : 'Не получилось, попробуйте ещё раз');
-    } catch { setErr('Нет связи, попробуйте ещё раз'); } finally { setBusy(false); }
+      if (r.ok && j.ok !== false) {
+        setPhone(''); setName(''); setNote(''); setNeedName(false); setEditing(null); setGjid(''); setGnote(''); setGedit(null);
+        await load();
+        setMsg({ where: where.startsWith('edit:') ? 'list' : where, text: body.action === 'remove' || body.action === 'group_remove' ? 'Убрано ✅' : 'Сохранено ✅', ok: true });
+        return;
+      }
+      if (j.error === 'need_name') { setNeedName(true); setMsg({ where, text: 'Этого номера нет в FlowCat — впишите имя и нажмите ещё раз' }); }
+      else if (r.status === 401) setMsg({ where, text: 'Вы вышли из системы — войдите заново' });
+      else setMsg({ where, text: j.error === 'invalid_phone' ? 'Неверный номер' : 'Не получилось, попробуйте ещё раз' });
+    } catch { setMsg({ where, text: 'Нет связи, попробуйте ещё раз' }); } finally { setBusy(false); }
   }
+  const Msg = ({ where }: { where: string }) => msg?.where === where
+    ? <p role="status" className={`text-sm font-medium ${msg.ok ? 'text-green-700' : 'text-red-700'}`}>{msg.text}</p> : null;
 
   async function pick() {
     try {
@@ -80,6 +91,7 @@ export function WhatsappClient() {
 
       <section className="mt-6">
         <h2 className="text-lg font-semibold text-gray-900">Кого слушаем ({s?.people.length ?? 0})</h2>
+        <Msg where="list" />
         <ul className="mt-3 space-y-2">
           {(s?.people ?? []).map((p) => (
             <li key={p.phone} className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
@@ -92,7 +104,8 @@ export function WhatsappClient() {
                   <div className="mt-2 space-y-2">
                     <textarea value={editing.note} onChange={(e) => setEditing({ phone: p.phone, note: e.target.value })} rows={3}
                       className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-                    <button type="button" disabled={busy || !editing.note.trim()} onClick={() => send({ action: 'note', phone: p.phone, note: editing.note })}
+                    <Msg where={`edit:${p.phone}`} />
+                    <button type="button" disabled={busy} onClick={() => send(`edit:${p.phone}`, { action: 'note', phone: p.phone, note: editing.note }, editing.note.trim() ? '' : 'Напишите, что мы ждём от этого человека')}
                       className="rounded-lg bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Сохранить</button>
                   </div>
                 ) : (
@@ -101,7 +114,7 @@ export function WhatsappClient() {
                   </button>
                 )}
               </div>
-              <button type="button" disabled={busy} onClick={() => send({ action: 'remove', phone: p.phone })}
+              <button type="button" disabled={busy} onClick={() => send('list', { action: 'remove', phone: p.phone })}
                 className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-800 disabled:opacity-50">Убрать</button>
             </li>
           ))}
@@ -130,9 +143,9 @@ export function WhatsappClient() {
             placeholder="Например: старший на объекте Азриэли — сообщает о проблемах и изменениях смен, присылает фото журнала"
             className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base" />
         </label>
-        {err && <p className="text-sm text-red-700">{err}</p>}
-        <button type="button" disabled={busy || !phone.trim() || !note.trim() || (needName && !name.trim())}
-          onClick={() => send({ action: 'add', phone, name, role, note })}
+        <Msg where="person" />
+        <button type="button" disabled={busy}
+          onClick={() => send('person', { action: 'add', phone, name, role, note }, waFormProblem({ phone, note, needName, name }))}
           className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
           {busy ? 'Сохраняем…' : 'Добавить номер'}
         </button>
@@ -140,6 +153,7 @@ export function WhatsappClient() {
 
       <section className="mt-6">
         <h2 className="text-lg font-semibold text-gray-900">Группы ({s?.groups?.length ?? 0})</h2>
+        <Msg where="groups" />
         <ul className="mt-3 space-y-2">
           {(s?.groups ?? []).map((g) => (
             <li key={g.jid} className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
@@ -149,7 +163,8 @@ export function WhatsappClient() {
                   <div className="mt-2 space-y-2">
                     <textarea value={gedit.note} onChange={(e) => setGedit({ jid: g.jid, note: e.target.value })} rows={3}
                       className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-                    <button type="button" disabled={busy || !gedit.note.trim()} onClick={() => send({ action: 'group_note', jid: g.jid, note: gedit.note })}
+                    <Msg where={`edit:${g.jid}`} />
+                    <button type="button" disabled={busy} onClick={() => send(`edit:${g.jid}`, { action: 'group_note', jid: g.jid, note: gedit.note }, gedit.note.trim() ? '' : 'Напишите, что мы ждём от этой группы')}
                       className="rounded-lg bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Сохранить</button>
                   </div>
                 ) : (
@@ -158,7 +173,7 @@ export function WhatsappClient() {
                   </button>
                 )}
               </div>
-              <button type="button" disabled={busy} onClick={() => send({ action: 'group_remove', jid: g.jid })}
+              <button type="button" disabled={busy} onClick={() => send('groups', { action: 'group_remove', jid: g.jid })}
                 className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-800 disabled:opacity-50">Убрать</button>
             </li>
           ))}
@@ -178,8 +193,9 @@ export function WhatsappClient() {
                   placeholder="Например: группа охранников объекта Азриэли — замены, опоздания, фото журнала"
                   className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base" />
               </label>
-              <button type="button" disabled={busy || !gjid || !gnote.trim()}
-                onClick={() => send({ action: 'group_add', jid: gjid, name: s!.available.find((g) => g.jid === gjid)?.name ?? '', note: gnote })}
+              <Msg where="group" />
+              <button type="button" disabled={busy}
+                onClick={() => send('group', { action: 'group_add', jid: gjid, name: s!.available.find((g) => g.jid === gjid)?.name ?? '', note: gnote }, waFormProblem({ group: gjid, note: gnote }))}
                 className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
                 {busy ? 'Сохраняем…' : 'Слушать группу'}
               </button>
