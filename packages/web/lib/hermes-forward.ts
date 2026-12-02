@@ -15,7 +15,7 @@ export function isForHermes(update: Update, groupId: string): boolean {
 export async function forwardToHermes(update: unknown, doFetch: typeof fetch = fetch): Promise<boolean> {
   const url = process.env.HERMES_WEBHOOK_URL?.trim();
   const secret = process.env.HERMES_TG_SECRET?.trim();
-  if (!url || !secret) return false;
+  if (!url || !secret) { console.warn('forwardToHermes: HERMES_WEBHOOK_URL / HERMES_TG_SECRET not set'); return false; }
   try {
     const res = await doFetch(url, {
       method: 'POST',
@@ -23,6 +23,7 @@ export async function forwardToHermes(update: unknown, doFetch: typeof fetch = f
       body: JSON.stringify(update),
       signal: AbortSignal.timeout(4000),
     });
+    if (!res.ok) console.error('forwardToHermes: agent answered', res.status);
     return res.ok;
   } catch (err) {
     console.error('forwardToHermes failed:', err);
