@@ -317,10 +317,13 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
           <div className="space-y-4">
             <p className="text-lg text-gray-800">{t('checkin.empty', lang)}</p>
             {nextShift ?? <p className="text-gray-700">{t('checkin.noUpcoming', lang)}</p>}
-            <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
-              <p className="text-gray-700">{t(data.next ? 'checkin.noShiftHelp' : 'checkin.noShiftsHelp', lang)}</p>
-              {helpButtons}
-            </div>
+            {/* The stale-shift card above already has the manager buttons: show them once. */}
+            {!data.stale?.length && (
+              <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
+                <p className="text-gray-700">{t(data.next ? 'checkin.noShiftHelp' : 'checkin.noShiftsHelp', lang)}</p>
+                {helpButtons}
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-4">

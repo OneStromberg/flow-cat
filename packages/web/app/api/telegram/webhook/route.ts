@@ -6,6 +6,7 @@ import { notifyRecipients, notifyPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
 import { isManagerTap } from '../../../../lib/manager-tap';
 import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite, loadReadiness, inviteToApp } from '@scourage/worklog-core';
+import { decideAction } from '../../../../lib/agent/actions';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
 
 export const runtime = 'nodejs';
@@ -107,6 +108,14 @@ export async function POST(req: Request) {
               if (unreachable.length) await tellManagers(gw, `📞 Не удалось напомнить (нет уведомлений) — позвоните:\n${unreachable.join('\n')}`);
               await answerCallbackQuery(cq.id, `🔔 Напомнили: ${sent}${unreachable.length ? ` · позвонить: ${unreachable.length}` : ''}`);
             }
+          }
+        } else if (data.startsWith('agent_ok:') || data.startsWith('agent_no:')) {
+          // Hermes proposal card: runs only on a manager's tap.
+          if (!isManagerTap(cq, worker)) {
+            await answerCallbackQuery(cq.id, 'Только менеджер', true);
+          } else {
+            const by = worker?.name || cq.from?.first_name || 'Менеджер';
+            await answerCallbackQuery(cq.id, await decideAction(gw, data.slice(data.indexOf(':') + 1), data.startsWith('agent_ok:'), by, new URL(req.url).origin), true);
           }
         } else if (data.startsWith('remind:')) {
           // Missed check-in alert: a manager pushes a reminder to the late worker.
