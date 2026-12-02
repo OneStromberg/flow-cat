@@ -1,0 +1,124 @@
+import { rmSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import pino from 'pino';
+import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMessage, normalizeMessageContent, fetchLatestBaileysVersion, type WAMessage } from '@whiskeysockets/baileys';
+import { keep, type Person } from './filter.ts';
+import { Batcher, type Item } from './batch.ts';
+import { syncState, type StateBody } from './sync.ts';
+import { postBatch } from './hermes.ts';
+import { describeImage, transcribeVoice } from './media.ts';
+
+/**
+ * Read-only WhatsApp listener for Roma's number. It never sends anything (no send calls exist in this package),
+ * keeps no message store, and drops every message that isn't a recent 1:1 chat with a number FlowCat admins added.
+ */
+const env = (k: string) => { const v = process.env[k]?.trim(); if (!v) throw new Error(`missing env ${k}`); return v; };
+const FLOWCAT = `${env('FLOWCAT_URL')}/api/agent/wa/state`;
+const SECRET = env('WA_LISTENER_SECRET');
+const HERMES = env('HERMES_WEBHOOK_URL');
+const HERMES_SECRET = env('HERMES_WEBHOOK_SECRET');
+const AUTH_DIR = process.env.WA_AUTH_DIR ?? join(homedir(), '.wa-auth');
+const IMAGE_MAX = 5 * 1024 * 1024;
+const VOICE_MAX_SEC = 180;
+
+const logger = pino({ level: 'silent' });
+let listen = new Map<string, Person>();
+let state: StateBody['state'] = 'disconnected';
+let qr = '';
+const batcher = new Batcher();
+let sock: ReturnType<typeof makeWASocket> | null = null;
+
+const hhmm = (tsSec: number) => new Date(tsSec * 1000).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+
+async function report(matched?: Record<string, boolean>) {
+  listen = await syncState(fetch, FLOWCAT, SECRET, { state, ...(state === 'qr' ? { qr } : {}), ...(matched ? { matched } : {}) }, listen);
+}
+
+/** Which listened numbers have WhatsApp (shown ✅/❌ in admin). */
+async function checkMatched(): Promise<Record<string, boolean> | undefined> {
+  if (!sock || state !== 'connected' || !listen.size) return undefined;
+  const out: Record<string, boolean> = {};
+  for (const phone of listen.keys()) {
+    try { const [r] = (await sock.onWhatsApp(phone)) ?? []; out[phone] = !!r?.exists; } catch { /* retry next minute */ }
+  }
+  return out;
+}
+
+async function toText(m: WAMessage): Promise<string | null> {
+  const c = normalizeMessageContent(m.message);
+  if (!c) return null;
+  if (c.conversation) return c.conversation;
+  if (c.extendedTextMessage?.text) return c.extendedTextMessage.text;
+  if (c.imageMessage) {
+    const size = Number(c.imageMessage.fileLength ?? 0);
+    const caption = c.imageMessage.caption ? ` ${c.imageMessage.caption}` : '';
+    if (size > IMAGE_MAX) return `[фото слишком большое]${caption}`;
+    const buf = (await downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: sock!.updateMediaMessage })) as Buffer;
+    return `${await describeImage(buf, c.imageMessage.mimetype ?? 'image/jpeg')}${caption}`;
+  }
+  if (c.audioMessage) {
+    const sec = Number(c.audioMessage.seconds ?? 0);
+    if (sec > VOICE_MAX_SEC) return `[голосовое ${sec} с — слишком длинное]`;
+    const buf = (await downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: sock!.updateMediaMessage })) as Buffer;
+    return transcribeVoice(buf, c.audioMessage.mimetype ?? 'audio/ogg', sec);
+  }
+  if (c.videoMessage) return `[видео]${c.videoMessage.caption ? ` ${c.videoMessage.caption}` : ''}`;
+  if (c.documentMessage) return `[файл: ${c.documentMessage.fileName ?? 'без имени'}]`;
+  if (c.stickerMessage) return '[стикер]';
+  if (c.locationMessage || c.liveLocationMessage) return '[локация]';
+  if (c.contactMessage || c.contactsArrayMessage) return '[контакт]';
+  return null;
+}
+
+async function onMessages(messages: WAMessage[]) {
+  const now = Math.floor(Date.now() / 1000);
+  for (const m of messages) {
+    const jid = m.key.remoteJid ?? '';
+    const person = keep({ jid, altJid: m.key.remoteJidAlt ?? undefined, tsSec: Number(m.messageTimestamp ?? 0) }, listen, now);
+    if (!person) continue; // not listened: dropped here, never downloaded or logged
+    try {
+      const text = await toText(m);
+      if (!text) continue;
+      const item: Item = { at: hhmm(Number(m.messageTimestamp ?? now)), from: m.key.fromMe ? 'roma' : 'person', text };
+      batcher.add(person, item);
+    } catch (e) {
+      console.error('could not read one listened message:', (e as Error).message);
+    }
+  }
+}
+
+async function connect() {
+  const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+  sock = makeWASocket({
+    auth, logger, version, markOnlineOnConnect: false, syncFullHistory: false,
+    shouldSyncHistoryMessage: () => false, emitOwnEvents: false, fireInitQueries: false,
+    browser: ['FlowCat', 'Chrome', '1.0'],
+  });
+  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('connection.update', async (u) => {
+    if (u.qr) { state = 'qr'; qr = u.qr; await report(); }
+    if (u.connection === 'open') { state = 'connected'; qr = ''; console.log('whatsapp connected'); await report(await checkMatched()); }
+    if (u.connection === 'close') {
+      const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
+      state = 'disconnected';
+      await report();
+      if (code === DisconnectReason.loggedOut) {
+        console.log('whatsapp logged out — clearing login, new QR next');
+        rmSync(AUTH_DIR, { recursive: true, force: true });
+      }
+      setTimeout(() => void connect(), code === DisconnectReason.loggedOut ? 2_000 : 10_000);
+    }
+  });
+  sock.ev.on('messages.upsert', ({ messages, type }) => { if (type === 'notify') void onMessages(messages); });
+}
+
+setInterval(() => {
+  const out = batcher.flush(listen);
+  if (out.length) void postBatch(out, HERMES, HERMES_SECRET).then((ok) => console.log('hermes delivery', ok ? 'ok' : 'failed', 'people:', out.length));
+}, 30_000);
+setInterval(() => void checkMatched().then(report), 60_000);
+
+await report();
+await connect();

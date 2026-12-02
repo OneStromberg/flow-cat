@@ -1,0 +1,27 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { keep, phoneOfJid, listenMap, normalizePhone } from './filter.ts';
+
+const listen = listenMap([{ phone: '0501234567', name: 'Ави', role: 'manager' }]);
+const now = 1_800_000_000;
+
+test('filter matches jid with device suffix and listened phone in any format', () => {
+  assert.equal(phoneOfJid('972501234567:12@s.whatsapp.net'), '972501234567');
+  assert.equal(phoneOfJid('972501234567@s.whatsapp.net'), '972501234567');
+  assert.equal(phoneOfJid('123@g.us'), null);
+  assert.equal(phoneOfJid('5555@lid'), null);
+  assert.equal(normalizePhone('+972-50-123-4567'), '972501234567');
+  assert.equal(keep({ jid: '972501234567:12@s.whatsapp.net', tsSec: now }, listen, now)?.name, 'Ави');
+  // WhatsApp's newer "lid" addressing: the phone comes in the alternate jid.
+  assert.equal(keep({ jid: '5555@lid', altJid: '972501234567@s.whatsapp.net', tsSec: now }, listen, now)?.phone, '972501234567');
+});
+
+test('filter drops groups, status, unknown numbers and messages older than 10 min', () => {
+  assert.equal(keep({ jid: '120363@g.us', altJid: '972501234567@s.whatsapp.net', tsSec: now }, listen, now), null);
+  assert.equal(keep({ jid: 'status@broadcast', tsSec: now }, listen, now), null);
+  assert.equal(keep({ jid: '1@newsletter', tsSec: now }, listen, now), null);
+  assert.equal(keep({ jid: '972509999999@s.whatsapp.net', tsSec: now }, listen, now), null);
+  assert.equal(keep({ jid: '5555@lid', tsSec: now }, listen, now), null);
+  assert.equal(keep({ jid: '972501234567@s.whatsapp.net', tsSec: now - 11 * 60 }, listen, now), null);
+  assert.ok(keep({ jid: '972501234567@s.whatsapp.net', tsSec: now - 9 * 60 }, listen, now));
+});

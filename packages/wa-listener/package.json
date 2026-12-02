@@ -1,0 +1,22 @@
+{
+  "name": "@scourage/wa-listener",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only WhatsApp listener for Roma's number: batches listened 1:1 chats to Hermes. Never sends.",
+  "scripts": {
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "start": "node --import tsx src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "^1.30.0",
+    "@whiskeysockets/baileys": "7.0.0",
+    "pino": "^10.0.0",
+    "tsx": "^4.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.6.0"
+  }
+}
