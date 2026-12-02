@@ -5,7 +5,7 @@ import { sendTelegram, answerCallbackQuery } from '../../../../lib/telegram';
 import { notifyRecipients, notifyPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
 import { isManagerTap } from '../../../../lib/manager-tap';
-import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite } from '@scourage/worklog-core';
+import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite, loadReadiness, inviteToApp } from '@scourage/worklog-core';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
 
 export const runtime = 'nodejs';
@@ -73,6 +73,39 @@ export async function POST(req: Request) {
               const link = `${new URL(req.url).origin}/join/${r.code}`;
               await tellManagers(gw, `📨 Приглашение для ${call?.callerName || phone} (${toE164(phone)}):\n${link}\nПерешлите эту ссылку работнику.`);
               await answerCallbackQuery(cq.id, r.created ? 'Приглашение создано' : 'Приглашение уже было — ссылка в группе');
+            }
+          }
+        } else if (data.startsWith('ready_inv:') || data.startsWith('ready_rem:')) {
+          // Readiness card: invite everyone without the app / remind app users to confirm. Status is re-read at press time.
+          if (!isManagerTap(cq, worker)) {
+            await answerCallbackQuery(cq.id, 'Только менеджер', true);
+          } else {
+            const date = data.slice(data.indexOf(':') + 1);
+            const r = await loadReadiness(gw, date);
+            const people = r.shifts.flatMap((s) => s.people.map((p) => ({ ...p, shift: s })));
+            if (data.startsWith('ready_inv:')) {
+              const origin = new URL(req.url).origin;
+              const lines: string[] = [];
+              for (const p of people.filter((x) => x.status === 'noapp')) {
+                const inv = await inviteToApp(gw, p.phone);
+                if (inv.ok) lines.push(`• ${inv.name || p.name} (${toE164(p.phone)}): ${origin}/join/${inv.code}`);
+              }
+              if (lines.length) await tellManagers(gw, `📨 Приглашения в приложение (${lines.length}) — перешлите каждому:\n${lines.join('\n')}`);
+              await answerCallbackQuery(cq.id, lines.length ? `Приглашений: ${lines.length} — ссылки в группе` : 'Все уже в приложении');
+            } else {
+              let sent = 0;
+              const unreachable: string[] = [];
+              const ws = await listWorkers(gw);
+              for (const p of people.filter((x) => x.status === 'app')) {
+                const w = ws.find((x) => x.phone === p.phone);
+                const time = `${p.shift.start}–${p.shift.end}`;
+                const via = w ? await notifyPhone(gw, w, tf('alert.confirmTomorrow', resolveLang(w.lang), { location: p.shift.location, time }), { url: '/app/checkin', urgent: true }) : 'none';
+                if (via !== 'none') sent++;
+                else unreachable.push(`• ${p.name} (${toE164(p.phone)})`);
+              }
+              // No push and no Telegram: the manager has to call — say who.
+              if (unreachable.length) await tellManagers(gw, `📞 Не удалось напомнить (нет уведомлений) — позвоните:\n${unreachable.join('\n')}`);
+              await answerCallbackQuery(cq.id, `🔔 Напомнили: ${sent}${unreachable.length ? ` · позвонить: ${unreachable.length}` : ''}`);
             }
           }
         } else if (data.startsWith('remind:')) {

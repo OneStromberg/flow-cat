@@ -2,6 +2,8 @@ import { redirect } from 'next/navigation';
 import { WorkerNav } from './worker-nav';
 import { SwrProvider } from './swr-provider';
 import { requireWorker } from '../../lib/session';
+import { getGateway, COMPANY_TZ } from '../../lib/sheets';
+import { touchLastSeen, todayISO } from '@scourage/worklog-core';
 import { resolveLang } from '../../lib/i18n/strings';
 import { NotificationsOptin } from '../components/notifications-optin';
 import { LargeUi } from '../components/large-ui';
@@ -11,6 +13,10 @@ export const dynamic = 'force-dynamic';
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const worker = await requireWorker();
   if (worker?.onboarding) redirect('/onboarding'); // invited worker hasn't finished the in-app steps
+  // "Has the app" for the readiness card: first visit of the day records the date.
+  if (worker && worker.lastSeen !== todayISO(COMPANY_TZ)) {
+    await touchLastSeen(getGateway(), worker.phone, todayISO(COMPANY_TZ)).catch((e) => console.error('touchLastSeen failed:', e));
+  }
   const lang = resolveLang(worker?.lang);
   return (
     <div className="pb-24">

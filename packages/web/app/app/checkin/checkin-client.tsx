@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import type { CheckinData } from '../../../lib/data/worker-checkin';
 import { GeoPoller } from './geo-poller';
+import { TomorrowCard } from './tomorrow-card';
 import { DebugGeoPanel } from './debug-geo-panel';
 import { t, tf, fmtHours, DEFAULT_LANG, type Lang } from '../../../lib/i18n/strings';
 import { compressImage } from '../../../lib/image-compress';
@@ -304,6 +305,11 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
             <p className="text-amber-900">{tf('checkin.stale', lang, { date: fmtShortDate(st.date), location: st.location || '—' })}</p>
             {reportButton(st.instanceId, `Не отметил(а) уход: ${st.date} ${st.location}`)}
           </div>
+        ))}
+      </div>
+      <div className="mt-6 space-y-3 empty:hidden">
+        {(data.tomorrow ?? []).map((sh) => (
+          <TomorrowCard key={sh.instanceId} shift={sh} lang={lang} onAnswered={() => void mutate('/api/worker/checkin')} />
         ))}
       </div>
       <div className="mt-6">

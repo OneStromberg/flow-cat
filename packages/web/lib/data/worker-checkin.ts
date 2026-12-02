@@ -56,6 +56,8 @@ export interface CheckinData {
   stale: Array<{ instanceId: string; date: string; location: string }>;
   /** Number the "Call my manager" button dials (MANAGER_PHONE); '' hides the button. */
   managerPhone: string;
+  /** Tomorrow's shifts with the worker's answer to "are you coming?" ('' = not answered). */
+  tomorrow?: Array<{ instanceId: string; date: string; start: string; end: string; location: string; confirmed: '' | 'yes' | 'no' }>;
 }
 
 /**
@@ -155,6 +157,13 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
     stale: await staleOpen(gw, workerAttendance, new Set(items.map((i) => i.instance.id))),
     next: upcoming ? { date: upcoming.date, start: upcoming.start, end: upcoming.end, location: upcoming.location } : null,
     managerPhone: (process.env.MANAGER_PHONE ?? '').replace(/[^\d+]/g, ''),
+    tomorrow: todayInstances
+      .filter((i) => i.date === addDaysISO(today, 1) && assignedInstanceIds.has(i.id) && i.status !== 'cancelled')
+      .sort((a, b) => a.start.localeCompare(b.start))
+      .map((i) => ({
+        instanceId: i.id, date: i.date, start: i.start, end: i.end, location: i.location,
+        confirmed: workerAssignments.find((a) => a.instanceId === i.id)?.confirmed ?? '',
+      })),
   };
 }
 
