@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMessage, normalizeMessageContent, fetchLatestBaileysVersion, type WAMessage } from '@whiskeysockets/baileys';
-import { keep, acceptUpsert, type Person } from './filter.ts';
+import { keep, acceptUpsert, senderOf, type Person, type Group } from './filter.ts';
 import { Batcher, type Item } from './batch.ts';
 import { syncState, type StateBody } from './sync.ts';
 import { postBatch } from './hermes.ts';
@@ -11,7 +11,7 @@ import { describeImage, transcribeVoice } from './media.ts';
 
 /**
  * Read-only WhatsApp listener for Roma's number. It never sends anything (no send calls exist in this package),
- * keeps no message store, and drops every message that isn't a recent 1:1 chat with a number FlowCat admins added.
+ * keeps no message store, and drops every message that isn't a recent 1:1 chat with a number (or a group) FlowCat admins picked.
  */
 const env = (k: string) => { const v = process.env[k]?.trim(); if (!v) throw new Error(`missing env ${k}`); return v; };
 const FLOWCAT = `${env('FLOWCAT_URL')}/api/agent/wa/state`;
@@ -26,20 +26,36 @@ const logger = pino({ level: 'silent' });
 let listen = new Map<string, Person>();
 let state: StateBody['state'] = 'disconnected';
 let qr = '';
+let groups: Group[] = []; // Roma's groups, id + name only, for the admin picker
+let groupsAt = 0;
 const batcher = new Batcher();
 let sock: ReturnType<typeof makeWASocket> | null = null;
 
 const hhmm = (tsSec: number) => new Date(tsSec * 1000).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 
 async function report(matched?: Record<string, boolean>) {
-  listen = await syncState(fetch, FLOWCAT, SECRET, { state, ...(state === 'qr' ? { qr } : {}), ...(matched ? { matched } : {}) }, listen);
+  if (state === 'connected') await refreshGroups();
+  listen = await syncState(fetch, FLOWCAT, SECRET, {
+    state, ...(state === 'qr' ? { qr } : {}), ...(matched ? { matched } : {}), ...(state === 'connected' ? { groups } : {}),
+  }, listen);
+}
+
+/** Group names for the admin picker — on connect, then every 30 min. Metadata only, no messages. */
+async function refreshGroups() {
+  if (!sock || Date.now() - groupsAt < 30 * 60_000) return;
+  try {
+    const all = await sock.groupFetchAllParticipating();
+    groups = Object.values(all).map((g) => ({ jid: g.id, name: (g.subject ?? '').slice(0, 100) })).slice(0, 300);
+    groupsAt = Date.now();
+  } catch (e) { console.error('group list failed:', (e as Error).message); }
 }
 
 /** Which listened numbers have WhatsApp (shown ✅/❌ in admin). */
 async function checkMatched(): Promise<Record<string, boolean> | undefined> {
   if (!sock || state !== 'connected' || !listen.size) return undefined;
   const out: Record<string, boolean> = {};
-  for (const phone of listen.keys()) {
+  for (const [phone, p] of listen) {
+    if (p.role === 'group') continue;
     try { const [r] = (await sock.onWhatsApp(phone)) ?? []; out[phone] = !!r?.exists; } catch { /* retry next minute */ }
   }
   return out;
@@ -81,6 +97,7 @@ async function onMessages(messages: WAMessage[]) {
       const text = await toText(m);
       if (!text) continue;
       const item: Item = { at: hhmm(Number(m.messageTimestamp ?? now)), from: m.key.fromMe ? 'roma' : 'person', text };
+      if (person.role === 'group' && !m.key.fromMe) item.sender = senderOf({ participant: m.key.participant, participantAlt: m.key.participantAlt, pushName: m.pushName }, listen);
       batcher.add(person, item);
     } catch (e) {
       console.error('could not read one listened message:', (e as Error).message);
@@ -101,6 +118,7 @@ async function connect() {
     if (u.qr) { state = 'qr'; qr = u.qr; await report(); }
     if (u.connection === 'open') { state = 'connected'; qr = ''; console.log('whatsapp connected'); await report(await checkMatched()); }
     if (u.connection === 'close') {
+      groupsAt = 0;
       const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
       state = 'disconnected';
       await report();

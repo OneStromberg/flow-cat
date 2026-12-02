@@ -42,3 +42,12 @@ test('batches Hermes did not accept go back in the queue (still checked against 
   b.requeue(again);
   assert.deepEqual(b.flush(listenMap([dana])), [], 'removed person is still dropped');
 });
+
+test('group batches keep each sender and are keyed by the group', () => {
+  const b = new Batcher();
+  const grp = { phone: '1@g.us', name: 'Объект', role: 'group', note: 'n' };
+  b.add(grp, { at: '10:00', from: 'person', text: 'Камера', sender: 'Ави · менеджер · 972501234567' });
+  const out = b.flush(listenMap([], [{ jid: '1@g.us', name: 'Объект', note: 'n' }]));
+  assert.equal(out[0].person.role, 'group');
+  assert.equal(out[0].items[0].sender, 'Ави · менеджер · 972501234567');
+});

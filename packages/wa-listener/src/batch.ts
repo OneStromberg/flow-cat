@@ -1,6 +1,7 @@
 import type { Person } from './filter.ts';
 
-export interface Item { at: string; from: 'person' | 'roma'; text: string }
+/** sender: only in group chats — who wrote (see senderOf). */
+export interface Item { at: string; from: 'person' | 'roma'; text: string; sender?: string }
 export interface Batch { person: Person; items: Item[] }
 
 /** Collects per-person messages in memory between flushes (every 30 s). Nothing is written anywhere. */

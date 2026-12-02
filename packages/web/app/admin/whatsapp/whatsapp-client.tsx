@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
 interface Person { phone: string; name: string; role: string; matched: '' | 'yes' | 'no'; by: string; at: string; note: string }
-interface Status { state: '' | 'qr' | 'connected' | 'disconnected'; qr: string; updatedAt: string; people: Person[] }
+interface Group { jid: string; name: string; note: string }
+interface Status { state: '' | 'qr' | 'connected' | 'disconnected'; qr: string; updatedAt: string; people: Person[]; groups: Group[]; available: Array<{ jid: string; name: string }> }
 
 const ROLE: Record<string, string> = { worker: 'работник', manager: 'менеджер', admin: 'админ' };
 type ContactsApi = { select: (props: string[], opts?: { multiple?: boolean }) => Promise<Array<{ name?: string[]; tel?: string[] }>> };
@@ -21,6 +22,9 @@ export function WhatsappClient() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [canPick, setCanPick] = useState(false);
+  const [gjid, setGjid] = useState('');
+  const [gnote, setGnote] = useState('');
+  const [gedit, setGedit] = useState<{ jid: string; note: string } | null>(null);
 
   const load = useCallback(async () => {
     const r = await fetch('/api/admin/whatsapp/status', { cache: 'no-store' });
@@ -44,7 +48,7 @@ export function WhatsappClient() {
     try {
       const r = await fetch('/api/admin/whatsapp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
-      if (r.ok) { setPhone(''); setName(''); setNote(''); setNeedName(false); setEditing(null); await load(); return; }
+      if (r.ok) { setPhone(''); setName(''); setNote(''); setNeedName(false); setEditing(null); setGjid(''); setGnote(''); setGedit(null); await load(); return; }
       if (j.error === 'need_name') setNeedName(true);
       else setErr(j.error === 'invalid_phone' ? 'Неверный номер' : 'Не получилось, попробуйте ещё раз');
     } catch { setErr('Нет связи, попробуйте ещё раз'); } finally { setBusy(false); }
@@ -61,7 +65,7 @@ export function WhatsappClient() {
   return (
     <main className="mx-auto max-w-lg px-4 py-8">
       <h1 className="text-2xl font-bold text-gray-900">WhatsApp Ромы</h1>
-      <p className="mt-1 text-sm text-gray-600">Слушаем только номера из списка ниже. Остальные чаты не читаются и не сохраняются.</p>
+      <p className="mt-1 text-sm text-gray-600">Слушаем только номера и группы из списков ниже. Остальные чаты не читаются и не сохраняются.</p>
 
       <section className="mt-6 rounded-xl border border-gray-200 bg-white p-4">
         {state === 'connected' && <p className="font-medium text-green-700">Подключено ✅</p>}
@@ -132,6 +136,56 @@ export function WhatsappClient() {
           className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
           {busy ? 'Сохраняем…' : 'Добавить номер'}
         </button>
+      </section>
+
+      <section className="mt-6">
+        <h2 className="text-lg font-semibold text-gray-900">Группы ({s?.groups?.length ?? 0})</h2>
+        <ul className="mt-3 space-y-2">
+          {(s?.groups ?? []).map((g) => (
+            <li key={g.jid} className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-gray-900">👥 {g.name || 'Группа без названия'}</div>
+                {gedit?.jid === g.jid ? (
+                  <div className="mt-2 space-y-2">
+                    <textarea value={gedit.note} onChange={(e) => setGedit({ jid: g.jid, note: e.target.value })} rows={3}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                    <button type="button" disabled={busy || !gedit.note.trim()} onClick={() => send({ action: 'group_note', jid: g.jid, note: gedit.note })}
+                      className="rounded-lg bg-gray-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Сохранить</button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setGedit({ jid: g.jid, note: g.note })} className="mt-1 block text-left text-sm text-gray-800">
+                    {g.note ? `📝 ${g.note}` : '📝 Нет описания — нажмите, чтобы добавить'}
+                  </button>
+                )}
+              </div>
+              <button type="button" disabled={busy} onClick={() => send({ action: 'group_remove', jid: g.jid })}
+                className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-800 disabled:opacity-50">Убрать</button>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-3 space-y-3 rounded-xl border border-gray-200 bg-white p-4">
+          <h3 className="font-semibold text-gray-900">Добавить группу</h3>
+          {(s?.available?.length ?? 0) === 0 ? (
+            <p className="text-sm text-gray-600">{state === 'connected' ? 'Список групп загружается — обновится в течение минуты.' : 'Список групп появится после подключения WhatsApp.'}</p>
+          ) : (
+            <>
+              <select value={gjid} onChange={(e) => setGjid(e.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2 text-base">
+                <option value="">Выберите группу…</option>
+                {s!.available.map((g) => <option key={g.jid} value={g.jid}>{g.name || g.jid}</option>)}
+              </select>
+              <label className="block text-sm text-gray-700">Что именно и как мы ждём от этой группы?
+                <textarea value={gnote} onChange={(e) => setGnote(e.target.value)} rows={3}
+                  placeholder="Например: группа охранников объекта Азриэли — замены, опоздания, фото журнала"
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base" />
+              </label>
+              <button type="button" disabled={busy || !gjid || !gnote.trim()}
+                onClick={() => send({ action: 'group_add', jid: gjid, name: s!.available.find((g) => g.jid === gjid)?.name ?? '', note: gnote })}
+                className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
+                {busy ? 'Сохраняем…' : 'Слушать группу'}
+              </button>
+            </>
+          )}
+        </div>
       </section>
     </main>
   );

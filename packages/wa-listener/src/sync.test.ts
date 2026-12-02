@@ -23,3 +23,14 @@ test('sync keeps previous list on fetch error', async () => {
   assert.equal(await syncState(down, 'u', 's', { state: 'connected' }, prev), prev);
   assert.equal(await syncState(bad, 'u', 's', { state: 'connected' }, prev), prev);
 });
+
+test('sync takes picked groups and sends the group list', async () => {
+  let sent: { groups?: unknown } = {};
+  const f = (async (_u: string, init: RequestInit) => {
+    sent = JSON.parse(String(init.body));
+    return new Response(JSON.stringify({ listen: [], groups: [{ jid: '1@g.us', name: 'Объект', note: 'n' }] }));
+  }) as unknown as typeof fetch;
+  const next = await syncState(f, 'u', 's', { state: 'connected', groups: [{ jid: '1@g.us', name: 'Объект' }] }, prev);
+  assert.deepEqual(sent.groups, [{ jid: '1@g.us', name: 'Объект' }]);
+  assert.equal(next.get('1@g.us')?.role, 'group');
+});

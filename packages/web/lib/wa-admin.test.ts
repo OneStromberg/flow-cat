@@ -18,3 +18,11 @@ test('remove and toggle need a phone; unknown action refused', () => {
   assert.ok('error' in parseWaAdminBody({ action: 'toggle', phone: '1', on: 'yes' }));
   assert.ok('error' in parseWaAdminBody({ action: 'wipe' }));
 });
+
+test('groups: add needs a group id, name and note; note and remove need the id', () => {
+  assert.deepEqual(parseWaAdminBody({ action: 'group_add', jid: '1@g.us', name: ' Объект ', note: ' Смены ' }), { action: 'group_add', jid: '1@g.us', name: 'Объект', note: 'Смены' });
+  assert.ok('error' in parseWaAdminBody({ action: 'group_add', jid: '1@g.us', name: 'Объект', note: '' }));
+  assert.ok('error' in parseWaAdminBody({ action: 'group_add', jid: '0501234567', name: 'x', note: 'y' }));
+  assert.deepEqual(parseWaAdminBody({ action: 'group_note', jid: '1@g.us', note: 'Новое' }), { action: 'group_note', jid: '1@g.us', note: 'Новое' });
+  assert.deepEqual(parseWaAdminBody({ action: 'group_remove', jid: '1@g.us' }), { action: 'group_remove', jid: '1@g.us' });
+});

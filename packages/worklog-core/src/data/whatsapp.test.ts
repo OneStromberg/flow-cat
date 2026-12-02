@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { setWaListen, listWaListen, setWaMatched, addListenedPerson, getWaStatus, saveWaStatus, waAlertDue, setWaNote } from './whatsapp.ts';
+import { setWaListen, listWaListen, setWaMatched, addListenedPerson, getWaStatus, saveWaStatus, waAlertDue, setWaNote, setWaGroup, listWaGroups, removeWaGroup } from './whatsapp.ts';
 import { findWorker } from './workers.ts';
 import { updateWorker } from './add-worker.ts';
 
@@ -117,4 +117,28 @@ test('reconnecting clears the alarm mark, so a second outage alarms again', asyn
   await saveWaStatus(g, { alertedAt: '2026-12-02T12:20:00Z' });
   await saveWaStatus(g, { state: 'connected', updatedAt: '2026-12-02T12:21:00Z' });
   assert.equal((await getWaStatus(g)).alertedAt, '2026-12-02T12:20:00Z', 'only a state change to connected clears it');
+});
+
+test('groups: pick, edit note, remove (row blanked), pick again', async () => {
+  const g = gw();
+  assert.equal(await setWaGroup(g, { jid: '120363@g.us', name: 'Объект', note: 'Смены' }, 'Рома'), true);
+  assert.equal(await setWaGroup(g, { jid: 'bad', name: 'x', note: 'y' }, 'Рома'), false);
+  await setWaGroup(g, { jid: '120363@g.us', name: 'Объект', note: 'Смены и поломки' }, 'Рома');
+  const [x] = await listWaGroups(g);
+  assert.deepEqual({ ...x, at: '' }, { jid: '120363@g.us', name: 'Объект', note: 'Смены и поломки', by: 'Рома', at: '' });
+  assert.equal(await removeWaGroup(g, '120363@g.us'), true);
+  assert.deepEqual(await listWaGroups(g), []);
+  assert.equal((await g.readTab('WaGroups')).length, 2, 'row blanked, not deleted');
+  assert.equal(await removeWaGroup(g, '120363@g.us'), false);
+  await setWaGroup(g, { jid: '120363@g.us', name: 'Объект', note: 'снова' }, 'Рома');
+  assert.equal((await listWaGroups(g)).length, 1);
+});
+
+test('status keeps only the latest group list', async () => {
+  const g = gw();
+  await saveWaStatus(g, { state: 'connected', updatedAt: '2026-12-02T10:00:00Z', groups: [{ jid: '1@g.us', name: 'A' }] });
+  await saveWaStatus(g, { state: 'connected', updatedAt: '2026-12-02T10:01:00Z', groups: [{ jid: '2@g.us', name: 'B' }] });
+  assert.deepEqual((await getWaStatus(g)).groups, [{ jid: '2@g.us', name: 'B' }]);
+  await saveWaStatus(g, { state: 'connected', updatedAt: '2026-12-02T10:02:00Z' });
+  assert.deepEqual((await getWaStatus(g)).groups, [{ jid: '2@g.us', name: 'B' }], 'kept when not reported');
 });

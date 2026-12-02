@@ -94,3 +94,18 @@ Roma's personal messages must not be persisted, AI-analysed or stored, as far as
 - Exact Gemini prompts for image/voice; model `gemini-3-flash-preview` via Vertex like Hermes.
 - QR rendering on the admin page (small QR library or SVG generator).
 - Hermes webhook prompt wording (Russian, short, no invention — same rules as SOUL.md).
+
+## Addendum (2026-12-02): WhatsApp groups
+
+Roma asked to listen to some of his WhatsApp groups too (approved in chat).
+
+- The listener, while connected, sends FlowCat the list of Roma's groups: id and name only, no messages, capped at 300 groups. It refreshes that list on connect and every 30 minutes.
+- FlowCat keeps only the latest list, in the WaStatus `groups` column, and overwrites it on every report. It keeps no history of Roma's group names.
+- Picked groups live in a tab `WaGroups` with columns jid, name, note, by, at. Removing a group blanks its row; rows are never deleted.
+- Admin → WhatsApp has a "Группы" section. An admin picks a group from the list and writes the same free-text note. They can edit the note or remove the group.
+- The listener keeps messages only from picked groups. The rules are the same as for 1:1 chats: 10-minute cut, nothing stored, nothing sent.
+- Each group message carries the sender's name (WhatsApp push name) and phone. If that phone is a listened person, it also carries their FlowCat name and role.
+- Group messages reach Hermes as one batch per group: `person.role = 'group'`, `person.phone` = group id, and each item has `sender`. The batch is sent only when someone other than Roma wrote.
+- Builder's calls:
+  - Group names are stored, but only for Roma's current groups, as one overwritten list.
+  - Unpicked groups are never read.

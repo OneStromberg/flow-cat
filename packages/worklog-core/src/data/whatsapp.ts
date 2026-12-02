@@ -71,9 +71,15 @@ export async function addListenedPerson(
 }
 
 /** since = when the current state began (a QR waiting while the listener reports every minute is still "not connected for N min"). */
-export interface WaStatus { state: 'qr' | 'connected' | 'disconnected' | ''; qr: string; updatedAt: string; alertedAt: string; since: string }
+/** groups: Roma's current WhatsApp groups (id + name), the latest list only — for the admin picker. */
+export interface WaStatus { state: 'qr' | 'connected' | 'disconnected' | ''; qr: string; updatedAt: string; alertedAt: string; since: string; groups: WaGroupRef[] }
+export interface WaGroupRef { jid: string; name: string }
 const STATUS_TAB = 'WaStatus';
-const STATUS_COLS = ['state', 'qr', 'updated_at', 'alerted_at', 'since'];
+const STATUS_COLS = ['state', 'qr', 'updated_at', 'alerted_at', 'since', 'groups'];
+
+function parseGroups(s: string | undefined): WaGroupRef[] {
+  try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; }
+}
 
 export async function getWaStatus(gw: SheetsGateway): Promise<WaStatus> {
   const o = rowsToObjects(await gw.readTab(STATUS_TAB))[0] ?? {};
@@ -81,6 +87,7 @@ export async function getWaStatus(gw: SheetsGateway): Promise<WaStatus> {
   return {
     state: (['qr', 'connected', 'disconnected'].includes(st) ? st : '') as WaStatus['state'],
     qr: o.qr ?? '', updatedAt: (o.updated_at ?? '').trim(), alertedAt: (o.alerted_at ?? '').trim(), since: (o.since ?? '').trim(),
+    groups: parseGroups(o.groups),
   };
 }
 
@@ -91,7 +98,7 @@ export async function saveWaStatus(gw: SheetsGateway, patch: Partial<WaStatus>):
   if (patch.state !== undefined && (patch.state !== cur.state || !cur.since)) next.since = patch.since ?? patch.updatedAt ?? new Date().toISOString();
   // Back online: the next outage deserves its own alarm, not the 6-hour quiet of the last one.
   if (patch.state === 'connected' && cur.state !== 'connected' && patch.alertedAt === undefined) next.alertedAt = '';
-  const row = [next.state, next.qr, next.updatedAt, next.alertedAt, next.since];
+  const row = [next.state, next.qr, next.updatedAt, next.alertedAt, next.since, JSON.stringify(next.groups)];
   if (!raw.length || raw[0].length < STATUS_COLS.length) await gw.writeHeaderRow(STATUS_TAB, STATUS_COLS);
   if (raw.length > 1) await gw.updateRow(STATUS_TAB, 2, row);
   else await gw.appendRow(STATUS_TAB, row);
@@ -107,4 +114,35 @@ export function waAlertDue(s: WaStatus, nowMs: number): boolean {
   const stuck = s.state !== 'connected' && !!s.since && nowMs - Date.parse(s.since) > TEN_MIN;
   if (!silent && !stuck) return false;
   return !s.alertedAt || nowMs - Date.parse(s.alertedAt) > SIX_H;
+}
+
+/** A WhatsApp group admins picked to listen to (tab WaGroups; removing blanks the row). */
+export interface WaGroup { jid: string; name: string; note: string; by: string; at: string }
+const GROUPS_TAB = 'WaGroups';
+const GROUPS_COLS = ['jid', 'name', 'note', 'by', 'at'];
+
+export async function listWaGroups(gw: SheetsGateway): Promise<WaGroup[]> {
+  return rowsToObjects(await gw.readTab(GROUPS_TAB)).filter((o) => (o.jid ?? '').trim()).map((o) => ({
+    jid: o.jid.trim(), name: (o.name ?? '').trim(), note: (o.note ?? '').trim(), by: (o.by ?? '').trim(), at: (o.at ?? '').trim(),
+  }));
+}
+
+/** Pick a group (or update its note). */
+export async function setWaGroup(gw: SheetsGateway, g: { jid: string; name: string; note: string }, by: string): Promise<boolean> {
+  const jid = g.jid.trim();
+  if (!/^[\d-]+@g\.us$/.test(jid)) return false;
+  const raw = await gw.readTab(GROUPS_TAB);
+  if (!raw.length) await gw.writeHeaderRow(GROUPS_TAB, GROUPS_COLS);
+  const row = [jid, g.name.trim().slice(0, 100), g.note.trim().slice(0, 1000), by, new Date().toISOString()];
+  const i = raw.findIndex((r, n) => n > 0 && (r[0] ?? '').trim() === jid);
+  if (i > 0) await gw.updateRow(GROUPS_TAB, i + 1, row);
+  else await gw.appendRow(GROUPS_TAB, row);
+  return true;
+}
+
+export async function removeWaGroup(gw: SheetsGateway, jid: string): Promise<boolean> {
+  const i = (await gw.readTab(GROUPS_TAB)).findIndex((r, n) => n > 0 && (r[0] ?? '').trim() === jid.trim());
+  if (i < 1) return false;
+  await gw.updateRow(GROUPS_TAB, i + 1, GROUPS_COLS.map(() => ''));
+  return true;
 }

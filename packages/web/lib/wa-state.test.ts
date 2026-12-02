@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { setWaListen, setWaNote, getWaStatus, saveWaStatus, listWaListen } from '@scourage/worklog-core';
-import { handleWaState, checkWaHeartbeat, WA_ALERT_TEXT } from './wa-state';
+import { setWaListen, setWaNote, getWaStatus, saveWaStatus, listWaListen, setWaGroup } from '@scourage/worklog-core';
+import { handleWaState, checkWaHeartbeat, WA_ALERT_TEXT, parseWaStateBody } from './wa-state';
 
 const gw = () => createMemoryGateway({
   Workers: [
@@ -47,4 +47,15 @@ test('heartbeat posts once, then waits 6 h', async () => {
   assert.deepEqual(sent, [WA_ALERT_TEXT]);
   assert.equal(WA_ALERT_TEXT, '⚠️ WhatsApp отключён — откройте FlowCat → WhatsApp и отсканируйте QR');
   assert.equal(await checkWaHeartbeat(gw(), now, post), false, 'never set up → silent');
+});
+
+test('state stores the reported group list and returns picked groups', async () => {
+  const g = gw();
+  await setWaGroup(g, { jid: '1@g.us', name: 'Объект', note: 'Смены' }, 'Рома');
+  const body = parseWaStateBody({ state: 'connected', groups: [{ jid: '1@g.us', name: 'Объект' }, { jid: '2@g.us', name: 'Семья' }, { jid: 'x@s.whatsapp.net', name: 'нет' }, { jid: 3 }] })!;
+  assert.deepEqual(body.groups, [{ jid: '1@g.us', name: 'Объект' }, { jid: '2@g.us', name: 'Семья' }]);
+  const r = await handleWaState(g, body);
+  assert.deepEqual(r.groups, [{ jid: '1@g.us', name: 'Объект', note: 'Смены' }]);
+  assert.equal((await getWaStatus(g)).groups.length, 2);
+  assert.equal(parseWaStateBody({ state: 'connected' })!.groups, undefined, 'absent list is not an empty list');
 });
