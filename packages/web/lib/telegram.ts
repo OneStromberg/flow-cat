@@ -101,6 +101,17 @@ export async function sendOfferToChatIds(chatIds: string[], text: string, replyM
   return chatIds.length;
 }
 
+/** Replace a sent message's text and drop its buttons (a decided card). Best-effort; never throws. */
+export async function finishCard(chatId: string, messageId: number, text: string): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
+  if (!token) return devLog('edit card', chatId, messageId, text);
+  try {
+    await tgPost(`https://api.telegram.org/bot${token}/editMessageText`, { chat_id: chatId, message_id: messageId, text: text.slice(0, 4096), reply_markup: { inline_keyboard: [] } });
+  } catch (e) {
+    console.error('finishCard failed:', e);
+  }
+}
+
 /** Answer a callback query from an inline button tap. Best-effort; never throws. */
 export async function answerCallbackQuery(callbackQueryId: string, text: string, showAlert = false): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';

@@ -1,7 +1,7 @@
 import { getGateway } from '../../../../lib/sheets';
 import { getSigningKey } from '../../../../lib/session';
 import { verifyLinkToken } from '../../../../lib/telegram-link';
-import { sendTelegram, answerCallbackQuery } from '../../../../lib/telegram';
+import { sendTelegram, answerCallbackQuery, finishCard } from '../../../../lib/telegram';
 import { notifyRecipients, notifyPhone } from '../../../../lib/push';
 import { tf, resolveLang } from '../../../../lib/i18n/strings';
 import { isManagerTap } from '../../../../lib/manager-tap';
@@ -115,7 +115,10 @@ export async function POST(req: Request) {
             await answerCallbackQuery(cq.id, 'Только менеджер', true);
           } else {
             const by = worker?.name || cq.from?.first_name || 'Менеджер';
-            await answerCallbackQuery(cq.id, await decideAction(gw, data.slice(data.indexOf(':') + 1), data.startsWith('agent_ok:'), by, new URL(req.url).origin), true);
+            const r = await decideAction(gw, data.slice(data.indexOf(':') + 1), data.startsWith('agent_ok:'), by, new URL(req.url).origin);
+            await answerCallbackQuery(cq.id, r.popup.slice(0, 190), true);
+            // Decided card: buttons go away, the outcome is written on it.
+            if (r.cardNote && cq.message?.message_id) await finishCard(String(cq.message.chat.id), cq.message.message_id, `${cq.message.text ?? ''}\n\n${r.cardNote}`);
           }
         } else if (data.startsWith('remind:')) {
           // Missed check-in alert: a manager pushes a reminder to the late worker.

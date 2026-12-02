@@ -106,16 +106,28 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'propose_action',
-    description: 'Propose a change; it is posted to the managers\' group with ✅/❌ and runs only if a manager taps ✅. Kinds: invite_to_app (phone), remind_confirm (phone + instance_id: push/Telegram "confirm you are coming tomorrow"), assign_shift (phone + instance_id). Always give a short Russian reason.',
+    description: [
+      'Propose ONE change for one or many people (up to 30): FlowCat posts ONE card in the managers\' group with "✅ Да, всем N" / "❌ Нет". Nothing happens until a manager taps ✅; then the card shows the outcome and FlowCat posts the result. People for whom the action is impossible are skipped and returned in "skipped".',
+      'Exactly what each kind does (do not promise anything else — no SMS exists yet):',
+      '- invite_to_app: for workers who do NOT use the app (readiness status "noapp"). FlowCat makes each a personal REUSABLE link https://flow-cat.vercel.app/join/<code> and POSTS THE LINKS IN THIS GROUP; a manager forwards each link to the worker himself (WhatsApp etc.). Nothing is sent to the worker automatically. The link opens: set password (ID number) → profile → notifications → install app. Workers who already use the app are refused.',
+      '- remind_confirm: for app users who have not confirmed (status "app"); needs instance_id of their shift TOMORROW. Sends a push and/or Telegram message: "Завтра у вас смена: <place>, <time>. Подтвердите в FlowCat, что придёте." with a button to open the app. Workers with neither push nor Telegram are listed in the group so a manager can call them.',
+      '- assign_shift: assigns the worker to the shift (instance_id). The worker is NOT notified. Refused if already on it or it overlaps another of their shifts. Check free_workers first.',
+      'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
+    ].join('\n'),
     inputSchema: {
       type: 'object',
-      properties: { kind: { type: 'string', enum: [...AGENT_KINDS] }, phone: { type: 'string' }, instance_id: { type: 'string' }, reason: { type: 'string' } },
-      required: ['kind', 'phone', 'reason'],
+      properties: {
+        kind: { type: 'string', enum: [...AGENT_KINDS] },
+        targets: { type: 'array', maxItems: 30, items: { type: 'object', properties: { phone: { type: 'string' }, instance_id: { type: 'string' } }, required: ['phone'] } },
+        reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
+      },
+      required: ['kind', 'targets', 'reason'],
     },
     run: async (gw, a) => {
-      const r = await proposeAction(gw, { kind: str(a.kind), phone: str(a.phone), instanceId: str(a.instance_id) || undefined, reason: str(a.reason) });
-      if (!r.ok) throw new Error(r.error);
-      return { posted: true, id: r.id, note: 'Posted to the group; waiting for a manager to tap.' };
+      const targets = (Array.isArray(a.targets) ? a.targets : []).map((t: Record<string, unknown>) => ({ phone: str(t?.phone), instanceId: str(t?.instance_id) || undefined }));
+      const r = await proposeAction(gw, { kind: str(a.kind), targets, reason: str(a.reason) });
+      if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
+      return { posted: true, id: r.id, people: r.proposed, skipped: r.skipped, note: 'One card posted to the group; waiting for a manager to tap.' };
     },
   },
 ];

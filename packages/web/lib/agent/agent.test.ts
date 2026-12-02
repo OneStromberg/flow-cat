@@ -51,38 +51,52 @@ test('free_workers skips someone on an overlapping shift', async () => {
 
 test('assign proposal: clash refused; otherwise pending until a manager taps, runs once', async () => {
   const g = gw();
-  const clash = await call(g, 'propose_action', { kind: 'assign_shift', phone: '0500000002', instance_id: 'i1', reason: 'x' });
+  const clash = await call(g, 'propose_action', { kind: 'assign_shift', targets: [{ phone: '0500000002', instance_id: 'i1' }], reason: 'x' });
   assert.equal(clash.result.isError, true);
-  assert.match(clash.result.content[0].text, /Пересекается/);
+  assert.match(clash.result.content[0].text, /пересекается/);
 
-  const ok = await call(g, 'propose_action', { kind: 'assign_shift', phone: '0500000001', instance_id: 'i1', reason: 'Вера не сможет' });
+  const ok = await call(g, 'propose_action', { kind: 'assign_shift', targets: [{ phone: '0500000001', instance_id: 'i1' }], reason: 'Вера не сможет' });
   assert.ok(!ok.result.isError, ok.result.content[0].text);
   const [row] = await pending(g);
   assert.equal(row.status, 'pending');
   assert.equal((await listAssignments(g, { instanceId: 'i1' })).length, 0);
 
-  assert.match(await decideAction(g, row.id, true, 'Рома', 'https://x'), /назначен/);
+  assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).cardNote, /Выполнено \(Рома\): 1/);
   assert.equal((await listAssignments(g, { instanceId: 'i1' }))[0]?.employeePhone, '972500000001');
   assert.equal((await pending(g))[0].status, 'done');
   assert.equal((await pending(g))[0].decided_by, 'Рома');
-  assert.match(await decideAction(g, row.id, true, 'Рома', 'https://x'), /Уже решено/);
+  assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).popup, /Уже решено/);
 });
 
 test('denied proposal changes nothing; bad input refused', async () => {
   const g = gw();
-  await call(g, 'propose_action', { kind: 'invite_to_app', phone: '0500000001', reason: 'нет приложения' });
+  await call(g, 'propose_action', { kind: 'invite_to_app', targets: [{ phone: '0500000001' }], reason: 'нет приложения' });
   const [row] = await pending(g);
-  assert.equal(await decideAction(g, row.id, false, 'Рома', 'https://x'), '❌ Отклонено');
+  assert.equal((await decideAction(g, row.id, false, 'Рома', 'https://x')).popup, '❌ Отклонено');
   assert.equal((await pending(g))[0].status, 'rejected');
   assert.equal(rowsToObjects(await g.readTab('Workers'))[0].invite_code ?? '', '');
-  assert.equal((await call(g, 'propose_action', { kind: 'delete_all', phone: '0500000001', reason: '' })).result.isError, true);
-  assert.equal((await call(g, 'propose_action', { kind: 'remind_confirm', phone: '0500000001', instance_id: 'i1', reason: '' })).result.isError, true);
+  assert.equal((await call(g, 'propose_action', { kind: 'delete_all', targets: [{ phone: '0500000001' }], reason: '' })).result.isError, true);
+  assert.equal((await call(g, 'propose_action', { kind: 'remind_confirm', targets: [{ phone: '0500000001', instance_id: 'i1' }], reason: '' })).result.isError, true);
 });
 
 test('approved invite returns a join link', async () => {
   const g = gw();
-  await call(g, 'propose_action', { kind: 'invite_to_app', phone: '0500000001', reason: 'нет приложения' });
+  await call(g, 'propose_action', { kind: 'invite_to_app', targets: [{ phone: '0500000001' }], reason: 'нет приложения' });
   const [row] = await pending(g);
-  assert.match(await decideAction(g, row.id, true, 'Рома', 'https://x'), /Приглашение для/);
+  assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).cardNote, /Выполнено \(Рома\): 1/);
   assert.equal(rowsToObjects(await g.readTab('Workers'))[0].onboarding, 'password');
+});
+
+test('one card for many people: app users skipped at proposal, the rest run on one tap', async () => {
+  const g = gw();
+  const r = await call(g, 'propose_action', { kind: 'invite_to_app', targets: [{ phone: '0500000001' }, { phone: '0500000002' }, { phone: '0500000001' }, { phone: '0509999999' }], reason: 'нет приложения' });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const out = JSON.parse(r.result.content[0].text) as { people: number; skipped: string[] };
+  assert.equal(out.people, 2); // Анна + Борис (duplicate dropped); unknown phone skipped
+  assert.equal(out.skipped.length, 1);
+  const rows = await pending(g);
+  assert.equal(rows.length, 1);
+  const res = await decideAction(g, rows[0].id, true, 'Рома', 'https://x');
+  assert.match(res.cardNote, /Выполнено \(Рома\): 1, не удалось: 1/); // Борис uses the app (last_seen) → refused at tap
+  assert.match((await pending(g))[0].result, /уже пользуется приложением/);
 });
