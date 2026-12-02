@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway, rowsToObjects } from '@scourage/sheets-helper';
-import { listAssignments } from '@scourage/worklog-core';
+import { listAssignments, listTemplates, listRecurring } from '@scourage/worklog-core';
 import { handleMcp } from './tools';
 import { decideAction } from './actions';
 
@@ -23,6 +23,7 @@ const gw = () => createMemoryGateway({
   Attendance: [['id', 'instance_id', 'employee_phone', 'date', 'check_in_at', 'status']],
   Calls: [['id']],
   Leave: [['id']],
+  Places: [['place_name', 'address', 'active'], ['Azrieli', 'Tel Aviv', 'yes']],
 });
 
 const call = (g: ReturnType<typeof gw>, name: string, args: Record<string, unknown>) =>
@@ -99,4 +100,44 @@ test('one card for many people: app users skipped at proposal, the rest run on o
   const res = await decideAction(g, rows[0].id, true, 'Рома', 'https://x');
   assert.match(res.cardNote, /Выполнено \(Рома\): 1, не удалось: 1/); // Борис uses the app (last_seen) → refused at tap
   assert.match((await pending(g))[0].result, /уже пользуется приложением/);
+});
+
+test('create_template: one card, approve creates the recurring pattern Sun–Thu 07–15, Fri 07–13 with the worker on it', async () => {
+  const g = gw();
+  const r = await call(g, 'propose_action', {
+    kind: 'create_template', reason: 'Постоянный график для Анны',
+    template: { place: 'Azrieli', label: 'משמרת בוקר', valid_from: '2027-03-01', schedule: [
+      { days: [0, 1, 2, 3, 4], start: '07:00', end: '15:00' }, { days: [5], start: '07:00', end: '13:00' }] },
+    targets: [{ phone: '0500000001' }],
+  });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.equal((await listTemplates(g)).length, 0, 'nothing until a manager taps');
+  const [row] = await pending(g);
+  assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).cardNote, /Выполнено/);
+  const [t] = await listTemplates(g);
+  assert.equal(t.location, 'Azrieli');
+  assert.deepEqual(t.dayTimes.map((d) => `${d.day} ${d.start}-${d.end}`), ['Sun 07:00-15:00', 'Mon 07:00-15:00', 'Tue 07:00-15:00', 'Wed 07:00-15:00', 'Thu 07:00-15:00', 'Fri 07:00-13:00']);
+  assert.equal(t.validFrom, '2027-03-01');
+  assert.deepEqual((await listRecurring(g)).filter((x) => x.templateId === t.id).map((x) => x.employeePhone), ['972500000001']);
+});
+
+test('create_template refuses an unknown place or bad times before posting', async () => {
+  const g = gw();
+  const bad = await call(g, 'propose_action', { kind: 'create_template', reason: 'x', template: { place: 'Nowhere', valid_from: '2027-03-01', schedule: [{ days: [0], start: '07:00', end: '15:00' }] }, targets: [] });
+  assert.equal(bad.result.isError, true);
+  assert.match(bad.result.content[0].text, /Nowhere/);
+  const bad2 = await call(g, 'propose_action', { kind: 'create_template', reason: 'x', template: { place: 'Azrieli', valid_from: '2027-03-01', schedule: [{ days: [9], start: '25:00', end: '15:00' }] }, targets: [] });
+  assert.equal(bad2.result.isError, true);
+  assert.equal((await pending(g)).length, 0);
+});
+
+test('reassign_shift: one tap moves the worker off overlapping shifts onto the new one', async () => {
+  const g = gw();
+  // Борис is on i2 (Ayalon 12–20), which overlaps i1 (Azrieli 08–16).
+  const r = await call(g, 'propose_action', { kind: 'reassign_shift', reason: 'Нужен на Азриэли', targets: [{ phone: '0500000002', instance_id: 'i1' }] });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.match((await g.readTab('AgentActions')).slice(1).map((x) => x.join(' ')).join(''), /reassign_shift/);
+  const [row] = await pending(g);
+  await decideAction(g, row.id, true, 'Рома', 'https://x');
+  assert.deepEqual((await listAssignments(g, { employeePhone: '972500000002' })).map((a) => a.instanceId), ['i1']);
 });

@@ -1,12 +1,12 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
-  listWorkers, listInstances, listAssignments, listCalls, listLeave, isOnLeave, instancesOverlap, loadReadiness,
+  listWorkers, listInstances, listAssignments, listCalls, listTemplates, listRecurring, listLeave, isOnLeave, instancesOverlap, loadReadiness,
   normalizePhone, todayISO, CALL_REASON_LABEL, type Worker,
 } from '@scourage/worklog-core';
 import { loadCallerContext } from '../caller-context';
 import { loadHoursData } from '../data/worker-hours';
 import { addDaysISO } from '../data/worker-checkin';
-import { proposeAction, AGENT_KINDS } from './actions';
+import { proposeAction, AGENT_KINDS, type TemplateSpec } from './actions';
 
 /**
  * Tools the Hermes agent gets over MCP. Reads are free; the only write is propose_action, which a manager
@@ -93,6 +93,20 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'list_templates',
+    description: 'Recurring shift patterns (templates): id, place, label, days with times, valid from/to, and who is permanently on each.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (gw) => {
+      const [tpls, rec, ws] = await Promise.all([listTemplates(gw), listRecurring(gw), listWorkers(gw)]);
+      const name = new Map(ws.map((w) => [w.phone, w.name]));
+      return tpls.filter((t) => t.active).map((t) => ({
+        template_id: t.id, place: t.location, label: t.label, days: t.dayTimes.map((d) => `${d.day} ${d.start}-${d.end}`),
+        valid_from: t.validFrom, valid_to: t.validTo, headcount: t.headcount,
+        people: rec.filter((r) => r.templateId === t.id).map((r) => ({ phone: r.employeePhone, name: name.get(r.employeePhone) || r.employeePhone })),
+      }));
+    },
+  },
+  {
     name: 'recent_calls',
     description: 'Latest calls to the phone secretary (newest first): caller, matched worker, reason, urgency, summary.',
     inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'default 10, max 50' } } },
@@ -112,6 +126,9 @@ export const TOOLS: Tool[] = [
       '- invite_to_app: for workers who do NOT use the app (readiness status "noapp"). FlowCat makes each a personal REUSABLE link https://flow-cat.vercel.app/join/<code> and POSTS THE LINKS IN THIS GROUP; a manager forwards each link to the worker himself (WhatsApp etc.). Nothing is sent to the worker automatically. The link opens: set password (ID number) → profile → notifications → install app. Workers who already use the app are refused.',
       '- remind_confirm: for app users who have not confirmed (status "app"); needs instance_id of their shift TOMORROW. Sends a push and/or Telegram message: "Завтра у вас смена: <place>, <time>. Подтвердите в FlowCat, что придёте." with a button to open the app. Workers with neither push nor Telegram are listed in the group so a manager can call them.',
       '- assign_shift: assigns the worker to the shift (instance_id). The worker is NOT notified. Refused if already on it or it overlaps another of their shifts. Check free_workers first.',
+      '- reassign_shift: moves the worker to the shift (instance_id) in one step: removes them from any of their shifts that overlap it, then assigns. The card lists what they will be taken off. Not notified.',
+      '- create_template: creates a RECURRING shift pattern (like the admin "new shift" form). Give template = {place (exact FlowCat place name from get_worker/list_shifts), label (e.g. "משמרת בוקר"), schedule: [{days: [0..6, 0 = Sunday], start "HH:MM", end "HH:MM"}, ...], valid_from YYYY-MM-DD, valid_to optional, headcount optional}. Example Sun–Thu 07–15 and Fri 07–13: schedule [{days:[0,1,2,3,4],start:"07:00",end:"15:00"},{days:[5],start:"07:00",end:"13:00"}]. Optional targets = people to put on it permanently. On ✅ FlowCat creates it and generates the shifts for the coming weeks.',
+      '- assign_template: puts people (targets) permanently on an existing pattern (template_id from list_templates); their future shifts are generated.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
     inputSchema: {
@@ -119,13 +136,26 @@ export const TOOLS: Tool[] = [
       properties: {
         kind: { type: 'string', enum: [...AGENT_KINDS] },
         targets: { type: 'array', maxItems: 30, items: { type: 'object', properties: { phone: { type: 'string' }, instance_id: { type: 'string' } }, required: ['phone'] } },
+        template: {
+          type: 'object',
+          properties: {
+            place: { type: 'string' }, label: { type: 'string' }, valid_from: { type: 'string' }, valid_to: { type: 'string' }, headcount: { type: 'number' },
+            schedule: { type: 'array', items: { type: 'object', properties: { days: { type: 'array', items: { type: 'integer' } }, start: { type: 'string' }, end: { type: 'string' } }, required: ['days', 'start', 'end'] } },
+          },
+          required: ['place', 'schedule', 'valid_from'],
+        },
+        template_id: { type: 'string' },
         reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
       },
-      required: ['kind', 'targets', 'reason'],
+      required: ['kind', 'reason'],
     },
     run: async (gw, a) => {
       const targets = (Array.isArray(a.targets) ? a.targets : []).map((t: Record<string, unknown>) => ({ phone: str(t?.phone), instanceId: str(t?.instance_id) || undefined }));
-      const r = await proposeAction(gw, { kind: str(a.kind), targets, reason: str(a.reason) });
+      const r = await proposeAction(gw, {
+        kind: str(a.kind), targets, reason: str(a.reason),
+        template: a.template && typeof a.template === 'object' ? (a.template as TemplateSpec) : undefined,
+        templateId: str(a.template_id) || undefined,
+      });
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
       return { posted: true, id: r.id, people: r.proposed, skipped: r.skipped, note: 'One card posted to the group; waiting for a manager to tap.' };
     },

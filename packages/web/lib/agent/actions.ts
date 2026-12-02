@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
-  findWorker, listWorkers, listInstances, listAssignments, assignManual, inviteToApp, instancesOverlap, normalizePhone, toE164,
-  type ShiftInstance, type Worker,
+  findWorker, listWorkers, listInstances, listAssignments, assignManual, removeAssignment, inviteToApp, instancesOverlap, normalizePhone, toE164,
+  addTemplate, addRecurring, listTemplates, listPlaces, generateInstances, seedTemplateInstances, todayISO,
+  type ShiftInstance, type Worker, type DayTime,
 } from '@scourage/worklog-core';
+import { COMPANY_TZ } from '../sheets';
 import { tellManagers, iso } from '../tell-managers';
 import { notifyPhone } from '../push';
 import { appUrl } from '../telegram';
@@ -14,28 +16,53 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
 const TAB = 'AgentActions';
-const COLS = ['id', 'kind', 'phone', 'instance_id', 'reason', 'status', 'created_at', 'decided_by', 'decided_at', 'result', 'targets'];
+const COLS = ['id', 'kind', 'phone', 'instance_id', 'reason', 'status', 'created_at', 'decided_by', 'decided_at', 'result', 'targets', 'payload'];
 const MAX_TARGETS = 30;
 
 const TITLE: Record<AgentKind, string> = {
   invite_to_app: '📨 Пригласить в приложение',
   remind_confirm: '🔔 Напомнить подтвердить смену',
   assign_shift: '➕ Назначить на смену',
+  reassign_shift: '🔁 Перевести на смену',
+  create_template: '🗓 Создать постоянный график',
+  assign_template: '🗓 Поставить в постоянный график',
 };
 
-interface Checked { worker: Worker; shift?: ShiftInstance; line: string }
+/** Recurring pattern from the agent: days are 0–6 with 0 = Sunday (Israeli week). */
+export interface TemplateSpec { place: string; label?: string; schedule: Array<{ days: number[]; start: string; end: string }>; valid_from: string; valid_to?: string; headcount?: number }
+const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_RU = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function templateDayTimes(t: TemplateSpec): DayTime[] | string {
+  const out: Array<DayTime & { n: number }> = [];
+  for (const part of t.schedule ?? []) {
+    if (!TIME.test(part.start) || !TIME.test(part.end) || part.start === part.end) return `время ${part.start}–${part.end} неверно`;
+    for (const n of part.days ?? []) {
+      if (!Number.isInteger(n) || n < 0 || n > 6) return `день ${n} неверен (0–6, 0 = воскресенье)`;
+      out.push({ n, day: DAY[n], start: part.start, end: part.end });
+    }
+  }
+  if (!out.length) return 'нет дней';
+  return out.sort((a, b) => a.n - b.n || a.start.localeCompare(b.start)).map(({ day, start, end }) => ({ day, start, end }));
+}
+
+const scheduleLine = (dts: DayTime[]) => dts.map((d) => `${DAY_RU[DAY.indexOf(d.day)]} ${d.start}–${d.end}`).join(', ');
+
+interface Checked { worker: Worker; shift?: ShiftInstance; off?: ShiftInstance[]; line: string }
 
 /** Is the action still valid for this person right now? Run when proposing and again at tap time. */
 async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftInstance[]): Promise<Checked | string> {
   const worker = await findWorker(gw, t.phone);
   if (!worker) return `${t.phone}: работник не найден`;
   const who = `${iso(worker.name || worker.phone)} (${toE164(worker.phone)})`;
-  if (kind === 'invite_to_app') return { worker, line: who };
+  if (kind === 'invite_to_app' || kind === 'create_template') return { worker, line: who };
+  if (kind === 'assign_template') return { worker, line: who };
 
   const shift = all.find((i) => i.id === t.instanceId);
   if (!shift || shift.status === 'cancelled') return `${worker.name}: смена не найдена или отменена`;
@@ -47,6 +74,10 @@ async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftIn
   }
   if (assigned) return `${worker.name}: уже назначен(а) на эту смену`;
   const ids = new Set(mine.map((a) => a.instanceId));
+  if (kind === 'reassign_shift') {
+    const off = all.filter((i) => ids.has(i.id) && i.status !== 'cancelled' && instancesOverlap(i, shift));
+    return { worker, shift, off, line: `${who} → ${iso(shiftLine(shift))}${off.length ? ` (снимем с: ${off.map((o) => iso(shiftLine(o))).join(', ')})` : ''}` };
+  }
   const clash = all.find((i) => ids.has(i.id) && i.status !== 'cancelled' && instancesOverlap(i, shift));
   if (clash) return `${worker.name}: пересекается с другой сменой (${shiftLine(clash)})`;
   return { worker, shift, line: `${who} → ${iso(shiftLine(shift))}` };
@@ -72,12 +103,30 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string },
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[] } | { ok: false; error: string; skipped?: string[] }> {
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
-  if (!input.targets.length || input.targets.length > MAX_TARGETS) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
-  if (kind !== 'invite_to_app' && input.targets.some((t) => !t.instanceId)) return { ok: false, error: 'instance_id is required for every target of this kind' };
+  if (input.targets.length > MAX_TARGETS || (!input.targets.length && kind !== 'create_template')) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
+  if (['remind_confirm', 'assign_shift', 'reassign_shift'].includes(kind) && input.targets.some((t) => !t.instanceId)) return { ok: false, error: 'instance_id is required for every target of this kind' };
+  let header = '';
+  let payload = '';
+  if (kind === 'create_template') {
+    const t = input.template;
+    if (!t) return { ok: false, error: 'template is required' };
+    if (!(await listPlaces(gw)).some((p) => p.name === t.place)) return { ok: false, error: `объект "${t.place}" не найден в FlowCat` };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(t.valid_from ?? '') || (t.valid_to && !/^\d{4}-\d{2}-\d{2}$/.test(t.valid_to))) return { ok: false, error: 'valid_from / valid_to: YYYY-MM-DD' };
+    const dts = templateDayTimes(t);
+    if (typeof dts === 'string') return { ok: false, error: dts };
+    header = `📍 ${iso(t.place)}${t.label ? ` · ${iso(t.label)}` : ''}\n${scheduleLine(dts)}\nс ${t.valid_from}${t.valid_to ? ` по ${t.valid_to}` : ''}${t.headcount && t.headcount > 1 ? ` · ${t.headcount} чел.` : ''}`;
+    payload = JSON.stringify({ template: t });
+  }
+  if (kind === 'assign_template') {
+    const tpl = (await listTemplates(gw)).find((x) => x.id === input.templateId && x.active);
+    if (!tpl) return { ok: false, error: 'template_id не найден или неактивен' };
+    header = `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''} — ${scheduleLine(tpl.dayTimes)}`;
+    payload = JSON.stringify({ templateId: tpl.id });
+  }
   const all = await allInstances(gw);
   const ok: Array<{ t: Target; c: Checked }> = [];
   const skipped: string[] = [];
@@ -91,18 +140,18 @@ export async function proposeAction(
     if (typeof c === 'string') skipped.push(c);
     else ok.push({ t: { phone: c.worker.phone, instanceId: t.instanceId }, c });
   }
-  if (!ok.length) return { ok: false, error: 'nobody left to propose', skipped };
+  if (!ok.length && kind !== 'create_template') return { ok: false, error: 'nobody left to propose', skipped };
   await rows(gw);
   const id = randomBytes(6).toString('hex');
   const reason = input.reason.trim().slice(0, 500);
   const targets = ok.map((x) => x.t);
   await gw.appendRow(TAB, COLS.map((k) => ({
-    id, kind, phone: targets[0].phone, instance_id: targets[0].instanceId ?? '', reason, status: 'pending',
-    created_at: new Date().toISOString(), targets: JSON.stringify(targets),
+    id, kind, phone: targets[0]?.phone ?? '', instance_id: targets[0]?.instanceId ?? '', reason, status: 'pending',
+    created_at: new Date().toISOString(), targets: JSON.stringify(targets), payload,
   } as Record<string, string>)[k] ?? ''));
   const admins = (await listWorkers(gw)).filter((w) => w.admin);
-  const list = ok.map((x) => `• ${x.c.line}`).join('\n');
-  await tellManagers(gw, admins, () => `🤖 Hermes предлагает:\n${TITLE[kind]}${ok.length > 1 ? ` (${ok.length})` : ''}:\n${list}${reason ? `\n\nПочему: ${reason}` : ''}`, { replyMarkup: agentButtons(id, ok.length) });
+  const list = [header, ok.map((x) => `• ${x.c.line}`).join('\n')].filter(Boolean).join('\n');
+  await tellManagers(gw, admins, () => `🤖 Hermes предлагает:\n${TITLE[kind]}${ok.length > 1 ? ` (${ok.length})` : ''}:\n${list}${reason ? `\n\nПочему: ${reason}` : ''}`, { replyMarkup: agentButtons(id, Math.max(ok.length, 1)) });
   return { ok: true, id, proposed: ok.length, skipped };
 }
 
@@ -125,6 +174,25 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string }; } catch { return {}; } })();
+  const today = todayISO(COMPANY_TZ);
+  let templateId = pl.templateId ?? '';
+  const done0: string[] = [];
+  if (kind === 'create_template' && pl.template) {
+    const t = pl.template;
+    const dts = templateDayTimes(t);
+    const r = typeof dts === 'string' ? null : await addTemplate(gw, {
+      location: t.place, label: t.label ?? '', days: dts.map((d) => d.day), start: dts[0].start, end: dts[0].end,
+      headcount: String(t.headcount ?? 1), validFrom: t.valid_from, validTo: t.valid_to ?? '', rate: '', instructions: '', dayTimes: dts,
+    });
+    if (!r || !r.ok) {
+      const why = typeof dts === 'string' ? dts : Object.values(r?.ok === false ? r.errors : {}).join('; ');
+      await save('rejected', why);
+      return { popup: `Нельзя выполнить: ${why}`.slice(0, 190), cardNote: `⚠️ Не выполнено: ${why}` };
+    }
+    templateId = r.id;
+    done0.push(`🗓 График создан: ${t.place} — ${typeof dts === 'string' ? '' : scheduleLine(dts)}`);
+  }
   const inst = await allInstances(gw);
   const links: string[] = [];
   const done: string[] = [];
@@ -142,14 +210,29 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
       const via = await notifyPhone(gw, c.worker, tf('alert.confirmTomorrow', resolveLang(c.worker.lang), { location: s.location, time: `${s.start}–${s.end}` }), { url: '/app/checkin', urgent: true });
       if (via === 'none') failed.push(`${name}: нет уведомлений — позвоните ${toE164(c.worker.phone)}`);
       else done.push(name);
+    } else if (kind === 'create_template' || kind === 'assign_template') {
+      if (!templateId) { failed.push(`${name}: график не найден`); continue; }
+      await addRecurring(gw, templateId, c.worker.phone);
+      done.push(`${name} → постоянный график`);
+    } else if (kind === 'reassign_shift') {
+      for (const o of c.off ?? []) await removeAssignment(gw, o.id, c.worker.phone);
+      await assignManual(gw, c.shift!.id, c.worker.phone, `hermes/${by}`);
+      done.push(`${name} → ${shiftLine(c.shift!)}${c.off?.length ? ` (снят(а) с: ${c.off.map(shiftLine).join(', ')})` : ''}`);
     } else {
       await assignManual(gw, c.shift!.id, c.worker.phone, `hermes/${by}`);
       done.push(`${name} → ${shiftLine(c.shift!)}`);
     }
   }
+  if (templateId && (kind === 'create_template' || kind === 'assign_template')) {
+    try {
+      if (kind === 'create_template') await generateInstances(gw, today);
+      else await seedTemplateInstances(gw, templateId, today);
+    } catch (e) { console.error('agent: generating shifts after template change failed:', e); }
+  }
+  done.unshift(...done0);
   const parts: string[] = [];
   if (links.length) parts.push(`📨 Приглашения (${links.length}) — перешлите каждому:\n${links.join('\n')}`);
-  if (done.length) parts.push(kind === 'remind_confirm' ? `🔔 Напомнили: ${done.join(', ')}` : `➕ Назначены: ${done.join('; ')}`);
+  if (done.length) parts.push(kind === 'remind_confirm' ? `🔔 Напомнили: ${done.join(', ')}` : done.join('\n'));
   if (failed.length) parts.push(`⚠️ Не выполнено (${failed.length}):\n${failed.map((f) => `• ${f}`).join('\n')}`);
   const result = parts.join('\n\n') || 'Нечего выполнять';
   await say(`${result}\n(решение: ${by})`);
