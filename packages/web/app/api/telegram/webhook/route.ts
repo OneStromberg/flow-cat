@@ -1,3 +1,4 @@
+import { deliverInvites, type InvitePerson } from '../../../../lib/sms-invite';
 import { getGateway } from '../../../../lib/sheets';
 import { getSigningKey } from '../../../../lib/session';
 import { verifyLinkToken } from '../../../../lib/telegram-link';
@@ -72,8 +73,8 @@ export async function POST(req: Request) {
               await answerCallbackQuery(cq.id, !call ? 'Звонок не найден' : r.reason === 'already_worker' ? 'Уже в базе работников' : 'Нет номера телефона у звонка', true);
             } else {
               const link = `${new URL(req.url).origin}/join/${r.code}`;
-              await tellManagers(gw, `📨 Приглашение для ${call?.callerName || phone} (${toE164(phone)}):\n${link}\nПерешлите эту ссылку работнику.`);
-              await answerCallbackQuery(cq.id, r.created ? 'Приглашение создано' : 'Приглашение уже было — ссылка в группе');
+              await tellManagers(gw, await deliverInvites(gw, [{ phone, name: call?.callerName || '', link }]));
+              await answerCallbackQuery(cq.id, 'Приглашение отправлено — подробности в группе');
             }
           }
         } else if (data.startsWith('ready_inv:') || data.startsWith('ready_rem:')) {
@@ -86,13 +87,14 @@ export async function POST(req: Request) {
             const people = r.shifts.flatMap((s) => s.people.map((p) => ({ ...p, shift: s })));
             if (data.startsWith('ready_inv:')) {
               const origin = new URL(req.url).origin;
-              const lines: string[] = [];
+              const invites: InvitePerson[] = [];
+              const ws = await listWorkers(gw);
               for (const p of people.filter((x) => x.status === 'noapp')) {
                 const inv = await inviteToApp(gw, p.phone);
-                if (inv.ok) lines.push(`• ${inv.name || p.name} (${toE164(p.phone)}): ${origin}/join/${inv.code}`);
+                if (inv.ok) invites.push({ phone: p.phone, name: inv.name || p.name, lang: ws.find((x) => x.phone === p.phone)?.lang, link: `${origin}/join/${inv.code}` });
               }
-              if (lines.length) await tellManagers(gw, `📨 Приглашения в приложение (${lines.length}) — перешлите каждому:\n${lines.join('\n')}`);
-              await answerCallbackQuery(cq.id, lines.length ? `Приглашений: ${lines.length} — ссылки в группе` : 'Все уже в приложении');
+              if (invites.length) await tellManagers(gw, await deliverInvites(gw, invites));
+              await answerCallbackQuery(cq.id, invites.length ? `Приглашений: ${invites.length} — подробности в группе` : 'Все уже в приложении');
             } else {
               let sent = 0;
               const unreachable: string[] = [];

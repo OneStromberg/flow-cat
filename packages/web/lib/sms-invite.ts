@@ -5,6 +5,9 @@ import { iso } from './tell-managers';
 
 export interface InvitePerson { phone: string; name: string; lang?: string; link: string }
 
+/** {name} when FlowCat has no name (e.g. an unknown caller). */
+const NO_NAME: Record<SmsLang, string> = { ru: 'друг', he: 'חבר/ה', en: 'there' };
+
 const REASON: Record<string, string> = {
   not_configured: 'SMS не настроены', cap: 'лимит 30 SMS в день', throttled: 'уже отправляли за последний час', error: 'ошибка Twilio',
 };
@@ -33,7 +36,7 @@ export async function deliverInvites(
     if (gate === 'cap') { await fail('cap', 'capped'); continue; }
     if (gate === 'throttled') { await fail('throttled', 'throttled'); continue; }
     const lang: SmsLang = p.lang === 'he' || p.lang === 'en' ? p.lang : 'ru';
-    const body = renderSms(tpls[lang].text, { name: p.name, link: p.link });
+    const body = renderSms(tpls[lang].text, { name: p.name.trim() || NO_NAME[lang], link: p.link });
     const r = await send(p.phone, body);
     if (r.ok) {
       await logSms(gw, { phone: p.phone, kind: 'invite', status: 'sent', segments: smsSegments(body) }, now());

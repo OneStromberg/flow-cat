@@ -73,3 +73,10 @@ test('deliverInvites: not configured → every link to the group, reason said on
   const text = await deliverInvites(gw, [{ phone: '972500000004', name: 'Вера', link: 'https://f/join/V' }], { now: () => Date.now() });
   assert.ok(text.includes('SMS не настроены') && text.includes('https://f/join/V'));
 });
+
+test('deliverInvites: no name → a friendly word, never "Привет, !"', async () => {
+  const gw = createMemoryGateway({});
+  const bodies: string[] = [];
+  await deliverInvites(gw, [{ phone: '972500000005', name: '', link: 'L' }], { send: async (_t, b) => { bodies.push(b); return { ok: true }; }, now: () => Date.now() });
+  assert.ok(bodies[0].startsWith('Привет, друг!'), bodies[0]);
+});

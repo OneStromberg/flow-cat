@@ -88,6 +88,17 @@ test('approved invite returns a join link', async () => {
   assert.equal(rowsToObjects(await g.readTab('Workers'))[0].onboarding, 'password');
 });
 
+test('approved invite goes by SMS; when SMS is not set up the link lands in the group to forward', async () => {
+  for (const k of ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_SMS_FROM']) delete process.env[k];
+  const g = gw();
+  await call(g, 'propose_action', { kind: 'invite_to_app', targets: [{ phone: '0500000001' }], reason: 'нет приложения' });
+  const [row] = await pending(g);
+  await decideAction(g, row.id, true, 'Рома', 'https://x');
+  const result = (await pending(g))[0].result;
+  assert.match(result, /Не ушло по SMS \(SMS не настроены\) — перешлите ссылку/);
+  assert.match(result, /\/join\/[A-Za-z0-9]+/);
+});
+
 test('one card for many people: app users skipped at proposal, the rest run on one tap', async () => {
   const g = gw();
   const r = await call(g, 'propose_action', { kind: 'invite_to_app', targets: [{ phone: '0500000001' }, { phone: '0500000002' }, { phone: '0500000001' }, { phone: '0509999999' }], reason: 'нет приложения' });

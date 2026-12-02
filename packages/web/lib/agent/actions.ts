@@ -1,3 +1,4 @@
+import { deliverInvites, type InvitePerson } from '../sms-invite';
 import { randomBytes } from 'node:crypto';
 import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
@@ -194,7 +195,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     done0.push(`🗓 График создан: ${t.place} — ${typeof dts === 'string' ? '' : scheduleLine(dts)}`);
   }
   const inst = await allInstances(gw);
-  const links: string[] = [];
+  const links: InvitePerson[] = [];
   const done: string[] = [];
   const failed: string[] = [];
   for (const t of targetsOf(a)) {
@@ -204,7 +205,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     if (kind === 'invite_to_app') {
       const inv = await inviteToApp(gw, c.worker.phone);
       if (!inv.ok) failed.push(`${name}: ${inv.reason === 'uses_app' ? 'уже пользуется приложением' : 'не найден(а)'}`);
-      else links.push(`• ${iso(name)} (${toE164(c.worker.phone)}): ${appUrl(`/join/${inv.code}`) || `${origin}/join/${inv.code}`}`);
+      else links.push({ phone: c.worker.phone, name, lang: c.worker.lang, link: appUrl(`/join/${inv.code}`) || `${origin}/join/${inv.code}` });
     } else if (kind === 'remind_confirm') {
       const s = c.shift!;
       const via = await notifyPhone(gw, c.worker, tf('alert.confirmTomorrow', resolveLang(c.worker.lang), { location: s.location, time: `${s.start}–${s.end}` }), { url: '/app/checkin', urgent: true });
@@ -231,7 +232,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   }
   done.unshift(...done0);
   const parts: string[] = [];
-  if (links.length) parts.push(`📨 Приглашения (${links.length}) — перешлите каждому:\n${links.join('\n')}`);
+  if (links.length) parts.push(await deliverInvites(gw, links));
   if (done.length) parts.push(kind === 'remind_confirm' ? `🔔 Напомнили: ${done.join(', ')}` : done.join('\n'));
   if (failed.length) parts.push(`⚠️ Не выполнено (${failed.length}):\n${failed.map((f) => `• ${f}`).join('\n')}`);
   const result = parts.join('\n\n') || 'Нечего выполнять';
