@@ -7,14 +7,14 @@ import { tf, resolveLang } from '../../../../lib/i18n/strings';
 import { isManagerTap } from '../../../../lib/manager-tap';
 import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite, loadReadiness, inviteToApp } from '@scourage/worklog-core';
 import { decideAction } from '../../../../lib/agent/actions';
+import { isForHermes, forwardToHermes, isTelegramSecret } from '../../../../lib/hermes-forward';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
-  const secret = process.env.TELEGRAM_WEBHOOK_SECRET ?? '';
-  if (!secret || req.headers.get('x-telegram-bot-api-secret-token') !== secret) {
+  if (!isTelegramSecret(req.headers.get('x-telegram-bot-api-secret-token'))) {
     return Response.json({ error: 'unauthorized' }, { status: 401 });
   }
   try {
@@ -146,7 +146,8 @@ export async function POST(req: Request) {
               await answerCallbackQuery(cq.id, r.reason === 'taken' ? 'Смену уже взял кто-то другой' : 'Предложение не найдено', true);
             }
           }
-        } else {
+        } else if (!(await forwardToHermes(update))) {
+          // Not a FlowCat button: Hermes's own (it answers the tap itself).
           await answerCallbackQuery(cq.id, '');
         }
       } catch (e) {
@@ -155,6 +156,8 @@ export async function POST(req: Request) {
       }
       return Response.json({ ok: true });
     }
+
+    if (isForHermes(update, process.env.TELEGRAM_CALLS_CHAT_ID?.trim() ?? '')) await forwardToHermes(update);
 
     const msg = update?.message;
     const text: string = msg?.text ?? '';
