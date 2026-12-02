@@ -5,12 +5,28 @@ function devLog(...parts: unknown[]): void {
   if (process.env.NODE_ENV !== 'production') console.log('[telegram:dev]', ...parts);
 }
 
+// Errors raised before the request reached Telegram: safe to retry without sending twice.
+const CONNECT_ERRORS = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH']);
+
+/** POST JSON to the Bot API; one retry after 1.5 s when the connection itself failed (Vercel → Telegram timeouts happen). */
+export async function tgPost(url: string, body: unknown, doFetch: typeof fetch = fetch, waitMs = 1500): Promise<Response> {
+  const send = () => doFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    return await send();
+  } catch (err) {
+    const code = (err as { cause?: { code?: string } })?.cause?.code ?? '';
+    if (!CONNECT_ERRORS.has(code)) throw err;
+    await new Promise((r) => setTimeout(r, waitMs));
+    return send();
+  }
+}
+
 export async function sendTelegram(chatId: string, text: string): Promise<void> {
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) return devLog('send', chatId, text);
   try {
     for (const part of splitForTelegram(text)) {
-      await fetch(buildSendUrl(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text: part }) });
+      await tgPost(buildSendUrl(token), { chat_id: chatId, text: part });
     }
   } catch (err) { console.error('sendTelegram failed:', err); }
 }
@@ -38,7 +54,7 @@ export async function sendToChatIds(chatIds: string[], text: string): Promise<nu
   const url = buildSendUrl(token);
   for (const chat_id of chatIds) {
     try {
-      await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id, text }) });
+      await tgPost(url, { chat_id, text });
     } catch (err) {
       console.error('sendToChatIds: telegram send failed for', chat_id, err);
     }
@@ -69,7 +85,7 @@ export async function sendWithMarkup(chatId: string, text: string, replyMarkup: 
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) return devLog('send+buttons', chatId, text, JSON.stringify(replyMarkup));
   try {
-    await fetch(buildSendUrl(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text, reply_markup: replyMarkup }) });
+    await tgPost(buildSendUrl(token), { chat_id: chatId, text, reply_markup: replyMarkup });
   } catch (e) {
     console.error('sendWithMarkup failed:', e);
   }
@@ -90,7 +106,7 @@ export async function answerCallbackQuery(callbackQueryId: string, text: string,
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) return devLog('button reply', text);
   try {
-    await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callback_query_id: callbackQueryId, text, show_alert: showAlert }) });
+    await tgPost(`https://api.telegram.org/bot${token}/answerCallbackQuery`, { callback_query_id: callbackQueryId, text, show_alert: showAlert });
   } catch (e) {
     console.error('answerCallbackQuery failed:', e);
   }
