@@ -34,4 +34,5 @@ export { repairAttendancePhones } from './data/phone-repair.ts';
 export { CALL_REASONS, CALL_REASON_LABEL, callFromVapiReport, saveCall, listCalls, matchWorkerPhone, formatCallCard, cleanPhone, type Call, type CallReason } from './data/calls.ts';
 export { normalizeRequestedDates, dateRanges, createCallDayOff, shiftsOnDates, decideCallDayOff, listCoverRequests, coverCandidates, claimCover, type CoverRequest, type DayOffDecision, type CoverClaim } from './data/day-off.ts';
 export { setShiftConfirmation, touchLastSeen, inviteToApp, loadReadiness, buildReadiness, type Readiness, type ReadyStatus } from './data/readiness.ts';
+export { smsSegments, renderSms, checkSmsTemplate, getSmsTemplates, setSmsTemplate, logSms, smsGate, smsSentToday, DEFAULT_SMS_TEMPLATES, SMS_DAILY_CAP, SMS_PRICE_USD, type SmsLang, type SmsStatus } from './data/sms.ts';
 export { setWaListen, listWaListen, setWaMatched, addListenedPerson, setWaNote, getWaStatus, saveWaStatus, waAlertDue, setWaGroup, listWaGroups, removeWaGroup, type WaListened, type WaStatus, type WaGroup, type WaGroupRef } from './data/whatsapp.ts';
