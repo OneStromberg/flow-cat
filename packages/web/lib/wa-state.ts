@@ -1,9 +1,11 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
-import { saveWaStatus, getWaStatus, setWaMatched, listWaListen, listWaGroups, waAlertDue, type WaGroupRef } from '@scourage/worklog-core';
+import { saveWaStatus, getWaStatus, setWaMatched, listWaListen, listWaGroups, waAlertDue, pendingWa, settleWa, waChecksDue, listWorkers, toE164, type WaGroupRef } from '@scourage/worklog-core';
+import { tellManagers, iso } from './tell-managers';
 
 /** The WhatsApp listener (Hermes VM) reports here every minute and gets back whom to listen to. */
 /** groups: Roma's current groups (id + name) — sent only while connected; absent = keep the last list. */
-export interface WaStateBody { state: 'qr' | 'connected' | 'disconnected'; qr?: string; matched?: Record<string, boolean>; groups?: WaGroupRef[] }
+/** sent: results of outbox sends since the last report — id → 'ok' or the reason it failed. */
+export interface WaStateBody { state: 'qr' | 'connected' | 'disconnected'; qr?: string; matched?: Record<string, boolean>; groups?: WaGroupRef[]; sent?: Record<string, string> }
 
 export const WA_ALERT_TEXT = '⚠️ WhatsApp отключён — откройте FlowCat → WhatsApp и отсканируйте QR';
 
@@ -16,18 +18,44 @@ export function parseWaStateBody(b: unknown): WaStateBody | null {
     ? (o.groups as Array<Record<string, unknown>>).filter((g) => typeof g?.jid === 'string' && /^[\d-]+@g\.us$/.test(g.jid))
       .slice(0, 300).map((g) => ({ jid: g.jid as string, name: typeof g.name === 'string' ? g.name.slice(0, 100) : '' }))
     : undefined;
-  return { state: o.state, qr: typeof o.qr === 'string' ? o.qr.slice(0, 1000) : '', matched, ...(groups ? { groups } : {}) };
+  const sent: Record<string, string> = {};
+  if (o.sent && typeof o.sent === 'object') {
+    for (const [k, v] of Object.entries(o.sent)) if (typeof v === 'string' && Object.keys(sent).length < 20) sent[k.slice(0, 40)] = v.slice(0, 200);
+  }
+  return { state: o.state, qr: typeof o.qr === 'string' ? o.qr.slice(0, 1000) : '', matched, ...(groups ? { groups } : {}), ...(Object.keys(sent).length ? { sent } : {}) };
 }
 
-export async function handleWaState(gw: SheetsGateway, body: WaStateBody): Promise<{
+const toGroup = (gw: SheetsGateway) => async (text: string) => {
+  const admins = (await listWorkers(gw)).filter((w) => w.admin);
+  await tellManagers(gw, admins, () => text);
+};
+
+export async function handleWaState(gw: SheetsGateway, body: WaStateBody, post: (text: string) => Promise<void> = toGroup(gw)): Promise<{
   listen: Array<{ phone: string; name: string; role: string; note: string }>; groups: Array<{ jid: string; name: string; note: string }>;
+  outbox: Array<{ id: string; phone: string; text: string }>; check: string[];
 }> {
   await saveWaStatus(gw, { state: body.state, qr: body.state === 'qr' ? body.qr ?? '' : '', updatedAt: new Date().toISOString(), ...(body.groups ? { groups: body.groups } : {}) });
   if (body.matched && Object.keys(body.matched).length) await setWaMatched(gw, body.matched);
+  if (body.sent) await reportSent(gw, await settleWa(gw, body.sent), post);
+  const live = body.state === 'connected';
   return {
     listen: (await listWaListen(gw)).map(({ phone, name, role, note }) => ({ phone, name, role, note })),
     groups: (await listWaGroups(gw)).map(({ jid, name, note }) => ({ jid, name, note })),
+    outbox: live ? await pendingWa(gw, 5) : [],
+    check: live ? await waChecksDue(gw, Date.now(), 20) : [],
   };
+}
+
+const WHY: Record<string, string> = { not_on_whatsapp: 'нет WhatsApp', not_connected: 'WhatsApp не подключён' };
+
+async function reportSent(gw: SheetsGateway, done: Array<{ phone: string; ok: boolean; error: string }>, post: (text: string) => Promise<void>) {
+  if (!done.length) return;
+  const names = new Map((await listWorkers(gw)).map((w) => [w.phone, w.name]));
+  const who = (p: string) => iso(names.get(p) || toE164(p));
+  const ok = done.filter((d) => d.ok).map((d) => who(d.phone));
+  const lines = ok.length ? [`✓ WhatsApp отправлен: ${ok.join(', ')}`] : [];
+  for (const d of done.filter((x) => !x.ok)) lines.push(`✉️ WhatsApp не ушёл ${who(d.phone)} (${WHY[d.error] ?? d.error}) — позвоните ${toE164(d.phone)}`);
+  try { await post(lines.join('\n')); } catch (e) { console.error('wa send report failed:', (e as Error).message); }
 }
 
 /** Runs on FlowCat's side (missed-checkins schedule), so a dead listener or VM still raises the alarm. */

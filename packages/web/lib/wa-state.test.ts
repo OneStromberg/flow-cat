@@ -59,3 +59,41 @@ test('state stores the reported group list and returns picked groups', async () 
   assert.equal((await getWaStatus(g)).groups.length, 2);
   assert.equal(parseWaStateBody({ state: 'connected' })!.groups, undefined, 'absent list is not an empty list');
 });
+
+test('connected + sending on: outbox and presence checks go out; not connected: nothing', async () => {
+  const { setWaSend, queueWa } = await import('@scourage/worklog-core');
+  const g = gw();
+  await setWaSend(g, true, 'Рома');
+  await queueWa(g, { phone: '0500000001', text: 'Привет', cardId: 'c1' });
+  const r = await handleWaState(g, { state: 'connected' }, async () => {});
+  assert.deepEqual(r.outbox.map((o) => [o.phone, o.text]), [['972500000001', 'Привет']]);
+  assert.deepEqual(r.check, ['972500000001', '972500000002', '972500000003']);
+  const q = await handleWaState(g, { state: 'qr', qr: 'x' }, async () => {});
+  assert.deepEqual([q.outbox, q.check], [[], []]);
+});
+
+test('send results settle the outbox and tell the group once', async () => {
+  const { setWaSend, queueWa } = await import('@scourage/worklog-core');
+  const g = gw();
+  await setWaSend(g, true, 'Рома');
+  const a = await queueWa(g, { phone: '0500000001', text: 'A', cardId: 'c1' });
+  const b = await queueWa(g, { phone: '0500000003', text: 'B', cardId: 'c1' });
+  assert.ok(a.ok && b.ok);
+  const posts: string[] = [];
+  const post = async (t: string) => { posts.push(t); };
+  const r = await handleWaState(g, { state: 'connected', sent: { [a.id]: 'ok', [b.id]: 'not_on_whatsapp', zzz: 'ok' } }, post);
+  assert.deepEqual(r.outbox, []);
+  assert.equal(posts.length, 1);
+  assert.match(posts[0], /WhatsApp отправлен: .*Анна/);
+  assert.match(posts[0], /не ушёл .*Вера.*нет WhatsApp.*\+972500000003/s);
+  await handleWaState(g, { state: 'connected', sent: { [a.id]: 'ok' } }, post);
+  assert.equal(posts.length, 1, 'already settled → no second post');
+});
+
+test('parse keeps sent results, bounded', () => {
+  const sent = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`id${i}`, i ? 'x'.repeat(300) : 'ok']));
+  const p = parseWaStateBody({ state: 'connected', sent: { ...sent, bad: 5 } })!;
+  assert.equal(Object.keys(p.sent!).length, 20);
+  assert.equal(p.sent!.id0, 'ok');
+  assert.equal(p.sent!.id1.length, 200);
+});
