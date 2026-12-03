@@ -132,11 +132,13 @@ export async function POST(req: Request) {
               ? await notifyPhone(gw, target, tf('alert.workerRemind', resolveLang(target.lang), {}), { url: '/app/checkin', urgent: true })
               : 'none';
             const who = target?.name || data.slice('remind:'.length);
-            await answerCallbackQuery(
-              cq.id,
-              via === 'none' ? `У ${who} нет уведомлений — позвоните: ${toE164(target?.phone ?? '')}` : `🔔 Напоминание отправлено: ${who} (${via === 'push' ? 'уведомление' : via === 'telegram' ? 'Telegram' : 'уведомление + Telegram'})`,
-              via === 'none',
-            );
+            if (via === 'none') {
+              // A pop-up can't hold a tappable number, so the explanation goes to the group.
+              await tellManagers(gw, `📵 Напомнить ${who} не получилось: у работника нет приложения FlowCat с уведомлениями и не подключён Telegram — FlowCat некуда отправить напоминание.\n📞 Позвоните: ${toE164(target?.phone ?? data.slice('remind:'.length))}`);
+              await answerCallbackQuery(cq.id, 'Не дошло — подробности в группе');
+            } else {
+              await answerCallbackQuery(cq.id, `🔔 Напоминание отправлено: ${who} (${via === 'push' ? 'уведомление' : via === 'telegram' ? 'Telegram' : 'уведомление + Telegram'})`);
+            }
           }
         } else if (data.startsWith('cover:')) {
           if (!worker) {
