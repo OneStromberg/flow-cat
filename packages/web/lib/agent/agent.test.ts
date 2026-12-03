@@ -231,3 +231,17 @@ test('workers show app usage: uses_app, last check-in, push on, how FlowCat can 
   assert.deepEqual([anna.uses_app, anna.last_check_in, anna.push_on, anna.reachable_by], [true, '2026-12-01T06:01:00Z', false, 'none']);
   assert.deepEqual([boris.uses_app, boris.push_on, boris.reachable_by], [true, true, 'push']);
 });
+
+test('unassign_shift: only people on that shift; ✅ removes them from that one shift only', async () => {
+  const g = gw();
+  await g.appendRow('ShiftAssignments', ['i1', '972500000002', 'recurring', 'assigned', '', '', '']);
+  const r = await call(g, 'propose_action', { kind: 'unassign_shift', reason: 'Две смены одновременно',
+    targets: [{ phone: '0500000002', instance_id: 'i2' }, { phone: '0500000001', instance_id: 'i2' }] });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.match(r.result.content[0].text, /не назначен/);
+  assert.ok((await call(g, 'propose_action', { kind: 'unassign_shift', reason: 'x', targets: [{ phone: '0500000002' }] })).result.isError, 'instance_id required');
+  const row = (await pending(g)).at(-1)!;
+  assert.equal((await listAssignments(g, { employeePhone: '972500000002' })).length, 2, 'nothing until a manager taps');
+  assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).cardNote, /Выполнено/);
+  assert.deepEqual((await listAssignments(g, { employeePhone: '972500000002' })).map((a) => a.instanceId), ['i1']);
+});

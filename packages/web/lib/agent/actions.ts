@@ -19,7 +19,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -35,6 +35,7 @@ const TITLE: Record<AgentKind, string> = {
   create_template: '🗓 Создать постоянный график',
   assign_template: '🗓 Поставить в постоянный график',
   unassign_template: '🗓 Снять с постоянного графика',
+  unassign_shift: '➖ Снять со смены',
   set_language: '🌐 Сменить язык работника',
   change_sms_template: '✏️ Изменить шаблон SMS-приглашения',
 };
@@ -76,6 +77,10 @@ async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftIn
   if (!shift || shift.status === 'cancelled') return `${worker.name}: смена не найдена или отменена`;
   const mine = await listAssignments(gw, { employeePhone: worker.phone });
   const assigned = mine.some((a) => a.instanceId === shift.id);
+  if (kind === 'unassign_shift') {
+    if (!assigned) return `${worker.name}: не назначен(а) на эту смену`;
+    return { worker, shift, line: `${who} ✕ ${iso(shiftLine(shift))}` };
+  }
   if (kind === 'remind_confirm') {
     if (!assigned) return `${worker.name}: не назначен(а) на эту смену`;
     return { worker, shift, line: `${who} — ${iso(shiftLine(shift))}` };
@@ -116,7 +121,7 @@ export async function proposeAction(
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
   if (input.targets.length > MAX_TARGETS || (!input.targets.length && !NO_TARGETS.includes(kind))) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
-  if (['remind_confirm', 'assign_shift', 'reassign_shift'].includes(kind) && input.targets.some((t) => !t.instanceId)) return { ok: false, error: 'instance_id is required for every target of this kind' };
+  if (['remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift'].includes(kind) && input.targets.some((t) => !t.instanceId)) return { ok: false, error: 'instance_id is required for every target of this kind' };
   let header = '';
   let payload = '';
   if (kind === 'create_template') {
@@ -258,6 +263,9 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     } else if (kind === 'unassign_template') {
       const u = await unassignFromTemplate(gw, templateId, c.worker.phone, today);
       done.push(`${name} снят(а) с постоянного графика; убрано будущих смен: ${u.removed}${u.keptConfirmed.length ? ` (подтверждённые оставлены: ${u.keptConfirmed.join(', ')} — снимите вручную, если нужно)` : ''}`);
+    } else if (kind === 'unassign_shift') {
+      await removeAssignment(gw, c.shift!.id, c.worker.phone);
+      done.push(`${name} снят(а) со смены ${shiftLine(c.shift!)} (работник не уведомлён)`);
     } else if (kind === 'reassign_shift') {
       for (const o of c.off ?? []) await removeAssignment(gw, o.id, c.worker.phone);
       await assignManual(gw, c.shift!.id, c.worker.phone, `hermes/${by}`);
