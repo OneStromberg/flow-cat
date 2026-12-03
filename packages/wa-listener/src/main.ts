@@ -7,6 +7,7 @@ import { keep, acceptUpsert, senderOf, type Person, type Group } from './filter.
 import { Batcher, type Item } from './batch.ts';
 import { syncState, type StateBody } from './sync.ts';
 import { Outbox, CheckQueue } from './sender.ts';
+import { quietSessionLogs } from './quiet.ts';
 import { postBatch } from './hermes.ts';
 import { describeImage, transcribeVoice } from './media.ts';
 
@@ -15,6 +16,7 @@ import { describeImage, transcribeVoice } from './media.ts';
  * keeps no message store, and sends only one thing: messages from FlowCat's outbox that a manager approved with ✅
  * while Roma had sending on (see sendApproved — the only send call in this package).
  */
+quietSessionLogs(console);
 const env = (k: string) => { const v = process.env[k]?.trim(); if (!v) throw new Error(`missing env ${k}`); return v; };
 const FLOWCAT = `${env('FLOWCAT_URL')}/api/agent/wa/state`;
 const SECRET = env('WA_LISTENER_SECRET');
@@ -38,7 +40,14 @@ let sock: ReturnType<typeof makeWASocket> | null = null;
 
 const hhmm = (tsSec: number) => new Date(tsSec * 1000).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 
-async function report(matched?: Record<string, boolean>) {
+/** One report at a time: two at once would send the same results twice and the group would hear it twice. */
+let reporting = Promise.resolve();
+function report(matched?: Record<string, boolean>): Promise<void> {
+  reporting = reporting.then(() => reportNow(matched)).catch((e) => console.error('report failed:', (e as Error).message));
+  return reporting;
+}
+
+async function reportNow(matched?: Record<string, boolean>) {
   if (state === 'connected') await refreshGroups();
   const sent = outbox.results();
   const r = await syncState(fetch, FLOWCAT, SECRET, {
@@ -52,7 +61,7 @@ async function report(matched?: Record<string, boolean>) {
   sendOn = r.sendOn;
   if (!sendOn) outbox.cancel();
   outbox.take(r.outbox);
-  if (r.outbox.length) void sendApproved();
+  if (outbox.size) void sendApproved(); // also retries what waited for a reconnect
 }
 
 /** The only send path: approved outbox items, text only, one at a time with a pause (Outbox.drain). */

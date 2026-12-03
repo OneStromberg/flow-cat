@@ -113,3 +113,26 @@ test('heartbeat says whether sending is on; stale messages are reported; a messa
   await setWaSend(g, false, 'Рома');
   assert.equal((await handleWaState(g, { state: 'connected' }, async () => {})).send_on, false);
 });
+
+test('a settle that fails partway still tells the group what was settled, and the retry reports the rest', async () => {
+  const { setWaSend, queueWa } = await import('@scourage/worklog-core');
+  const g = gw();
+  await setWaSend(g, true, 'Рома');
+  const a = await queueWa(g, { phone: '0500000001', text: 'A', cardId: 'c1' });
+  const b = await queueWa(g, { phone: '0500000003', text: 'B', cardId: 'c1' });
+  assert.ok(a.ok && b.ok);
+  let writes = 0;
+  const flaky = { ...g, updateRow: async (tab: string, n: number, row: string[]) => {
+    if (tab === 'WaOutbox' && ++writes === 2) throw new Error('firestore down');
+    return g.updateRow(tab, n, row);
+  } };
+  const posts: string[] = [];
+  const post = async (t: string) => { posts.push(t); };
+  const sent = { [a.id]: 'ok', [b.id]: 'not_on_whatsapp' };
+  await assert.rejects(handleWaState(flaky, { state: 'disconnected', sent }, post));
+  assert.equal(posts.length, 1);
+  assert.match(posts[0], /отправлен: .*Анна/);
+  await handleWaState(flaky, { state: 'disconnected', sent }, post);
+  assert.equal(posts.length, 2);
+  assert.match(posts[1], /не ушёл .*Вера/);
+});

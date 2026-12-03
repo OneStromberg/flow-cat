@@ -18,6 +18,13 @@ const EXPIRE_MS = 30 * 60_000;
 /** Handed to the listener but no result came back → we can't know if it went out. */
 const UNKNOWN_MS = 10 * 60_000;
 export interface WaSettled { id: string; phone: string; cardId: string; ok: boolean; error: string }
+/** A write failed partway: `settled` holds the rows already settled, so the caller can still report them. */
+export class WaSettleError extends Error {
+  constructor(cause: unknown, readonly settled: WaSettled[]) { super((cause as Error)?.message ?? String(cause)); }
+}
+const keepSettled = async (settled: WaSettled[], work: () => Promise<void>) => {
+  try { await work(); } catch (e) { throw new WaSettleError(e, settled); }
+};
 
 export async function getWaSend(gw: SheetsGateway): Promise<{ on: boolean; by: string; at: string }> {
   const o = rowsToObjects(await gw.readTab(SEND_TAB))[0] ?? {};
@@ -66,7 +73,7 @@ export async function claimWa(gw: SheetsGateway, nowMs = Date.now(), limit = 5):
   const today = todayISO(TZ, new Date(nowMs));
   const fresh: Array<{ i: number; o: Row }> = [];
   let handedToday = 0;
-  for (let i = 1; i < raw.length; i++) {
+  await keepSettled(settled, async () => { for (let i = 1; i < raw.length; i++) {
     const o = asRow(raw[i]);
     if (o.handed_at && todayISO(TZ, new Date(o.handed_at)) === today) handedToday++;
     const stale = o.status === 'pending' && nowMs - Date.parse(o.created_at) > EXPIRE_MS ? 'expired'
@@ -75,7 +82,7 @@ export async function claimWa(gw: SheetsGateway, nowMs = Date.now(), limit = 5):
       await gw.updateRow(OUT_TAB, i + 1, toCells({ ...o, text: '', status: 'failed', error: stale, done_at: now }));
       settled.push({ id: o.id, phone: o.phone, cardId: o.card_id, ok: false, error: stale });
     } else if (o.status === 'pending' && o.text) fresh.push({ i, o });
-  }
+  } });
   if (!(await getWaSend(gw)).on) return { items: [], settled };
   const take = fresh.sort((a, b) => a.o.created_at.localeCompare(b.o.created_at)).slice(0, Math.max(0, Math.min(limit, WA_DAILY_CAP - handedToday)));
   for (const { i, o } of take) await gw.updateRow(OUT_TAB, i + 1, toCells({ ...o, status: 'sending', handed_at: now }));
@@ -86,7 +93,7 @@ export async function claimWa(gw: SheetsGateway, nowMs = Date.now(), limit = 5):
 export async function settleWa(gw: SheetsGateway, results: Record<string, string>, nowMs = Date.now()): Promise<WaSettled[]> {
   const raw = await gw.readTab(OUT_TAB);
   const out: WaSettled[] = [];
-  for (let i = 1; i < raw.length; i++) {
+  await keepSettled(out, async () => { for (let i = 1; i < raw.length; i++) {
     const o = asRow(raw[i]);
     const r = results[o.id];
     if (r === undefined || (o.status !== 'pending' && o.status !== 'sending')) continue;
@@ -94,7 +101,7 @@ export async function settleWa(gw: SheetsGateway, results: Record<string, string
     const error = ok ? '' : String(r).slice(0, 200);
     await gw.updateRow(OUT_TAB, i + 1, toCells({ ...o, text: '', status: ok ? 'sent' : 'failed', error, done_at: new Date(nowMs).toISOString() }));
     out.push({ id: o.id, phone: o.phone, cardId: o.card_id, ok, error });
-  }
+  } });
   return out;
 }
 

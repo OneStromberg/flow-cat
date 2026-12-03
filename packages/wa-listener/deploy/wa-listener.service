@@ -1,5 +1,5 @@
 [Unit]
-Description=FlowCat WhatsApp listener (read-only, Roma's number) -> Hermes
+Description=FlowCat WhatsApp listener (Roma's number): picked chats -> Hermes; sends only manager-approved messages
 After=network-online.target hermes-gateway-7944f2ae.service
 Wants=network-online.target
 

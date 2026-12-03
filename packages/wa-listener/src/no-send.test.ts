@@ -10,14 +10,19 @@ const sources = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith(
 test('send only from the approved outbox: one sendMessage call, in sendApproved, nothing else that writes to WhatsApp', () => {
   assert.ok(sources.length >= 6);
   for (const [f, src] of sources) {
-    for (const bad of ['sendPresenceUpdate', 'readMessages', 'sendReceipt', 'chatModify', 'presenceSubscribe', 'relayMessage', 'updateProfile', 'groupCreate', 'groupParticipantsUpdate']) {
+    for (const bad of ['sendPresenceUpdate', 'readMessages', 'sendReceipt', 'chatModify', 'presenceSubscribe', 'relayMessage', 'updateProfile', 'groupCreate', 'groupParticipantsUpdate',
+      'sendNode', 'sendMessageAck', 'sendRawMessage', '.ws.', 'query(', "['send", '["send', 'sendMessage?.', 'sendMessage.call', 'sendMessage.apply', 'sendMessage.bind']) {
       assert.ok(!src.includes(bad), `${f} uses ${bad}`);
     }
-    const n = (src.match(/sendMessage\(/g) ?? []).length;
-    assert.equal(n, f === 'main.ts' ? 1 : 0, `${f}: sendMessage( calls`);
+    // Any mention counts (aliases like `const s = sock.sendMessage` too), not only direct calls.
+    const n = (src.match(/sendMessage/g) ?? []).length;
+    assert.equal(n, f === 'main.ts' ? 1 : 0, `${f}: mentions of sendMessage`);
   }
   const main = sources.find(([f]) => f === 'main.ts')![1];
-  const fn = main.slice(main.indexOf('async function sendApproved'), main.indexOf('/** Is one number'));
+  const start = main.indexOf('async function sendApproved');
+  const end = main.indexOf('\n}\n', start);
+  assert.ok(start >= 0 && end > start, 'sendApproved found');
+  const fn = main.slice(start, end);
   assert.ok(fn.includes('sock.sendMessage(jid, { text: body })'), 'sendMessage lives in sendApproved, text only');
 });
 

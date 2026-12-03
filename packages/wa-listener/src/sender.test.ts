@@ -33,11 +33,41 @@ test('the same id is never sent twice, even if FlowCat hands it out again', asyn
   assert.equal(n, 1);
 });
 
-test('not on WhatsApp and send errors are reported, nothing thrown', async () => {
+test('not on WhatsApp → failed; a send that throws may still have gone out → unknown; lookup errors → failed', async () => {
   const o = new Outbox();
-  o.take([{ id: 'x', phone: '972500000009', text: 'X' }, { id: 'y', phone: '972500000001', text: 'Y' }]);
-  await o.drain(async () => { throw new Error('boom'); }, async (p) => (p.endsWith('9') ? null : p), noSleep().sleep);
-  assert.deepEqual(o.results(), { x: 'not_on_whatsapp', y: 'boom' });
+  o.take([{ id: 'x', phone: '972500000009', text: 'X' }, { id: 'y', phone: '972500000001', text: 'Y' }, { id: 'z', phone: '972500000008', text: 'Z' }]);
+  await o.drain(async () => { throw new Error('timed out'); }, async (p) => {
+    if (p.endsWith('8')) throw new Error('lookup failed');
+    return p.endsWith('9') ? null : p;
+  }, noSleep().sleep);
+  assert.deepEqual(o.results(), { x: 'not_on_whatsapp', y: 'unknown', z: 'lookup failed' });
+});
+
+test('WhatsApp not connected: the message waits for the reconnect, and gives up after 8 minutes', async () => {
+  let t = 1_000_000;
+  const now = () => t;
+  const o = new Outbox();
+  o.take([{ id: 'a', phone: '972500000001', text: 'A' }, { id: 'b', phone: '972500000002', text: 'B' }], t);
+  let up = false;
+  const sent: string[] = [];
+  const send = async (_j: string, text: string) => { if (!up) throw new Error('not_connected'); sent.push(text); };
+  const exists = async (p: string) => { if (!up) throw new Error('not_connected'); return p; };
+  await o.drain(send, exists, noSleep().sleep, Math.random, () => true, now);
+  assert.deepEqual(o.results(), {}, 'nothing reported while offline');
+  up = true; t += 60_000;
+  await o.drain(send, exists, noSleep().sleep, Math.random, () => true, now);
+  assert.deepEqual(sent, ['A', 'B']);
+  assert.deepEqual(o.results(), { a: 'ok', b: 'ok' });
+
+  o.take([{ id: 'c', phone: '972500000003', text: 'C' }], t);
+  up = false;
+  await o.drain(send, exists, noSleep().sleep, Math.random, () => true, now);
+  t += 8 * 60_000 + 1;
+  await o.drain(send, exists, noSleep().sleep, Math.random, () => true, now);
+  assert.equal(o.results().c, 'not_connected');
+  up = true;
+  await o.drain(send, exists, noSleep().sleep, Math.random, () => true, now);
+  assert.deepEqual(sent, ['A', 'B'], 'given up → never sent later');
 });
 
 test('CheckQueue hands out one number per 3 minutes, no repeats within a day', () => {
