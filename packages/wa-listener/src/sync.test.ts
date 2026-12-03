@@ -38,8 +38,9 @@ test('sync takes picked groups and sends the group list', async () => {
 });
 
 test('sync passes on approved messages and numbers to look up, dropping malformed ones', async () => {
-  const f = (async () => new Response(JSON.stringify({ listen: [], outbox: [{ id: 'a', phone: '972500000001', text: 'Hi' }, { id: 1 }], check: ['972500000002', 3] }))) as unknown as typeof fetch;
+  const f = (async () => new Response(JSON.stringify({ listen: [], outbox: [{ id: 'a', phone: '972500000001', text: 'Hi' }, { id: 1 }], check: ['972500000002', 3], send_on: true }))) as unknown as typeof fetch;
   const r = await syncState(f, 'u', 's', { state: 'connected', sent: { z: 'ok' } }, prev);
   assert.deepEqual(r.outbox, [{ id: 'a', phone: '972500000001', text: 'Hi' }]);
   assert.deepEqual(r.check, ['972500000002']);
+  assert.equal(r.sendOn, true);
 });

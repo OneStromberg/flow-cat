@@ -1,5 +1,5 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
-import { saveWaStatus, getWaStatus, setWaMatched, listWaListen, listWaGroups, waAlertDue, pendingWa, settleWa, waChecksDue, listWorkers, toE164, type WaGroupRef } from '@scourage/worklog-core';
+import { saveWaStatus, getWaStatus, setWaMatched, listWaListen, listWaGroups, waAlertDue, claimWa, settleWa, waChecksDue, getWaSend, listWorkers, toE164, type WaGroupRef } from '@scourage/worklog-core';
 import { tellManagers, iso } from './tell-managers';
 
 /** The WhatsApp listener (Hermes VM) reports here every minute and gets back whom to listen to. */
@@ -32,21 +32,27 @@ const toGroup = (gw: SheetsGateway) => async (text: string) => {
 
 export async function handleWaState(gw: SheetsGateway, body: WaStateBody, post: (text: string) => Promise<void> = toGroup(gw)): Promise<{
   listen: Array<{ phone: string; name: string; role: string; note: string }>; groups: Array<{ jid: string; name: string; note: string }>;
-  outbox: Array<{ id: string; phone: string; text: string }>; check: string[];
+  outbox: Array<{ id: string; phone: string; text: string }>; check: string[]; send_on: boolean;
 }> {
   await saveWaStatus(gw, { state: body.state, qr: body.state === 'qr' ? body.qr ?? '' : '', updatedAt: new Date().toISOString(), ...(body.groups ? { groups: body.groups } : {}) });
   if (body.matched && Object.keys(body.matched).length) await setWaMatched(gw, body.matched);
   if (body.sent) await reportSent(gw, await settleWa(gw, body.sent), post);
   const live = body.state === 'connected';
+  const claim = live ? await claimWa(gw) : { items: [], settled: [] };
+  await reportSent(gw, claim.settled, post);
   return {
     listen: (await listWaListen(gw)).map(({ phone, name, role, note }) => ({ phone, name, role, note })),
     groups: (await listWaGroups(gw)).map(({ jid, name, note }) => ({ jid, name, note })),
-    outbox: live ? await pendingWa(gw, 5) : [],
+    outbox: claim.items,
     check: live ? await waChecksDue(gw, Date.now(), 20) : [],
+    send_on: (await getWaSend(gw)).on,
   };
 }
 
-const WHY: Record<string, string> = { not_on_whatsapp: 'нет WhatsApp', not_connected: 'WhatsApp не подключён' };
+const WHY: Record<string, string> = {
+  not_on_whatsapp: 'нет WhatsApp', not_connected: 'WhatsApp не подключён', expired: 'не отправлено вовремя — WhatsApp был недоступен или отправка выключена',
+  off: 'отправка выключена',
+};
 
 async function reportSent(gw: SheetsGateway, done: Array<{ phone: string; ok: boolean; error: string }>, post: (text: string) => Promise<void>) {
   if (!done.length) return;
@@ -54,7 +60,11 @@ async function reportSent(gw: SheetsGateway, done: Array<{ phone: string; ok: bo
   const who = (p: string) => iso(names.get(p) || toE164(p));
   const ok = done.filter((d) => d.ok).map((d) => who(d.phone));
   const lines = ok.length ? [`✓ WhatsApp отправлен: ${ok.join(', ')}`] : [];
-  for (const d of done.filter((x) => !x.ok)) lines.push(`✉️ WhatsApp не ушёл ${who(d.phone)} (${WHY[d.error] ?? d.error}) — позвоните ${toE164(d.phone)}`);
+  for (const d of done.filter((x) => !x.ok)) {
+    lines.push(d.error === 'unknown'
+      ? `❓ Неизвестно, ушёл ли WhatsApp ${who(d.phone)} — уточните у работника: ${toE164(d.phone)}`
+      : `✉️ WhatsApp не ушёл ${who(d.phone)} (${WHY[d.error] ?? `ошибка: ${d.error}`}) — позвоните ${toE164(d.phone)}`);
+  }
   try { await post(lines.join('\n')); } catch (e) { console.error('wa send report failed:', (e as Error).message); }
 }
 

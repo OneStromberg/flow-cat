@@ -212,8 +212,10 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   if (a.status !== 'pending') return { popup: `Уже решено: ${a.status === 'done' ? 'выполнено' : 'отклонено'}`, cardNote: '' };
   if (!(await gw.tryClaim(`agent|${id}`, 10 * 60_000))) return { popup: 'Уже выполняется', cardNote: '' };
 
+  // A WhatsApp text lives on only in the outbox until sent — not in the card row.
+  const kept = a.kind === 'whatsapp_message' ? { payload: '' } : {};
   const save = (status: string, result: string) =>
-    gw.updateRow(TAB, i + 2, COLS.map((k) => ({ ...a, status, decided_by: by, decided_at: new Date().toISOString(), result } as Record<string, string>)[k] ?? ''));
+    gw.updateRow(TAB, i + 2, COLS.map((k) => ({ ...a, ...kept, status, decided_by: by, decided_at: new Date().toISOString(), result } as Record<string, string>)[k] ?? ''));
   const admins = (await listWorkers(gw)).filter((w) => w.admin);
   const say = (text: string) => tellManagers(gw, admins, () => text);
 

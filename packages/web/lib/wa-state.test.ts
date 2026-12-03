@@ -97,3 +97,19 @@ test('parse keeps sent results, bounded', () => {
   assert.equal(p.sent!.id0, 'ok');
   assert.equal(p.sent!.id1.length, 200);
 });
+
+test('heartbeat says whether sending is on; stale messages are reported; a message is handed out only once', async () => {
+  const { setWaSend, queueWa } = await import('@scourage/worklog-core');
+  const g = gw();
+  await setWaSend(g, true, 'Рома');
+  await queueWa(g, { phone: '0500000001', text: 'old', cardId: 'c' }, Date.now() - 31 * 60_000);
+  await queueWa(g, { phone: '0500000003', text: 'new', cardId: 'c' });
+  const posts: string[] = [];
+  const r = await handleWaState(g, { state: 'connected' }, async (t) => { posts.push(t); });
+  assert.equal(r.send_on, true);
+  assert.deepEqual(r.outbox.map((o) => o.text), ['new']);
+  assert.match(posts.join(), /не ушёл .*Анна.*не отправлено вовремя/s);
+  assert.deepEqual((await handleWaState(g, { state: 'connected' }, async () => {})).outbox, []);
+  await setWaSend(g, false, 'Рома');
+  assert.equal((await handleWaState(g, { state: 'connected' }, async () => {})).send_on, false);
+});

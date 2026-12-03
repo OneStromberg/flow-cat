@@ -10,6 +10,7 @@ export class Outbox {
   private done = new Set<string>();
   private pending: Record<string, string> = {};
   private busy = false;
+  private lastSentAt: number | null = null;
 
   take(items: OutItem[]): void {
     for (const it of items) {
@@ -18,25 +19,40 @@ export class Outbox {
     }
   }
 
-  /** exists → the chat jid for this phone, or null when the number isn't on WhatsApp. */
+  /** Roma turned sending off: nothing queued goes out; each is reported 'off'. */
+  cancel(): void {
+    for (const it of this.queue) { this.done.add(it.id); this.pending[it.id] = 'off'; }
+    this.queue = [];
+  }
+
+  /**
+   * exists → the chat jid for this phone, or null when the number isn't on WhatsApp. allowed() is asked before each
+   * send (switch still on). The 10–20 s pause is kept from the last send, even one from an earlier drain.
+   */
   async drain(
     send: (jid: string, text: string) => Promise<void>,
     exists: (phone: string) => Promise<string | null>,
     sleep: (ms: number) => Promise<void>,
     rand: () => number = Math.random,
+    allowed: () => boolean = () => true,
+    now: () => number = Date.now,
   ): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
-      let first = true;
       while (this.queue.length) {
+        if (!allowed()) { this.cancel(); break; }
         const it = this.queue.shift()!;
         this.done.add(it.id);
         try {
           const jid = await exists(it.phone);
           if (!jid) { this.pending[it.id] = 'not_on_whatsapp'; continue; }
-          if (!first) await sleep(10_000 + Math.round(rand() * 10_000));
-          first = false;
+          if (this.lastSentAt !== null) {
+            const wait = 10_000 + Math.round(rand() * 10_000) - (now() - this.lastSentAt);
+            if (wait > 0) await sleep(wait);
+          }
+          if (!allowed()) { this.pending[it.id] = 'off'; this.cancel(); break; }
+          this.lastSentAt = now();
           await send(jid, it.text);
           this.pending[it.id] = 'ok';
         } catch (e) {

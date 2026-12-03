@@ -12,7 +12,12 @@ const TZ = 'Asia/Jerusalem';
 export const WA_DAILY_CAP = 20;
 const SEND_TAB = 'WaSend';
 const OUT_TAB = 'WaOutbox';
-const OUT_COLS = ['id', 'phone', 'text', 'status', 'error', 'card_id', 'created_at', 'done_at'];
+const OUT_COLS = ['id', 'phone', 'text', 'status', 'error', 'card_id', 'created_at', 'done_at', 'handed_at'];
+/** Approved but not handed to the listener in time (listener down, sending off) → not sent at all. */
+const EXPIRE_MS = 30 * 60_000;
+/** Handed to the listener but no result came back → we can't know if it went out. */
+const UNKNOWN_MS = 10 * 60_000;
+export interface WaSettled { id: string; phone: string; cardId: string; ok: boolean; error: string }
 
 export async function getWaSend(gw: SheetsGateway): Promise<{ on: boolean; by: string; at: string }> {
   const o = rowsToObjects(await gw.readTab(SEND_TAB))[0] ?? {};
@@ -39,34 +44,56 @@ export async function queueWa(
   const used = (await outbox(gw)).filter((o) => o.status !== 'failed' && o.created_at && todayISO(TZ, new Date(o.created_at)) === today).length;
   if (used >= WA_DAILY_CAP) return { ok: false, reason: 'cap' };
   const raw = await gw.readTab(OUT_TAB);
-  if (!raw.length) await gw.writeHeaderRow(OUT_TAB, OUT_COLS);
+  if (!raw.length || raw[0].length < OUT_COLS.length) await gw.writeHeaderRow(OUT_TAB, OUT_COLS);
   const id = randomBytes(6).toString('hex');
-  await gw.appendRow(OUT_TAB, [id, normalizePhone(m.phone), m.text, 'pending', '', m.cardId, new Date(nowMs).toISOString(), '']);
+  await gw.appendRow(OUT_TAB, [id, normalizePhone(m.phone), m.text, 'pending', '', m.cardId, new Date(nowMs).toISOString(), '', '']);
   return { ok: true, id };
 }
 
-/** What the listener should send now; nothing while Roma has sending off. */
-export async function pendingWa(gw: SheetsGateway, limit = 5): Promise<Array<{ id: string; phone: string; text: string }>> {
-  if (!(await getWaSend(gw)).on) return [];
-  return (await outbox(gw)).filter((o) => o.status === 'pending' && o.text)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, limit)
-    .map((o) => ({ id: o.id, phone: o.phone, text: o.text }));
+type Row = Record<(typeof OUT_COLS)[number], string>;
+const asRow = (r: string[]): Row => Object.fromEntries(OUT_COLS.map((k, i) => [k, r[i] ?? ''])) as Row;
+const toCells = (o: Row) => OUT_COLS.map((k) => o[k]);
+
+/**
+ * Hands the listener what to send now and marks it 'sending', so it is never handed out twice (a listener
+ * restart can't resend it). Also settles what went stale: approved > 30 min ago and never handed → 'expired';
+ * handed > 10 min ago with no result → 'unknown'. The daily cap counts hand-outs, the last gate before sending.
+ */
+export async function claimWa(gw: SheetsGateway, nowMs = Date.now(), limit = 5): Promise<{ items: Array<{ id: string; phone: string; text: string }>; settled: WaSettled[] }> {
+  const raw = await gw.readTab(OUT_TAB);
+  const settled: WaSettled[] = [];
+  const now = new Date(nowMs).toISOString();
+  const today = todayISO(TZ, new Date(nowMs));
+  const fresh: Array<{ i: number; o: Row }> = [];
+  let handedToday = 0;
+  for (let i = 1; i < raw.length; i++) {
+    const o = asRow(raw[i]);
+    if (o.handed_at && todayISO(TZ, new Date(o.handed_at)) === today) handedToday++;
+    const stale = o.status === 'pending' && nowMs - Date.parse(o.created_at) > EXPIRE_MS ? 'expired'
+      : o.status === 'sending' && nowMs - Date.parse(o.handed_at) > UNKNOWN_MS ? 'unknown' : '';
+    if (stale) {
+      await gw.updateRow(OUT_TAB, i + 1, toCells({ ...o, text: '', status: 'failed', error: stale, done_at: now }));
+      settled.push({ id: o.id, phone: o.phone, cardId: o.card_id, ok: false, error: stale });
+    } else if (o.status === 'pending' && o.text) fresh.push({ i, o });
+  }
+  if (!(await getWaSend(gw)).on) return { items: [], settled };
+  const take = fresh.sort((a, b) => a.o.created_at.localeCompare(b.o.created_at)).slice(0, Math.max(0, Math.min(limit, WA_DAILY_CAP - handedToday)));
+  for (const { i, o } of take) await gw.updateRow(OUT_TAB, i + 1, toCells({ ...o, status: 'sending', handed_at: now }));
+  return { items: take.map(({ o }) => ({ id: o.id, phone: o.phone, text: o.text })), settled };
 }
 
 /** Listener results: 'ok' → sent, anything else → failed with that reason. Text is blanked; settled ids are ignored. */
-export async function settleWa(
-  gw: SheetsGateway, results: Record<string, string>, nowMs = Date.now(),
-): Promise<Array<{ id: string; phone: string; cardId: string; ok: boolean; error: string }>> {
+export async function settleWa(gw: SheetsGateway, results: Record<string, string>, nowMs = Date.now()): Promise<WaSettled[]> {
   const raw = await gw.readTab(OUT_TAB);
-  const out = [];
+  const out: WaSettled[] = [];
   for (let i = 1; i < raw.length; i++) {
-    const [id, phone, , status, , cardId, createdAt] = raw[i];
-    const r = results[id];
-    if (r === undefined || status !== 'pending') continue;
+    const o = asRow(raw[i]);
+    const r = results[o.id];
+    if (r === undefined || (o.status !== 'pending' && o.status !== 'sending')) continue;
     const ok = r === 'ok';
     const error = ok ? '' : String(r).slice(0, 200);
-    await gw.updateRow(OUT_TAB, i + 1, [id, phone, '', ok ? 'sent' : 'failed', error, cardId, createdAt, new Date(nowMs).toISOString()]);
-    out.push({ id, phone, cardId, ok, error });
+    await gw.updateRow(OUT_TAB, i + 1, toCells({ ...o, text: '', status: ok ? 'sent' : 'failed', error, done_at: new Date(nowMs).toISOString() }));
+    out.push({ id: o.id, phone: o.phone, cardId: o.card_id, ok, error });
   }
   return out;
 }

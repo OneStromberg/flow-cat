@@ -294,6 +294,7 @@ test('whatsapp_message: shows text and Roma; skips people without WhatsApp; ✅ 
   assert.match((await pending(g)).find((o) => o.id === id2)!.result, /очеред/);
   const ob = rowsToObjects(await g.readTab('WaOutbox'));
   assert.deepEqual(ob.map((o) => [o.phone, o.text, o.status]), [['972500000001', 'Привет из FlowCat', 'pending']]);
+  assert.ok((await pending(g)).filter((o) => o.kind === 'whatsapp_message').every((o) => !o.payload.includes('Привет')), 'text not kept in decided cards');
 });
 
 test('worker info says who is on WhatsApp and lists it as a channel', async () => {

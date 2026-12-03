@@ -50,3 +50,30 @@ test('CheckQueue hands out one number per 3 minutes, no repeats within a day', (
   assert.equal(q.next(t + 180_000), '2');
   assert.equal(q.next(t + 400_000), null);
 });
+
+test('sending turned off: queued messages are dropped (reported "off"), a running drain stops before the next send', async () => {
+  const o = new Outbox();
+  o.take([{ id: 'a', phone: '1', text: 'A' }, { id: 'b', phone: '2', text: 'B' }, { id: 'c', phone: '3', text: 'C' }]);
+  let on = true;
+  const sent: string[] = [];
+  await o.drain(async (_j, t) => { sent.push(t); on = false; }, async (p) => p, noSleep().sleep, Math.random, () => on);
+  assert.deepEqual(sent, ['A']);
+  assert.deepEqual(o.results(), { a: 'ok', b: 'off', c: 'off' });
+  const o2 = new Outbox();
+  o2.take([{ id: 'x', phone: '1', text: 'X' }]);
+  o2.cancel();
+  assert.deepEqual(o2.results(), { x: 'off' });
+});
+
+test('the pause holds across drains: a send right after the previous drain still waits', async () => {
+  const o = new Outbox();
+  let t = 0;
+  const waits: number[] = [];
+  const sleep = async (ms: number) => { waits.push(ms); t += ms; };
+  o.take([{ id: 'a', phone: '1', text: 'A' }]);
+  await o.drain(async () => {}, async (p) => p, sleep, () => 0, () => true, () => t);
+  t += 2_000;
+  o.take([{ id: 'b', phone: '2', text: 'B' }]);
+  await o.drain(async () => {}, async (p) => p, sleep, () => 0, () => true, () => t);
+  assert.deepEqual(waits, [8_000]);
+});

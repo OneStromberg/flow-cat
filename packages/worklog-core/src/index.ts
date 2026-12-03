@@ -36,4 +36,4 @@ export { normalizeRequestedDates, dateRanges, createCallDayOff, shiftsOnDates, d
 export { setShiftConfirmation, touchLastSeen, inviteToApp, loadReadiness, buildReadiness, type Readiness, type ReadyStatus } from './data/readiness.ts';
 export { smsSegments, renderSms, checkSmsTemplate, getSmsTemplates, setSmsTemplate, logSms, smsGate, smsSentToday, DEFAULT_SMS_TEMPLATES, SMS_DAILY_CAP, SMS_PRICE_USD, type SmsLang, type SmsStatus } from './data/sms.ts';
 export { setWaListen, listWaListen, setWaMatched, addListenedPerson, setWaNote, getWaStatus, saveWaStatus, waAlertDue, setWaGroup, listWaGroups, removeWaGroup, type WaListened, type WaStatus, type WaGroup, type WaGroupRef } from './data/whatsapp.ts';
-export { getWaSend, setWaSend, queueWa, pendingWa, settleWa, waChecksDue, WA_DAILY_CAP } from './data/wa-outbox.ts';
+export { getWaSend, setWaSend, queueWa, claimWa, settleWa, waChecksDue, WA_DAILY_CAP, type WaSettled } from './data/wa-outbox.ts';

@@ -32,6 +32,7 @@ let groups: Group[] = []; // Roma's groups, id + name only, for the admin picker
 let groupsAt = 0;
 const batcher = new Batcher();
 const outbox = new Outbox();
+let sendOn = false; // Roma's switch, as of the last good heartbeat
 const checks = new CheckQueue();
 let sock: ReturnType<typeof makeWASocket> | null = null;
 
@@ -48,6 +49,8 @@ async function report(matched?: Record<string, boolean>) {
   if (!r.ok) return;
   outbox.ack(Object.keys(sent));
   checks.add(r.check);
+  sendOn = r.sendOn;
+  if (!sendOn) outbox.cancel();
   outbox.take(r.outbox);
   if (r.outbox.length) void sendApproved();
 }
@@ -65,6 +68,8 @@ async function sendApproved() {
       return r?.exists ? r.jid : null;
     },
     (ms) => new Promise((res) => setTimeout(res, ms)),
+    Math.random,
+    () => sendOn,
   );
   console.log('whatsapp outbox drained');
 }
