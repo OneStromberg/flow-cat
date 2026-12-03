@@ -245,3 +245,14 @@ test('unassign_shift: only people on that shift; ✅ removes them from that one 
   assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).cardNote, /Выполнено/);
   assert.deepEqual((await listAssignments(g, { employeePhone: '972500000002' })).map((a) => a.instanceId), ['i1']);
 });
+
+test('message_worker: card shows the exact text; ✅ tries push/Telegram and says who must be called', async () => {
+  const g = gw();
+  assert.ok((await call(g, 'propose_action', { kind: 'message_worker', reason: 'x', targets: [{ phone: '0500000001' }] })).result.isError, 'message required');
+  const r = await call(g, 'propose_action', { kind: 'message_worker', reason: 'Проверка уведомлений', message: 'Тестовое уведомление FlowCat', targets: [{ phone: '0500000001' }] });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const row = (await pending(g)).at(-1)!;
+  assert.ok(row.payload.includes('Тестовое уведомление FlowCat'));
+  const d = await decideAction(g, row.id, true, 'Рома', 'https://x');
+  assert.match(d.cardNote, /не удалось: 1/);
+});

@@ -12,7 +12,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <div className="pb-20">
       <div className="px-4 pt-3">
-        <NotificationsOptin lang={lang} />
+        <NotificationsOptin lang={lang} showTest />
       </div>
       {children}
       <AdminNav role={role} />

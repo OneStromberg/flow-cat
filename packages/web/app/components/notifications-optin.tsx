@@ -29,7 +29,8 @@ function capabilitySupported(): boolean {
  * `Notification.requestPermission()`, so the one-shot system permission
  * prompt only fires once the user has already opted in on our copy.
  */
-export function NotificationsOptin({ lang = DEFAULT_LANG }: { lang?: Lang }) {
+/** showTest: the "send test" button is for managers (admin pages) only, never in the worker app. */
+export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false }: { lang?: Lang; showTest?: boolean }) {
   const [supported, setSupported] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission>('default');
   const [subscribed, setSubscribed] = useState(false);
@@ -165,14 +166,14 @@ export function NotificationsOptin({ lang = DEFAULT_LANG }: { lang?: Lang }) {
     return (
       <div className="flex items-center gap-2 text-xs text-gray-600">
         <span>🔔 {t('push.on', lang)}</span>
-        <button
+        {showTest && <button
           type="button"
           onClick={() => void handleSendTest()}
           disabled={testStatus === 'sending'}
           className="rounded-full border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 active:bg-gray-50 disabled:opacity-60"
         >
           {testStatus === 'sent' ? '✓' : testStatus === 'error' ? '!' : t('push.sendTest', lang)}
-        </button>
+        </button>}
         <button
           type="button"
           onClick={() => void handleTurnOff()}

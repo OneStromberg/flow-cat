@@ -19,7 +19,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -37,6 +37,7 @@ const TITLE: Record<AgentKind, string> = {
   unassign_template: '🗓 Снять с постоянного графика',
   unassign_shift: '➖ Снять со смены',
   set_language: '🌐 Сменить язык работника',
+  message_worker: '✉️ Сообщение работнику',
   change_sms_template: '✏️ Изменить шаблон SMS-приглашения',
 };
 
@@ -69,6 +70,7 @@ async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftIn
   if (!worker) return `${t.phone}: работник не найден`;
   const who = `${iso(worker.name || worker.phone)} (${toE164(worker.phone)})`;
   if (kind === 'invite_to_app' || kind === 'create_template') return { worker, line: who };
+  if (kind === 'message_worker') return { worker, line: who };
   if (kind === 'set_language') return { worker, line: `${who} — сейчас: ${LANG_RU[worker.lang ?? ''] ?? 'не выбран'}` };
   if (kind === 'assign_template') return { worker, line: who };
   if (kind === 'unassign_template') return onTpl?.has(worker.phone) ? { worker, line: who } : `${worker.name || worker.phone}: не стоит в этом графике`;
@@ -116,7 +118,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string },
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[] } | { ok: false; error: string; skipped?: string[] }> {
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
@@ -141,6 +143,12 @@ export async function proposeAction(
     header = `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''} — ${scheduleLine(tpl.dayTimes)}`;
     payload = JSON.stringify({ templateId: tpl.id });
     if (kind === 'unassign_template') onTpl = await activeOn(gw, tpl.id);
+  }
+  if (kind === 'message_worker') {
+    const m = (input.message ?? '').trim();
+    if (!m || m.length > 500) return { ok: false, error: 'message: 1..500 символов' };
+    header = `Текст: «${m}»`;
+    payload = JSON.stringify({ message: m });
   }
   if (kind === 'set_language') {
     if (!input.lang || !LANG_RU[input.lang]) return { ok: false, error: 'lang: ru, he или en' };
@@ -203,7 +211,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string }; } catch { return {}; } })();
   if (kind === 'change_sms_template') {
     const st = pl.smsTemplate;
     const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
@@ -256,6 +264,10 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
       if (!templateId) { failed.push(`${name}: график не найден`); continue; }
       await addRecurring(gw, templateId, c.worker.phone);
       done.push(`${name} → постоянный график`);
+    } else if (kind === 'message_worker') {
+      const via = pl.message ? await notifyPhone(gw, c.worker, pl.message, { url: '/app' }) : 'none';
+      if (via === 'none') failed.push(`${name}: не дошло (нет уведомлений и Telegram) — позвоните ${toE164(c.worker.phone)}`);
+      else done.push(`✉️ ${name}: доставлено (${via === 'push' ? 'уведомление' : via === 'telegram' ? 'Telegram' : 'уведомление + Telegram'})`);
     } else if (kind === 'set_language') {
       if (!pl.lang || !LANG_RU[pl.lang]) { failed.push(`${name}: язык не указан`); continue; }
       await setWorkerLang(gw, c.worker.phone, pl.lang);
