@@ -43,10 +43,11 @@ async function appUsage(gw: SheetsGateway): Promise<Usage> {
 
 const usageOf = (w: Worker, u: Usage) => {
   const push = u.pushOn.has(w.phone);
-  const tg = !!w.telegramChatId;
+  const ch = [push && 'push', w.telegramChatId && 'telegram', w.waMatched === 'yes' && 'whatsapp'].filter(Boolean);
   return {
     uses_app: !!(w.lastSeen || u.lastIn.has(w.phone) || push), last_check_in: u.lastIn.get(w.phone) ?? '', push_on: push,
-    reachable_by: push && tg ? 'push+telegram' : push ? 'push' : tg ? 'telegram' : 'none',
+    on_whatsapp: w.waMatched === 'yes' ? 'yes' : w.waMatched === 'no' ? 'no' : 'unknown',
+    reachable_by: ch.join('+') || 'none',
   };
 };
 
@@ -101,7 +102,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_workers',
-    description: 'All workers (active only unless all=true): name, phone, places, city, onboarding step, and app usage: uses_app (opened the app, checked in, or has push on), app_last_seen, last_check_in, push_on, telegram_linked, reachable_by (push / telegram / push+telegram / none = FlowCat cannot notify them, a manager must call; invite_to_app fixes that).',
+    description: 'All workers (active only unless all=true): name, phone, places, city, onboarding step, and app usage: uses_app (opened the app, checked in, or has push on), app_last_seen, last_check_in, push_on, telegram_linked, on_whatsapp (yes / no / unknown = not checked yet), reachable_by (any of push, telegram, whatsapp joined by +, e.g. push+telegram+whatsapp; none = no channel, a manager must call; invite_to_app fixes that).',
     inputSchema: { type: 'object', properties: { all: { type: 'boolean' } } },
     run: async (gw, a) => {
       const u = await appUsage(gw);
@@ -192,6 +193,8 @@ export const TOOLS: Tool[] = [
       '- assign_template: puts people (targets) permanently on an existing pattern (template_id from list_templates); their future shifts are generated.',
       '- unassign_template: takes people (targets) off a recurring pattern (template_id from list_templates). On ✅ the pattern stops giving them shifts and their FUTURE shifts from it (from tomorrow) are removed, except ones they already confirmed — those are listed for a manager. Today\'s shift is kept. People not on the pattern are skipped. To move someone to another place: unassign_template from the old pattern, then assign_template to the new one (two cards).',
       '- message_worker: sends your exact text (message, max 500 chars, write it in the worker\'s language) to people (targets) as an app notification and a Telegram message (whichever they have; never SMS). The result says which channel reached each one; those with neither are listed with their phone for a manager to call. Also used to test notifications: e.g. a manager asks for a test push to themselves.',
+      '- whatsapp_message: sends your exact text (message, max 1000 chars, in the worker\'s language, written as Roma would write — it comes from Roma\'s personal WhatsApp, under his name) to people (targets) who are on_whatsapp. Goes out within a minute of ✅, if Roma has sending on; max 20 a day; replies are NOT read (to see replies a manager adds the person on the FlowCat WhatsApp page). '
+        + 'Picking a channel when asked to "write to" someone: check reachable_by — app/telegram → message_worker, whatsapp → whatsapp_message; both → ask the manager which unless they said; none → say so and give the phone to call.',
       '- set_language: sets the language (lang: ru|he|en) of people (targets). It decides the language of their SMS invitation and of FlowCat messages to them (app, Telegram reminders). The worker can still change it in the app. Workers with no language (lang "" in get_worker) get Russian. Propose it when someone clearly reads only Hebrew/English (e.g. writes in it, hebrew level is native).',
       '- change_sms_template: new wording for the SMS invitation (the only SMS FlowCat sends). Give sms_template = {lang: ru|he|en, text}; text MUST contain {link} and may contain {name}; max 500 chars. No targets. The card shows the current and new text with segments and price ($0.2575 per segment; Cyrillic/Hebrew = 70 chars per segment). Short texts are cheaper.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
@@ -211,7 +214,7 @@ export const TOOLS: Tool[] = [
         },
         template_id: { type: 'string' },
         lang: { type: 'string', enum: ['ru', 'he', 'en'], description: 'for set_language' },
-        message: { type: 'string', description: 'for message_worker: exact text the worker gets, max 500 chars' },
+        message: { type: 'string', description: 'for message_worker (max 500 chars) and whatsapp_message (max 1000): exact text the worker gets' },
         sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
         reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
       },

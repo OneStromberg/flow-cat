@@ -1,4 +1,4 @@
-import { unassignFromTemplate, listRecurring, setWorkerLang } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP } from '@scourage/worklog-core';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
 import { deliverInvites, type InvitePerson } from '../sms-invite';
 import { randomBytes } from 'node:crypto';
@@ -19,7 +19,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -38,6 +38,7 @@ const TITLE: Record<AgentKind, string> = {
   unassign_shift: '➖ Снять со смены',
   set_language: '🌐 Сменить язык работника',
   message_worker: '✉️ Сообщение работнику',
+  whatsapp_message: '💬 WhatsApp от Ромы',
   change_sms_template: '✏️ Изменить шаблон SMS-приглашения',
 };
 
@@ -71,6 +72,10 @@ async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftIn
   const who = `${iso(worker.name || worker.phone)} (${toE164(worker.phone)})`;
   if (kind === 'invite_to_app' || kind === 'create_template') return { worker, line: who };
   if (kind === 'message_worker') return { worker, line: who };
+  if (kind === 'whatsapp_message') {
+    if (worker.waMatched === 'no') return `${worker.name || worker.phone}: нет WhatsApp`;
+    return { worker, line: worker.waMatched === 'yes' ? who : `${who} (WhatsApp ещё не проверен)` };
+  }
   if (kind === 'set_language') return { worker, line: `${who} — сейчас: ${LANG_RU[worker.lang ?? ''] ?? 'не выбран'}` };
   if (kind === 'assign_template') return { worker, line: who };
   if (kind === 'unassign_template') return onTpl?.has(worker.phone) ? { worker, line: who } : `${worker.name || worker.phone}: не стоит в этом графике`;
@@ -148,6 +153,12 @@ export async function proposeAction(
     const m = (input.message ?? '').trim();
     if (!m || m.length > 500) return { ok: false, error: 'message_worker needs the field "message" (top level, next to kind): the exact text, 1..500 chars' };
     header = `Текст: «${m}»`;
+    payload = JSON.stringify({ message: m });
+  }
+  if (kind === 'whatsapp_message') {
+    const m = (input.message ?? '').trim();
+    if (!m || m.length > 1000) return { ok: false, error: 'whatsapp_message needs the field "message" (top level, next to kind): the exact text, 1..1000 chars' };
+    header = `Текст: «${m}»\nУйдёт с личного WhatsApp Ромы, от его имени.`;
     payload = JSON.stringify({ message: m });
   }
   if (kind === 'set_language') {
@@ -268,6 +279,10 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
       const via = pl.message ? await notifyPhone(gw, c.worker, pl.message, { url: '/app' }) : 'none';
       if (via === 'none') failed.push(`${name}: не дошло (нет уведомлений и Telegram) — позвоните ${toE164(c.worker.phone)}`);
       else done.push(`✉️ ${name}: доставлено (${via === 'push' ? 'уведомление' : via === 'telegram' ? 'Telegram' : 'уведомление + Telegram'})`);
+    } else if (kind === 'whatsapp_message') {
+      const q = pl.message ? await queueWa(gw, { phone: c.worker.phone, text: pl.message, cardId: id }) : { ok: false as const, reason: 'off' as const };
+      if (q.ok) done.push(`💬 ${name}: в очереди WhatsApp (уйдёт в течение минуты)`);
+      else failed.push(`${name}: ${q.reason === 'cap' ? `лимит ${WA_DAILY_CAP} WhatsApp в день` : 'отправка WhatsApp выключена (FlowCat → WhatsApp)'}`);
     } else if (kind === 'set_language') {
       if (!pl.lang || !LANG_RU[pl.lang]) { failed.push(`${name}: язык не указан`); continue; }
       await setWorkerLang(gw, c.worker.phone, pl.lang);

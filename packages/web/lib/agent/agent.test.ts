@@ -270,3 +270,40 @@ test('create_worker: new person becomes an invited worker (no ID), duplicate pho
   assert.equal(JSON.parse((await call(g, 'create_worker', { name: 'Y', phone: '12' })).result.content[0].text).error, 'invalid_phone');
   assert.equal(JSON.parse((await call(g, 'create_worker', { name: '', phone: '0509999999' })).result.content[0].text).error, 'name_required');
 });
+
+test('whatsapp_message: shows text and Roma; skips people without WhatsApp; ✅ queues only while sending is on', async () => {
+  const { setWaSend } = await import('@scourage/worklog-core');
+  const g = gw();
+  const { updateWorkerCells } = await import('@scourage/worklog-core');
+  await updateWorkerCells(g, '972500000001', { wa_matched: 'yes' });
+  await updateWorkerCells(g, '972500000002', { wa_matched: 'no' });
+  assert.ok((await call(g, 'propose_action', { kind: 'whatsapp_message', reason: 'x', targets: [{ phone: '0500000001' }] })).result.isError, 'message required');
+  const r = await call(g, 'propose_action', { kind: 'whatsapp_message', reason: 'Проверка', message: 'Привет из FlowCat', targets: [{ phone: '0500000001' }, { phone: '0500000002' }] });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const out = JSON.parse(r.result.content[0].text);
+  assert.equal(out.people, 1);
+  assert.match(out.skipped.join(), /нет WhatsApp/);
+  const row = (await pending(g)).at(-1)!;
+  await decideAction(g, row.id, true, 'Рома', 'https://x');
+  assert.match((await pending(g)).find((o) => o.id === row.id)!.result, /выключена/);
+  const r2 = await call(g, 'propose_action', { kind: 'whatsapp_message', reason: 'Проверка', message: 'Привет из FlowCat', targets: [{ phone: '0500000001' }] });
+  assert.ok(!r2.result.isError);
+  await setWaSend(g, true, 'Рома');
+  const id2 = (await pending(g)).at(-1)!.id;
+  await decideAction(g, id2, true, 'Рома', 'https://x');
+  assert.match((await pending(g)).find((o) => o.id === id2)!.result, /очеред/);
+  const ob = rowsToObjects(await g.readTab('WaOutbox'));
+  assert.deepEqual(ob.map((o) => [o.phone, o.text, o.status]), [['972500000001', 'Привет из FlowCat', 'pending']]);
+});
+
+test('worker info says who is on WhatsApp and lists it as a channel', async () => {
+  const g = gw();
+  const { updateWorkerCells } = await import('@scourage/worklog-core');
+  await updateWorkerCells(g, '972500000001', { wa_matched: 'yes' });
+  const w = JSON.parse((await call(g, 'get_worker', { query: 'Анна' })).result.content[0].text);
+  assert.equal(w.on_whatsapp, 'yes');
+  assert.equal(w.reachable_by, 'whatsapp');
+  const b = JSON.parse((await call(g, 'get_worker', { query: 'Борис' })).result.content[0].text);
+  assert.equal(b.on_whatsapp, 'unknown');
+  assert.equal(b.reachable_by, 'none');
+});

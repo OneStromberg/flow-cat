@@ -34,6 +34,8 @@ export interface Worker {
   inviteCode?: string;
   /** Last day (YYYY-MM-DD, company time) the worker opened the app; '' = never seen since tracking began. */
   lastSeen?: string;
+  /** On WhatsApp (checked by the wa-listener): 'yes' | 'no' | '' = not checked yet. */
+  waMatched?: string;
   /** Roma's WhatsApp listener reads this person's 1:1 chat. */
   waListen?: boolean;
   /** Roma's note: what we expect from this person on WhatsApp. */
@@ -81,6 +83,7 @@ export function parseWorker(row: Record<string, string>, master: string[]): Work
       ? (row.onboarding ?? '').trim() : '') as Worker['onboarding'],
     inviteCode: (row.invite_code ?? '').trim().toLowerCase(),
     lastSeen: (row.last_seen ?? '').trim(),
+    waMatched: (row.wa_matched ?? '').trim(),
     waListen: (row.wa_listen ?? '').trim() === 'yes',
     waNote: (row.wa_note ?? '').trim(),
     workCities: (row.work_cities ?? '').split(',').map((s) => s.trim()).filter(Boolean),
