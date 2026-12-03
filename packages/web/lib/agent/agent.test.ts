@@ -179,3 +179,28 @@ test('change_sms_template card text has old, new, segments and price', async () 
   assert.match(h, /Станет: «Новый \{name\} \{link\}»/);
   assert.match(h, /≈ \d+ сегм\. · \$0\.\d+ за SMS/);
 });
+
+test('unassign_template: only people on the pattern; ✅ takes them off and drops their future shifts from it', async () => {
+  const g = gw();
+  await call(g, 'propose_action', { kind: 'create_template', reason: 'x', targets: [{ phone: '0500000001' }],
+    template: { place: 'Azrieli', valid_from: '2026-01-01', schedule: [{ days: [0, 1, 2, 3, 4, 5, 6], start: '07:00', end: '15:00' }] } });
+  await decideAction(g, (await pending(g))[0].id, true, 'Рома', 'https://x');
+  const [t] = await listTemplates(g);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+  const { listInstances } = await import('@scourage/worklog-core');
+  const tplIds = new Set((await listInstances(g, { from: today, to: '9999-12-31' })).filter((i) => i.templateId === t.id && i.date > today).map((i) => i.id));
+  const futureOfAnna = async () => (await listAssignments(g, { employeePhone: '972500000001' })).filter((a) => tplIds.has(a.instanceId)).length;
+  assert.ok((await futureOfAnna()) > 0, 'precondition: Anna has future shifts from the pattern');
+
+  assert.ok((await call(g, 'propose_action', { kind: 'unassign_template', reason: 'x', template_id: 'nope', targets: [{ phone: '0500000001' }] })).result.isError);
+  const r = await call(g, 'propose_action', { kind: 'unassign_template', reason: 'Переводим на Шафдан', template_id: t.id,
+    targets: [{ phone: '0500000001' }, { phone: '0500000002' }] });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.match(r.result.content[0].text, /не стоит в этом графике/);
+  const row = (await pending(g)).at(-1)!;
+  assert.equal(row.kind, 'unassign_template');
+  assert.ok((await futureOfAnna()) > 0, 'nothing until a manager taps');
+  assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).cardNote, /Выполнено/);
+  assert.equal((await listRecurring(g)).find((x) => x.templateId === t.id && x.employeePhone === '972500000001')!.active, false);
+  assert.equal(await futureOfAnna(), 0);
+});

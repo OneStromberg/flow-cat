@@ -371,3 +371,21 @@ test('cancelFutureInstancesForTemplate: unknown/nonexistent template ID cancels 
   const rows = await g.readTab('ShiftInstances');
   assert.equal(rows.find((x) => x[0] === 'i_fut')?.[7], 'scheduled'); // untouched
 });
+
+test('unassignFromTemplate: stops the pattern, drops future unconfirmed shifts, keeps today and confirmed ones', async () => {
+  const { unassignFromTemplate } = await import('./shift-instances.ts');
+  const { setShiftConfirmation } = await import('./readiness.ts');
+  const { listRecurring } = await import('./shift-assignments.ts');
+  const g = seed();
+  await generateInstances(g, '2026-07-01', 21); // Wed 07-01, 07-08, 07-15
+  const inst = await listInstances(g, { from: '2026-07-01', to: '2026-07-31' });
+  const id = (d: string) => inst.find((i) => i.date === d)!.id;
+  await setShiftConfirmation(g, id('2026-07-15'), '15551230000', 'yes');
+  const r = await unassignFromTemplate(g, 'tpl_1', '15551230000', '2026-07-01');
+  assert.deepEqual(r, { removed: 1, keptConfirmed: ['2026-07-15'] });
+  const left = (await listAssignments(g, { employeePhone: '15551230000' })).map((a) => a.instanceId).sort();
+  assert.deepEqual(left, [id('2026-07-01'), id('2026-07-15')].sort());
+  assert.equal((await listRecurring(g, 'tpl_1'))[0].active, false);
+  await generateInstances(g, '2026-07-01', 35);
+  assert.equal((await listAssignments(g, { employeePhone: '15551230000' })).length, 2, 'generator does not put them back');
+});

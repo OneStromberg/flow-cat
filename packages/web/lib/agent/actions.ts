@@ -1,3 +1,4 @@
+import { unassignFromTemplate, listRecurring } from '@scourage/worklog-core';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
 import { deliverInvites, type InvitePerson } from '../sms-invite';
 import { randomBytes } from 'node:crypto';
@@ -18,7 +19,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template', 'change_sms_template'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -33,6 +34,7 @@ const TITLE: Record<AgentKind, string> = {
   reassign_shift: '🔁 Перевести на смену',
   create_template: '🗓 Создать постоянный график',
   assign_template: '🗓 Поставить в постоянный график',
+  unassign_template: '🗓 Снять с постоянного графика',
   change_sms_template: '✏️ Изменить шаблон SMS-приглашения',
 };
 
@@ -60,12 +62,13 @@ const scheduleLine = (dts: DayTime[]) => dts.map((d) => `${DAY_RU[DAY.indexOf(d.
 interface Checked { worker: Worker; shift?: ShiftInstance; off?: ShiftInstance[]; line: string }
 
 /** Is the action still valid for this person right now? Run when proposing and again at tap time. */
-async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftInstance[]): Promise<Checked | string> {
+async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftInstance[], onTpl?: Set<string>): Promise<Checked | string> {
   const worker = await findWorker(gw, t.phone);
   if (!worker) return `${t.phone}: работник не найден`;
   const who = `${iso(worker.name || worker.phone)} (${toE164(worker.phone)})`;
   if (kind === 'invite_to_app' || kind === 'create_template') return { worker, line: who };
   if (kind === 'assign_template') return { worker, line: who };
+  if (kind === 'unassign_template') return onTpl?.has(worker.phone) ? { worker, line: who } : `${worker.name || worker.phone}: не стоит в этом графике`;
 
   const shift = all.find((i) => i.id === t.instanceId);
   if (!shift || shift.status === 'cancelled') return `${worker.name}: смена не найдена или отменена`;
@@ -124,11 +127,13 @@ export async function proposeAction(
     header = `📍 ${iso(t.place)}${t.label ? ` · ${iso(t.label)}` : ''}\n${scheduleLine(dts)}\nс ${t.valid_from}${t.valid_to ? ` по ${t.valid_to}` : ''}${t.headcount && t.headcount > 1 ? ` · ${t.headcount} чел.` : ''}`;
     payload = JSON.stringify({ template: t });
   }
-  if (kind === 'assign_template') {
+  let onTpl: Set<string> | undefined;
+  if (kind === 'assign_template' || kind === 'unassign_template') {
     const tpl = (await listTemplates(gw)).find((x) => x.id === input.templateId && x.active);
     if (!tpl) return { ok: false, error: 'template_id не найден или неактивен' };
     header = `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''} — ${scheduleLine(tpl.dayTimes)}`;
     payload = JSON.stringify({ templateId: tpl.id });
+    if (kind === 'unassign_template') onTpl = await activeOn(gw, tpl.id);
   }
   if (kind === 'change_sms_template') {
     const st = input.smsTemplate;
@@ -148,7 +153,7 @@ export async function proposeAction(
     const key = `${t.phone}|${t.instanceId ?? ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const c = await check(gw, kind, t, all);
+    const c = await check(gw, kind, t, all, onTpl);
     if (typeof c === 'string') skipped.push(c);
     else ok.push({ t: { phone: c.worker.phone, instanceId: t.instanceId }, c });
   }
@@ -218,11 +223,12 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     done0.push(`🗓 График создан: ${t.place} — ${typeof dts === 'string' ? '' : scheduleLine(dts)}`);
   }
   const inst = await allInstances(gw);
+  const onTpl = kind === 'unassign_template' ? await activeOn(gw, templateId) : undefined;
   const links: InvitePerson[] = [];
   const done: string[] = [];
   const failed: string[] = [];
   for (const t of targetsOf(a)) {
-    const c = await check(gw, kind, t, inst);
+    const c = await check(gw, kind, t, inst, onTpl);
     if (typeof c === 'string') { failed.push(c); continue; }
     const name = c.worker.name || c.worker.phone;
     if (kind === 'invite_to_app') {
@@ -238,6 +244,9 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
       if (!templateId) { failed.push(`${name}: график не найден`); continue; }
       await addRecurring(gw, templateId, c.worker.phone);
       done.push(`${name} → постоянный график`);
+    } else if (kind === 'unassign_template') {
+      const u = await unassignFromTemplate(gw, templateId, c.worker.phone, today);
+      done.push(`${name} снят(а) с постоянного графика; убрано будущих смен: ${u.removed}${u.keptConfirmed.length ? ` (подтверждённые оставлены: ${u.keptConfirmed.join(', ')} — снимите вручную, если нужно)` : ''}`);
     } else if (kind === 'reassign_shift') {
       for (const o of c.off ?? []) await removeAssignment(gw, o.id, c.worker.phone);
       await assignManual(gw, c.shift!.id, c.worker.phone, `hermes/${by}`);
@@ -273,3 +282,6 @@ export function smsCardHeader(lang: string, current: string, next: string): stri
   const seg = smsSegments(renderSms(next, { name: 'Александр', link: 'https://flow-cat.vercel.app/join/XXXXXXXX' }));
   return `Язык: ${lang}\nБыло: «${current}»\nСтанет: «${next}»\n≈ ${seg} сегм. · $${(seg * SMS_PRICE_USD).toFixed(2)} за SMS`;
 }
+
+const activeOn = async (gw: SheetsGateway, templateId: string) =>
+  new Set((await listRecurring(gw, templateId)).filter((x) => x.active).map((x) => x.employeePhone));

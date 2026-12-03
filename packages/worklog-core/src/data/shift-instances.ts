@@ -1,6 +1,6 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { listTemplates } from './shift-templates.ts';
-import { listRecurring } from './shift-assignments.ts';
+import { listRecurring, listAssignments, removeAssignment, removeRecurring } from './shift-assignments.ts';
 
 export interface ShiftInstance {
   id: string;
@@ -463,4 +463,27 @@ export async function cancelFutureInstancesForTemplate(
     cancelled++;
   }
   return { cancelled };
+}
+
+/**
+ * Takes a person off a recurring pattern: no new shifts from it, and their future shifts from it are dropped
+ * so a new pattern can't overlap. Today's shift (they may be on the way) and shifts they confirmed stay;
+ * the confirmed dates are returned so a manager decides.
+ */
+export async function unassignFromTemplate(
+  gateway: SheetsGateway, templateId: string, phone: string, today: string,
+): Promise<{ removed: number; keptConfirmed: string[] }> {
+  await removeRecurring(gateway, templateId, phone);
+  const future = new Map((await listInstances(gateway, { from: today, to: '9999-12-31' }))
+    .filter((i) => i.templateId === templateId && i.date > today && i.status !== 'cancelled').map((i) => [i.id, i]));
+  let removed = 0;
+  const keptConfirmed: string[] = [];
+  for (const a of await listAssignments(gateway, { employeePhone: phone })) {
+    const i = future.get(a.instanceId);
+    if (!i) continue;
+    if (a.confirmed === 'yes') { keptConfirmed.push(i.date); continue; }
+    await removeAssignment(gateway, a.instanceId, phone);
+    removed++;
+  }
+  return { removed, keptConfirmed: keptConfirmed.sort() };
 }

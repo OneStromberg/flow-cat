@@ -22,7 +22,7 @@ export { createSession, readSession } from './session/session.ts';
 export { addWorker, type AddWorkerInput, updateWorker, type UpdateWorkerInput, setWorkerPhone, setWorkerLang, ageFromBirthdate, updateWorkerProfile, type WorkerProfileInput, setHoursApprovedUntil } from './data/add-worker.ts';
 export { listTemplates, addTemplate, updateTemplate, deleteTemplate, copyTemplate, parseTemplate, formatTemplateOffer, WEEKDAYS, type ShiftTemplate, type AddTemplateInput, type DayTime } from './data/shift-templates.ts';
 export { listRecurring, addRecurring, removeRecurring, listAssignments, assignManual, removeAssignment, repairDuplicateAssignments, type RecurringAssignment, type ShiftAssignment } from './data/shift-assignments.ts';
-export { generateInstances, seedTemplateInstances, listInstances, cancelInstance, updateInstance, applyTemplateEdit, cancelFutureInstancesForTemplate, type ShiftInstance } from './data/shift-instances.ts';
+export { generateInstances, seedTemplateInstances, listInstances, cancelInstance, updateInstance, applyTemplateEdit, cancelFutureInstancesForTemplate, unassignFromTemplate, type ShiftInstance } from './data/shift-instances.ts';
 export { distanceMeters, withinGeofence, hoursBetween, checkIn, checkOut, adminCorrect, listAttendance, type Attendance } from './data/attendance.ts';
 export { instancesOverlap, findConflicts, findDuplicateAssignments, type ShiftWindow, type Conflict } from './data/conflicts.ts';
 export { PAY_STRUCTURE, resolveHourlyRate, resolveAssignmentRate, computePay, listAdjustments, addAdjustment, type WorkedItem, type Adjustment, type PayBreakdown } from './data/payroll.ts';
