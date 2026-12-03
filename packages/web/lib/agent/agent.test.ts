@@ -219,3 +219,15 @@ test('set_language: card shows the language; ✅ saves it for each person, bad l
   const w = JSON.parse((await call(g, 'get_worker', { query: '0500000001' })).result.content[0].text);
   assert.equal((w.worker ?? w).lang, 'he', 'Hermes can see the language');
 });
+
+test('workers show app usage: uses_app, last check-in, push on, how FlowCat can reach them', async () => {
+  const g = gw();
+  await g.appendRow('Attendance', ['a1', 'i1', '972500000001', '2026-12-01', '2026-12-01T06:01:00Z', 'in']);
+  await g.writeHeaderRow('PushSubscriptions', ['phone', 'endpoint', 'active']);
+  await g.appendRow('PushSubscriptions', ['972500000002', 'https://push/x', 'yes']);
+  const list = JSON.parse((await call(g, 'list_workers', {})).result.content[0].text) as Array<Record<string, unknown>>;
+  const anna = list.find((w) => w.phone === '972500000001')!;
+  const boris = list.find((w) => w.phone === '972500000002')!;
+  assert.deepEqual([anna.uses_app, anna.last_check_in, anna.push_on, anna.reachable_by], [true, '2026-12-01T06:01:00Z', false, 'none']);
+  assert.deepEqual([boris.uses_app, boris.push_on, boris.reachable_by], [true, true, 'push']);
+});

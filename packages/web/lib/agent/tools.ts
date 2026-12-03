@@ -1,4 +1,4 @@
-import type { SheetsGateway } from '@scourage/sheets-helper';
+import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
   listWorkers, listInstances, listAssignments, listCalls, listTemplates, listRecurring, listLeave, isOnLeave, instancesOverlap, loadReadiness,
   normalizePhone, todayISO, CALL_REASON_LABEL, type Worker,
@@ -24,10 +24,36 @@ const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const DATE = { type: 'string', description: 'YYYY-MM-DD (company time, Israel)' };
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
-const brief = (w: Worker) => ({
+type Usage = { lastIn: Map<string, string>; pushOn: Set<string> };
+
+/** Last check-in and push state per phone, read once per tool call. */
+async function appUsage(gw: SheetsGateway): Promise<Usage> {
+  const [att, push] = await Promise.all([
+    gw.readTab('Attendance').then(rowsToObjects),
+    gw.readTab('PushSubscriptions').then(rowsToObjects).catch(() => [] as Record<string, string>[]),
+  ]);
+  const lastIn = new Map<string, string>();
+  for (const a of att) {
+    const p = normalizePhone(a.employee_phone ?? '');
+    if (a.check_in_at && a.check_in_at > (lastIn.get(p) ?? '')) lastIn.set(p, a.check_in_at);
+  }
+  return { lastIn, pushOn: new Set(push.filter((x) => (x.active ?? 'yes') !== 'no').map((x) => normalizePhone(x.phone ?? ''))) };
+}
+
+const usageOf = (w: Worker, u: Usage) => {
+  const push = u.pushOn.has(w.phone);
+  const tg = !!w.telegramChatId;
+  return {
+    uses_app: !!(w.lastSeen || u.lastIn.has(w.phone) || push), last_check_in: u.lastIn.get(w.phone) ?? '', push_on: push,
+    reachable_by: push && tg ? 'push+telegram' : push ? 'push' : tg ? 'telegram' : 'none',
+  };
+};
+
+const brief = (w: Worker, u?: Usage) => ({
   name: w.name, phone: w.phone, active: w.active, role: w.role || (w.admin ? 'admin' : 'worker'), places: w.places,
   city: w.city ?? '', work_cities: w.workCities ?? [], hebrew: w.hebrewLevel ?? '', transport: w.transportation ?? '',
   lang: w.lang ?? '', app_last_seen: w.lastSeen ?? '', onboarding: w.onboarding || 'done', telegram_linked: !!w.telegramChatId,
+  ...(u ? usageOf(w, u) : {}),
 });
 
 function findWorkers(ws: Worker[], q: string): Worker[] {
@@ -65,17 +91,21 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
     run: async (gw, a, tz) => {
       const found = findWorkers(await listWorkers(gw), str(a.query));
-      if (found.length !== 1) return { matches: found.slice(0, 20).map(brief) };
+      const u = await appUsage(gw);
+      if (found.length !== 1) return { matches: found.slice(0, 20).map((w) => brief(w, u)) };
       const w = found[0];
       const [ctx, hours] = await Promise.all([loadCallerContext(gw, w.phone, tz), loadHoursData(gw, w)]);
-      return { ...brief(w), ...ctx, hours_current_cycle: +hours.openHours.toFixed(2), hours_total: +(hours.openHours + hours.lockedHours).toFixed(2) };
+      return { ...brief(w, u), ...ctx, hours_current_cycle: +hours.openHours.toFixed(2), hours_total: +(hours.openHours + hours.lockedHours).toFixed(2) };
     },
   },
   {
     name: 'list_workers',
-    description: 'All workers (active only unless all=true): name, phone, places, city, app usage, onboarding step.',
+    description: 'All workers (active only unless all=true): name, phone, places, city, onboarding step, and app usage: uses_app (opened the app, checked in, or has push on), app_last_seen, last_check_in, push_on, telegram_linked, reachable_by (push / telegram / push+telegram / none = FlowCat cannot notify them, a manager must call; invite_to_app fixes that).',
     inputSchema: { type: 'object', properties: { all: { type: 'boolean' } } },
-    run: async (gw, a) => (await listWorkers(gw)).filter((w) => a.all === true || w.active).map(brief),
+    run: async (gw, a) => {
+      const u = await appUsage(gw);
+      return (await listWorkers(gw)).filter((w) => a.all === true || w.active).map((w) => brief(w, u));
+    },
   },
   {
     name: 'free_workers',
@@ -89,7 +119,8 @@ export const TOOLS: Tool[] = [
       const byId = new Map(inst.map((i) => [i.id, i]));
       const busy = new Set(asg.filter((x) => { const o = byId.get(x.instanceId); return o && o.status !== 'cancelled' && (o.id === shift.id || instancesOverlap(o, shift)); }).map((x) => x.employeePhone));
       const free = ws.filter((w) => w.active && !w.admin && !busy.has(w.phone) && !isOnLeave(leave, w.phone, shift.date));
-      return free.map((w) => ({ ...brief(w), knows_place: w.places.includes(shift.location) })).sort((x, y) => Number(y.knows_place) - Number(x.knows_place));
+      const u = await appUsage(gw);
+      return free.map((w) => ({ ...brief(w, u), knows_place: w.places.includes(shift.location) })).sort((x, y) => Number(y.knows_place) - Number(x.knows_place));
     },
   },
   {
