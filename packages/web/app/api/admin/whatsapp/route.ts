@@ -1,7 +1,7 @@
 import { getGateway } from '../../../../lib/sheets';
 import { requireAdmin } from '../../../../lib/session';
 import { parseWaAdminBody } from '../../../../lib/wa-admin';
-import { addListenedPerson, setWaListen, setWaNote, findWorker, setWaGroup, removeWaGroup, listWaGroups } from '@scourage/worklog-core';
+import { addListenedPerson, setWaListen, setWaNote, findWorker, setWaGroup, removeWaGroup, listWaGroups, setWaSend } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,6 +14,7 @@ export async function POST(req: Request) {
   if ('error' in a) return Response.json(a, { status: 400 });
   const gw = getGateway();
   const by = admin.name || admin.phone;
+  if (a.action === 'send') { await setWaSend(gw, a.on, by); return Response.json({ ok: true }); }
   if (a.action === 'group_add') return Response.json({ ok: await setWaGroup(gw, a, by) });
   if (a.action === 'group_note') {
     const g = (await listWaGroups(gw)).find((x) => x.jid === a.jid);

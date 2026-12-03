@@ -6,7 +6,7 @@ import { waFormProblem } from '../../../lib/wa-admin';
 
 interface Person { phone: string; name: string; role: string; matched: '' | 'yes' | 'no'; by: string; at: string; note: string }
 interface Group { jid: string; name: string; note: string }
-interface Status { state: '' | 'qr' | 'connected' | 'disconnected'; qr: string; updatedAt: string; people: Person[]; groups: Group[]; available: Array<{ jid: string; name: string }> }
+interface Status { state: '' | 'qr' | 'connected' | 'disconnected'; qr: string; updatedAt: string; people: Person[]; groups: Group[]; available: Array<{ jid: string; name: string }>; send?: { on: boolean; by: string; at: string; cap: number } }
 
 const ROLE: Record<string, string> = { worker: 'работник', manager: 'менеджер', admin: 'админ' };
 type ContactsApi = { select: (props: string[], opts?: { multiple?: boolean }) => Promise<Array<{ name?: string[]; tel?: string[] }>> };
@@ -87,6 +87,23 @@ export function WhatsappClient() {
           </div>
         )}
         {(state === 'disconnected' || state === '') && <p className="font-medium text-amber-700">Отключено — ждём слушателя</p>}
+      </section>
+
+      <section className="mt-6 rounded-xl border border-gray-200 bg-white p-4">
+        <h2 className="text-lg font-semibold text-gray-900">Отправка сообщений от Ромы</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Hermes сможет писать работникам с этого WhatsApp — только после ✅ менеджера в группе, не больше {s?.send?.cap ?? 20} в день. Ответы не читаются, если человека нет в списке ниже.
+        </p>
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <span className={`font-medium ${s?.send?.on ? 'text-green-700' : 'text-gray-700'}`}>
+            {s?.send?.on ? `Включено${s.send.by ? ` (${s.send.by})` : ''}` : 'Выключено'}
+          </span>
+          <button type="button" disabled={busy || !s} onClick={() => send('send', { action: 'send', on: !s?.send?.on })}
+            className={`rounded-lg px-4 py-2 text-base font-medium text-white disabled:opacity-50 ${s?.send?.on ? 'bg-gray-700' : 'bg-green-700'}`}>
+            {s?.send?.on ? 'Выключить' : 'Включить'}
+          </button>
+        </div>
+        <Msg where="send" />
       </section>
 
       <section className="mt-6">

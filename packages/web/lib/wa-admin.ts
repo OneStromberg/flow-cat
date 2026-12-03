@@ -6,11 +6,14 @@ export type WaAdminAction =
   | { action: 'toggle'; phone: string; on: boolean }
   | { action: 'group_add'; jid: string; name: string; note: string }
   | { action: 'group_note'; jid: string; note: string }
-  | { action: 'group_remove'; jid: string };
+  | { action: 'group_remove'; jid: string }
+  | { action: 'send'; on: boolean };
 
 export function parseWaAdminBody(b: unknown): WaAdminAction | { error: string } {
   const o = (b ?? {}) as Record<string, unknown>;
   if (typeof o.action === 'string' && o.action.startsWith('group_')) return parseGroupAction(o);
+  // Roma's switch: may Hermes's approved messages go out from his WhatsApp.
+  if (o.action === 'send') return typeof o.on === 'boolean' ? { action: 'send', on: o.on } : { error: 'on must be true/false' };
   const phone = typeof o.phone === 'string' ? o.phone.trim() : '';
   if (!phone) return { error: 'phone required' };
   // Roma's free text: what exactly we expect from this person on WhatsApp (Hermes reads it with every batch).

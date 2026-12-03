@@ -37,3 +37,9 @@ test('a save button always answers: what is missing, in plain Russian', async ()
   assert.equal(waFormProblem({ group: '1@g.us', note: '' }), 'Напишите, что мы ждём от этой группы');
   assert.equal(waFormProblem({ group: '1@g.us', note: 'x' }), '');
 });
+
+test('send switch: on/off only, no phone needed', () => {
+  assert.deepEqual(parseWaAdminBody({ action: 'send', on: true }), { action: 'send', on: true });
+  assert.deepEqual(parseWaAdminBody({ action: 'send', on: false }), { action: 'send', on: false });
+  assert.ok('error' in parseWaAdminBody({ action: 'send', on: 'yes' }));
+});
