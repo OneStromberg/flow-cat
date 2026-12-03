@@ -256,3 +256,17 @@ test('message_worker: card shows the exact text; ✅ tries push/Telegram and say
   const d = await decideAction(g, row.id, true, 'Рома', 'https://x');
   assert.match(d.cardNote, /не удалось: 1/);
 });
+
+test('create_worker: new person becomes an invited worker (no ID), duplicate phone → worker_exists, never a manager', async () => {
+  const g = gw();
+  const r = await call(g, 'create_worker', { name: 'Иван Иванов', phone: '050-123-4567', city: 'Ашдод', role: 'admin' });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.deepEqual(JSON.parse(r.result.content[0].text), { status: 'created', id: '972501234567', next: 'propose invite_to_app so they get the link and set their ID and password' });
+  const w = rowsToObjects(await g.readTab('Workers')).find((o) => o.phone === '972501234567')!;
+  assert.equal(w.name, 'Иван Иванов'); assert.equal(w.city, 'Ашдод'); assert.equal(w.onboarding, 'invited');
+  assert.equal(w.teudat_zeut, ''); assert.ok(!w.role || w.role === 'worker'); assert.ok(!w.admin);
+  const dup = await call(g, 'create_worker', { name: 'X', phone: '0500000001' });
+  assert.deepEqual(JSON.parse(dup.result.content[0].text), { error: 'worker_exists', name: 'Анна' });
+  assert.equal(JSON.parse((await call(g, 'create_worker', { name: 'Y', phone: '12' })).result.content[0].text).error, 'invalid_phone');
+  assert.equal(JSON.parse((await call(g, 'create_worker', { name: '', phone: '0509999999' })).result.content[0].text).error, 'name_required');
+});

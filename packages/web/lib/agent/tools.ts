@@ -1,15 +1,16 @@
 import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
   listWorkers, listInstances, listAssignments, listCalls, listTemplates, listRecurring, listLeave, isOnLeave, instancesOverlap, loadReadiness,
-  normalizePhone, todayISO, CALL_REASON_LABEL, type Worker,
+  normalizePhone, todayISO, CALL_REASON_LABEL, createInvite, updateWorkerCells, type Worker,
 } from '@scourage/worklog-core';
+import { tellManagers, iso } from '../tell-managers';
 import { loadCallerContext } from '../caller-context';
 import { loadHoursData } from '../data/worker-hours';
 import { addDaysISO } from '../data/worker-checkin';
 import { proposeAction, AGENT_KINDS, type TemplateSpec } from './actions';
 
 /**
- * Tools the Hermes agent gets over MCP. Reads are free; the only write is propose_action, which a manager
+ * Tools the Hermes agent gets over MCP. Reads are free; create_worker adds an invited worker (and tells the group); every other write is propose_action, which a manager
  * approves with a tap. Never return ID numbers (teudat zeut), passwords or invite codes.
  */
 type Args = Record<string, unknown>;
@@ -150,6 +151,34 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'create_worker',
+    description: 'Add a new worker (guard) to FlowCat right away, no card. They start as "invited": no ID number or password yet — they set those themselves from the invite link. '
+      + 'Always a plain worker (managers/admins only via the admin panel). Returns {status:"created", id:<phone>} or {error:"worker_exists", name} / {error:"invalid_phone"} / {error:"name_required"}. '
+      + 'Next step: propose_action invite_to_app for them, so they get the link by SMS.',
+    inputSchema: { type: 'object', properties: {
+      name: { type: 'string', description: 'First and last name' },
+      phone: { type: 'string', description: 'Israeli mobile, e.g. 0501234567' },
+      city: { type: 'string', description: 'Where they live (optional)' },
+      role: { type: 'string', enum: ['worker'], description: 'Always "worker"' },
+    }, required: ['name', 'phone'] },
+    run: async (gw, a) => {
+      const name = str(a.name);
+      const phone = normalizePhone(str(a.phone));
+      if (!name) return { error: 'name_required' };
+      const existing = (await listWorkers(gw)).find((w) => w.phone === phone);
+      if (existing) return { error: 'worker_exists', name: existing.name };
+      const r = await createInvite(gw, { phone, name });
+      if (!r.ok) return { error: r.reason === 'already_worker' ? 'worker_exists' : r.reason, ...(r.reason === 'already_worker' ? { name } : {}) };
+      const city = str(a.city);
+      if (city) await updateWorkerCells(gw, phone, { city });
+      // No approval card for this write, so the group always sees it.
+      const admins = (await listWorkers(gw)).filter((w) => w.admin);
+      await tellManagers(gw, admins, () => `🤖 Hermes добавил работника: ${iso(name)} (+${phone})${city ? `, ${iso(city)}` : ''}. Ещё не в приложении — нужно приглашение.`)
+        .catch((e) => console.error('create_worker notice failed:', (e as Error).message));
+      return { status: 'created', id: phone, next: 'propose invite_to_app so they get the link and set their ID and password' };
+    },
+  },
+  {
     name: 'propose_action',
     description: [
       'Propose ONE change for one or many people (up to 30): FlowCat posts ONE card in the managers\' group with "✅ Да, всем N" / "❌ Нет". Nothing happens until a manager taps ✅; then the card shows the outcome and FlowCat posts the result. People for whom the action is impossible are skipped and returned in "skipped".',
@@ -216,7 +245,7 @@ export async function handleMcp(gw: SheetsGateway, msg: { id?: unknown; method?:
         protocolVersion: typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2025-03-26',
         capabilities: { tools: {} },
         serverInfo: { name: 'flowcat', version: '1.0.0' },
-        instructions: 'FlowCat security-guard staffing data (Israel). Read freely; change things only via propose_action.',
+        instructions: 'FlowCat security-guard staffing data (Israel). Read freely; add new workers with create_worker; change anything else only via propose_action.',
       });
     case 'ping':
       return reply({});
