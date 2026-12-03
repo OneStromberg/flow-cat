@@ -195,9 +195,10 @@ export const TOOLS: Tool[] = [
         template: a.template && typeof a.template === 'object' ? (a.template as TemplateSpec) : undefined,
         templateId: str(a.template_id) || undefined,
         lang: str(a.lang) || undefined,
-        message: str(a.message) || undefined,
+        message: str(a.message) || str(a.text) || str(a.body) || undefined,
         smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
       });
+      if (!r.ok && str(a.kind) === 'message_worker') console.error('message_worker refused; arg keys:', Object.keys(a).join(','));
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
       return { posted: true, id: r.id, people: r.proposed, skipped: r.skipped, note: 'One card posted to the group; waiting for a manager to tap.' };
     },

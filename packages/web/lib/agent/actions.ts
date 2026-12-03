@@ -146,7 +146,7 @@ export async function proposeAction(
   }
   if (kind === 'message_worker') {
     const m = (input.message ?? '').trim();
-    if (!m || m.length > 500) return { ok: false, error: 'message: 1..500 символов' };
+    if (!m || m.length > 500) return { ok: false, error: 'message_worker needs the field "message" (top level, next to kind): the exact text, 1..500 chars' };
     header = `Текст: «${m}»`;
     payload = JSON.stringify({ message: m });
   }
