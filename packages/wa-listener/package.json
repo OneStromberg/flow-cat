@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Read-only WhatsApp listener for Roma's number: batches listened 1:1 chats to Hermes. Never sends.",
+  "description": "WhatsApp listener for Roma's number: batches listened chats to Hermes; sends only manager-approved outbox messages.",
   "scripts": {
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "start": "node --import tsx src/main.ts",

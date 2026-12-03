@@ -6,12 +6,14 @@ import makeWASocket, { useMultiFileAuthState, DisconnectReason, downloadMediaMes
 import { keep, acceptUpsert, senderOf, type Person, type Group } from './filter.ts';
 import { Batcher, type Item } from './batch.ts';
 import { syncState, type StateBody } from './sync.ts';
+import { Outbox, CheckQueue } from './sender.ts';
 import { postBatch } from './hermes.ts';
 import { describeImage, transcribeVoice } from './media.ts';
 
 /**
- * Read-only WhatsApp listener for Roma's number. It never sends anything (no send calls exist in this package),
- * keeps no message store, and drops every message that isn't a recent 1:1 chat with a number (or a group) FlowCat admins picked.
+ * WhatsApp listener for Roma's number. Reads only recent 1:1 chats with numbers (or groups) FlowCat admins picked,
+ * keeps no message store, and sends only one thing: messages from FlowCat's outbox that a manager approved with ✅
+ * while Roma had sending on (see sendApproved — the only send call in this package).
  */
 const env = (k: string) => { const v = process.env[k]?.trim(); if (!v) throw new Error(`missing env ${k}`); return v; };
 const FLOWCAT = `${env('FLOWCAT_URL')}/api/agent/wa/state`;
@@ -29,15 +31,42 @@ let qr = '';
 let groups: Group[] = []; // Roma's groups, id + name only, for the admin picker
 let groupsAt = 0;
 const batcher = new Batcher();
+const outbox = new Outbox();
+const checks = new CheckQueue();
 let sock: ReturnType<typeof makeWASocket> | null = null;
 
 const hhmm = (tsSec: number) => new Date(tsSec * 1000).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
 
 async function report(matched?: Record<string, boolean>) {
   if (state === 'connected') await refreshGroups();
-  listen = await syncState(fetch, FLOWCAT, SECRET, {
+  const sent = outbox.results();
+  const r = await syncState(fetch, FLOWCAT, SECRET, {
     state, ...(state === 'qr' ? { qr } : {}), ...(matched ? { matched } : {}), ...(state === 'connected' ? { groups } : {}),
+    ...(Object.keys(sent).length ? { sent } : {}),
   }, listen);
+  listen = r.listen;
+  if (!r.ok) return;
+  outbox.ack(Object.keys(sent));
+  checks.add(r.check);
+  outbox.take(r.outbox);
+  if (r.outbox.length) void sendApproved();
+}
+
+/** The only send path: approved outbox items, text only, one at a time with a pause (Outbox.drain). */
+async function sendApproved() {
+  await outbox.drain(
+    async (jid, body) => {
+      if (!sock || state !== 'connected') throw new Error('not_connected');
+      await sock.sendMessage(jid, { text: body });
+    },
+    async (phone) => {
+      if (!sock || state !== 'connected') throw new Error('not_connected');
+      const [r] = (await sock.onWhatsApp(phone)) ?? [];
+      return r?.exists ? r.jid : null;
+    },
+    (ms) => new Promise((res) => setTimeout(res, ms)),
+  );
+  console.log('whatsapp outbox drained');
 }
 
 /** Group names for the admin picker — on connect, then every 30 min. Metadata only, no messages. */
@@ -50,15 +79,12 @@ async function refreshGroups() {
   } catch (e) { console.error('group list failed:', (e as Error).message); }
 }
 
-/** Which listened numbers have WhatsApp (shown ✅/❌ in admin). */
-async function checkMatched(): Promise<Record<string, boolean> | undefined> {
-  if (!sock || state !== 'connected' || !listen.size) return undefined;
-  const out: Record<string, boolean> = {};
-  for (const [phone, p] of listen) {
-    if (p.role === 'group') continue;
-    try { const [r] = (await sock.onWhatsApp(phone)) ?? []; out[phone] = !!r?.exists; } catch { /* retry next minute */ }
-  }
-  return out;
+/** Is one number (handed out by FlowCat) on WhatsApp — at most one lookup per 3 minutes. */
+async function checkOne(): Promise<Record<string, boolean> | undefined> {
+  if (!sock || state !== 'connected') return undefined;
+  const phone = checks.next(Date.now());
+  if (!phone) return undefined;
+  try { const [r] = (await sock.onWhatsApp(phone)) ?? []; return { [phone]: !!r?.exists }; } catch { return undefined; }
 }
 
 async function toText(m: WAMessage): Promise<string | null> {
@@ -116,7 +142,7 @@ async function connect() {
   sock.ev.on('creds.update', saveCreds);
   sock.ev.on('connection.update', async (u) => {
     if (u.qr) { state = 'qr'; qr = u.qr; await report(); }
-    if (u.connection === 'open') { state = 'connected'; qr = ''; console.log('whatsapp connected'); await report(await checkMatched()); }
+    if (u.connection === 'open') { state = 'connected'; qr = ''; console.log('whatsapp connected'); await report(); }
     if (u.connection === 'close') {
       groupsAt = 0;
       const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
@@ -139,7 +165,7 @@ setInterval(() => {
     console.log('hermes delivery', ok ? 'ok' : 'failed, will retry', 'people:', out.length);
   });
 }, 30_000);
-setInterval(() => void checkMatched().then(report), 60_000);
+setInterval(() => void checkOne().then(report), 60_000);
 
 await report();
 await connect();
