@@ -204,3 +204,18 @@ test('unassign_template: only people on the pattern; ✅ takes them off and drop
   assert.equal((await listRecurring(g)).find((x) => x.templateId === t.id && x.employeePhone === '972500000001')!.active, false);
   assert.equal(await futureOfAnna(), 0);
 });
+
+test('set_language: card shows the language; ✅ saves it for each person, bad language refused', async () => {
+  const g = gw();
+  const { findWorker } = await import('@scourage/worklog-core');
+  assert.ok((await call(g, 'propose_action', { kind: 'set_language', reason: 'x', lang: 'fr', targets: [{ phone: '0500000001' }] })).result.isError);
+  const r = await call(g, 'propose_action', { kind: 'set_language', reason: 'Пишет на иврите', lang: 'he', targets: [{ phone: '0500000001' }, { phone: '0500000002' }] });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.equal((await findWorker(g, '972500000001'))!.lang ?? '', '', 'nothing until a manager taps');
+  const row = (await pending(g)).at(-1)!;
+  assert.match((await decideAction(g, row.id, true, 'Рома', 'https://x')).cardNote, /Выполнено/);
+  assert.equal((await findWorker(g, '972500000001'))!.lang, 'he');
+  assert.equal((await findWorker(g, '972500000002'))!.lang, 'he');
+  const w = JSON.parse((await call(g, 'get_worker', { query: '0500000001' })).result.content[0].text);
+  assert.equal((w.worker ?? w).lang, 'he', 'Hermes can see the language');
+});

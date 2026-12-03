@@ -27,7 +27,7 @@ const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const brief = (w: Worker) => ({
   name: w.name, phone: w.phone, active: w.active, role: w.role || (w.admin ? 'admin' : 'worker'), places: w.places,
   city: w.city ?? '', work_cities: w.workCities ?? [], hebrew: w.hebrewLevel ?? '', transport: w.transportation ?? '',
-  app_last_seen: w.lastSeen ?? '', onboarding: w.onboarding || 'done', telegram_linked: !!w.telegramChatId,
+  lang: w.lang ?? '', app_last_seen: w.lastSeen ?? '', onboarding: w.onboarding || 'done', telegram_linked: !!w.telegramChatId,
 });
 
 function findWorkers(ws: Worker[], q: string): Worker[] {
@@ -130,6 +130,7 @@ export const TOOLS: Tool[] = [
       '- create_template: creates a RECURRING shift pattern (like the admin "new shift" form). Give template = {place (exact FlowCat place name from get_worker/list_shifts), label (e.g. "משמרת בוקר"), schedule: [{days: [0..6, 0 = Sunday], start "HH:MM", end "HH:MM"}, ...], valid_from YYYY-MM-DD, valid_to optional, headcount optional}. Example Sun–Thu 07–15 and Fri 07–13: schedule [{days:[0,1,2,3,4],start:"07:00",end:"15:00"},{days:[5],start:"07:00",end:"13:00"}]. Optional targets = people to put on it permanently. On ✅ FlowCat creates it and generates the shifts for the coming weeks.',
       '- assign_template: puts people (targets) permanently on an existing pattern (template_id from list_templates); their future shifts are generated.',
       '- unassign_template: takes people (targets) off a recurring pattern (template_id from list_templates). On ✅ the pattern stops giving them shifts and their FUTURE shifts from it (from tomorrow) are removed, except ones they already confirmed — those are listed for a manager. Today\'s shift is kept. People not on the pattern are skipped. To move someone to another place: unassign_template from the old pattern, then assign_template to the new one (two cards).',
+      '- set_language: sets the language (lang: ru|he|en) of people (targets). It decides the language of their SMS invitation and of FlowCat messages to them (app, Telegram reminders). The worker can still change it in the app. Workers with no language (lang "" in get_worker) get Russian. Propose it when someone clearly reads only Hebrew/English (e.g. writes in it, hebrew level is native).',
       '- change_sms_template: new wording for the SMS invitation (the only SMS FlowCat sends). Give sms_template = {lang: ru|he|en, text}; text MUST contain {link} and may contain {name}; max 500 chars. No targets. The card shows the current and new text with segments and price ($0.2575 per segment; Cyrillic/Hebrew = 70 chars per segment). Short texts are cheaper.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
@@ -147,6 +148,7 @@ export const TOOLS: Tool[] = [
           required: ['place', 'schedule', 'valid_from'],
         },
         template_id: { type: 'string' },
+        lang: { type: 'string', enum: ['ru', 'he', 'en'], description: 'for set_language' },
         sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
         reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
       },
@@ -158,6 +160,7 @@ export const TOOLS: Tool[] = [
         kind: str(a.kind), targets, reason: str(a.reason),
         template: a.template && typeof a.template === 'object' ? (a.template as TemplateSpec) : undefined,
         templateId: str(a.template_id) || undefined,
+        lang: str(a.lang) || undefined,
         smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
       });
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);

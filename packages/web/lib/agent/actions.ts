@@ -1,4 +1,4 @@
-import { unassignFromTemplate, listRecurring } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang } from '@scourage/worklog-core';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
 import { deliverInvites, type InvitePerson } from '../sms-invite';
 import { randomBytes } from 'node:crypto';
@@ -19,7 +19,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -35,6 +35,7 @@ const TITLE: Record<AgentKind, string> = {
   create_template: '🗓 Создать постоянный график',
   assign_template: '🗓 Поставить в постоянный график',
   unassign_template: '🗓 Снять с постоянного графика',
+  set_language: '🌐 Сменить язык работника',
   change_sms_template: '✏️ Изменить шаблон SMS-приглашения',
 };
 
@@ -67,6 +68,7 @@ async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftIn
   if (!worker) return `${t.phone}: работник не найден`;
   const who = `${iso(worker.name || worker.phone)} (${toE164(worker.phone)})`;
   if (kind === 'invite_to_app' || kind === 'create_template') return { worker, line: who };
+  if (kind === 'set_language') return { worker, line: `${who} — сейчас: ${LANG_RU[worker.lang ?? ''] ?? 'не выбран'}` };
   if (kind === 'assign_template') return { worker, line: who };
   if (kind === 'unassign_template') return onTpl?.has(worker.phone) ? { worker, line: who } : `${worker.name || worker.phone}: не стоит в этом графике`;
 
@@ -109,7 +111,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string } },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string },
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[] } | { ok: false; error: string; skipped?: string[] }> {
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
@@ -134,6 +136,11 @@ export async function proposeAction(
     header = `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''} — ${scheduleLine(tpl.dayTimes)}`;
     payload = JSON.stringify({ templateId: tpl.id });
     if (kind === 'unassign_template') onTpl = await activeOn(gw, tpl.id);
+  }
+  if (kind === 'set_language') {
+    if (!input.lang || !LANG_RU[input.lang]) return { ok: false, error: 'lang: ru, he или en' };
+    header = `Новый язык: ${LANG_RU[input.lang]}`;
+    payload = JSON.stringify({ lang: input.lang });
   }
   if (kind === 'change_sms_template') {
     const st = input.smsTemplate;
@@ -191,7 +198,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string } }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string }; } catch { return {}; } })();
   if (kind === 'change_sms_template') {
     const st = pl.smsTemplate;
     const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
@@ -244,6 +251,10 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
       if (!templateId) { failed.push(`${name}: график не найден`); continue; }
       await addRecurring(gw, templateId, c.worker.phone);
       done.push(`${name} → постоянный график`);
+    } else if (kind === 'set_language') {
+      if (!pl.lang || !LANG_RU[pl.lang]) { failed.push(`${name}: язык не указан`); continue; }
+      await setWorkerLang(gw, c.worker.phone, pl.lang);
+      done.push(`${name}: язык — ${LANG_RU[pl.lang]}`);
     } else if (kind === 'unassign_template') {
       const u = await unassignFromTemplate(gw, templateId, c.worker.phone, today);
       done.push(`${name} снят(а) с постоянного графика; убрано будущих смен: ${u.removed}${u.keptConfirmed.length ? ` (подтверждённые оставлены: ${u.keptConfirmed.join(', ')} — снимите вручную, если нужно)` : ''}`);
@@ -285,3 +296,5 @@ export function smsCardHeader(lang: string, current: string, next: string): stri
 
 const activeOn = async (gw: SheetsGateway, templateId: string) =>
   new Set((await listRecurring(gw, templateId)).filter((x) => x.active).map((x) => x.employeePhone));
+
+const LANG_RU: Record<string, string> = { ru: 'русский', he: 'иврит', en: 'английский' };
