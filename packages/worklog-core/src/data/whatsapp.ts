@@ -16,7 +16,7 @@ export async function setWaListen(gw: SheetsGateway, phone: string, on: boolean,
   if (!w) return false;
   return updateWorkerCells(gw, w.phone, on
     ? { wa_listen: 'yes', wa_listen_by: by, wa_listen_at: new Date().toISOString() }
-    : { wa_listen: '', wa_matched: '', wa_listen_by: '', wa_listen_at: '' }); // the note stays for next time
+    : { wa_listen: '', wa_listen_by: '', wa_listen_at: '' }); // the note stays for next time
 }
 
 export async function setWaNote(gw: SheetsGateway, phone: string, note: string): Promise<boolean> {
@@ -39,12 +39,13 @@ export async function listWaListen(gw: SheetsGateway): Promise<WaListened[]> {
   });
 }
 
-export async function setWaMatched(gw: SheetsGateway, matched: Record<string, boolean>): Promise<void> {
-  const listened = new Map((await listWaListen(gw)).map((p) => [p.phone, p]));
+/** Which numbers are on WhatsApp — any worker (Hermes uses it to pick a channel), with when it was checked. */
+export async function setWaMatched(gw: SheetsGateway, matched: Record<string, boolean>, nowMs = Date.now()): Promise<void> {
+  const known = new Set((await listWorkers(gw)).map((w) => w.phone));
+  const at = new Date(nowMs).toISOString();
   for (const [raw, ok] of Object.entries(matched)) {
-    const p = listened.get(normalizePhone(raw));
-    const v = ok ? 'yes' : 'no';
-    if (p && p.matched !== v) await updateWorkerCells(gw, p.phone, { wa_matched: v });
+    const phone = normalizePhone(raw);
+    if (known.has(phone)) await updateWorkerCells(gw, phone, { wa_matched: ok ? 'yes' : 'no', wa_checked_at: at });
   }
 }
 
