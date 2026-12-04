@@ -130,6 +130,9 @@ async function applyPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 
   return { ok: true, text: `🏢 ${spec.name} → ${spec.new_name}: графиков ${c.templates}, смен: ${c.shifts}, записей часов ${c.worklogs}, работников ${c.workers}` };
 }
 
+/** Roma's own wording for a WhatsApp invitation; {link} = the worker's personal join link. */
+export const WA_INVITE_TEXT = 'Привет, это Рома, чтобы нам было удобнее работать, я сделал приложение {link}, тебе нужно только зарегистрироваться.';
+
 /** Correction of one attendance record; times are Israel wall clock "YYYY-MM-DD HH:MM". */
 export interface AttendanceFix { id: string; check_in?: string; check_out?: string }
 /** UTC ISO → "YYYY-MM-DD HH:MM" in Israel ('' stays ''). */
@@ -254,7 +257,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string },
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[] } | { ok: false; error: string; skipped?: string[] }> {
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
@@ -306,6 +309,12 @@ export async function proposeAction(
     payload = JSON.stringify({ smsTemplate: { lang: st.lang, text: st.text.trim() } });
     input = { ...input, targets: [] };
   }
+  const viaWa = kind === 'invite_to_app' && input.channel === 'whatsapp';
+  if (kind === 'invite_to_app' && input.channel && !['sms', 'whatsapp'].includes(input.channel)) return { ok: false, error: 'channel: sms (default) или whatsapp' };
+  if (viaWa) {
+    header = `Канал: WhatsApp Ромы (от его имени)\nТекст: «${WA_INVITE_TEXT.replace('{link}', '<личная ссылка>')}»`;
+    payload = JSON.stringify({ channel: 'whatsapp' });
+  }
   if (kind === 'add_place' || kind === 'edit_place' || kind === 'delete_place') {
     const plan = await planPlace(gw, kind, input.place);
     if (typeof plan === 'string') return { ok: false, error: plan };
@@ -331,6 +340,7 @@ export async function proposeAction(
     seen.add(key);
     const c = await check(gw, kind, t, all, onTpl);
     if (typeof c === 'string') skipped.push(c);
+    else if (viaWa && c.worker.waMatched === 'no') skipped.push(`${c.worker.name || c.worker.phone}: нет WhatsApp`);
     else ok.push({ t: { phone: c.worker.phone, instanceId: t.instanceId }, c });
   }
   if (!ok.length && !NO_TARGETS.includes(kind)) return { ok: false, error: 'nobody left to propose', skipped };
@@ -369,7 +379,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string }; } catch { return {}; } })();
   if (kind === 'change_sms_template') {
     const st = pl.smsTemplate;
     const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
@@ -479,12 +489,18 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   }
   done.unshift(...done0);
   const parts: string[] = [];
-  if (links.length) parts.push(await deliverInvites(gw, links));
+  if (links.length && pl.channel === 'whatsapp') {
+    for (const l of links) {
+      const q = await queueWa(gw, { phone: l.phone, text: WA_INVITE_TEXT.replace('{link}', l.link), cardId: id });
+      if (q.ok) done.push(`💬 ${l.name}: приглашение в очереди WhatsApp (уйдёт в течение минуты)`);
+      else failed.push(`${l.name}: ${q.reason === 'cap' ? `лимит ${WA_DAILY_CAP} WhatsApp в день` : 'отправка WhatsApp выключена (FlowCat → WhatsApp)'} — перешлите ссылку сами: ${l.link}`);
+    }
+  } else if (links.length) parts.push(await deliverInvites(gw, links));
   if (done.length) parts.push(kind === 'remind_confirm' ? `🔔 Напомнили: ${done.join(', ')}` : done.join('\n'));
   if (failed.length) parts.push(`⚠️ Не выполнено (${failed.length}):\n${failed.map((f) => `• ${f}`).join('\n')}`);
   const result = parts.join('\n\n') || 'Нечего выполнять';
   await say(`${result}\n(решение: ${by})`);
-  const okCount = links.length + done.length;
+  const okCount = (pl.channel === 'whatsapp' ? 0 : links.length) + done.length;
   await save(okCount ? 'done' : 'rejected', result.slice(0, 2000));
   const note = `✅ Выполнено (${by}): ${okCount}${failed.length ? `, не удалось: ${failed.length}` : ''}`;
   return { popup: note, cardNote: note };

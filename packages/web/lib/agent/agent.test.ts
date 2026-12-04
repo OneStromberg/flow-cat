@@ -410,3 +410,33 @@ test('delete_place: card warns what goes; ✅ switches it off, deletes schedules
   assert.equal(rowsToObjects(await g.readTab('Places'))[0].active, 'no');
   assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status, 'cancelled');
 });
+
+test('invite_to_app channel whatsapp: Roma\'s text with the link goes to the outbox; off → link posted for a manager', async () => {
+  const { setWaSend } = await import('@scourage/worklog-core');
+  const g = gw();
+  await setWaSend(g, true, 'Рома');
+  const r = await call(g, 'propose_action', { kind: 'invite_to_app', channel: 'whatsapp', targets: [{ phone: '0500000001' }], reason: 'нет приложения' });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  const [out] = rowsToObjects(await g.readTab('WaOutbox'));
+  assert.match(out.text, /^Привет, это Рома, чтобы нам было удобнее работать, я сделал приложение \S+\/join\/\w+, тебе нужно только зарегистрироваться\.$/);
+  assert.equal(out.phone, '972500000001');
+  assert.equal(rowsToObjects(await g.readTab('SmsLog')).length, 0, 'no SMS');
+
+  const g2 = gw();
+  await call(g2, 'propose_action', { kind: 'invite_to_app', channel: 'whatsapp', targets: [{ phone: '0500000001' }], reason: 'x' });
+  const [row2] = await pending(g2);
+  await decideAction(g2, row2.id, true, 'Алекс', 'https://x');
+  assert.match((await pending(g2))[0].result, /выключена.*\/join\//s);
+});
+
+test('invite_to_app channel whatsapp: worker known not on WhatsApp is skipped; bad channel refused', async () => {
+  const g = gw();
+  const { updateWorkerCells } = await import('@scourage/worklog-core');
+  await updateWorkerCells(g, '972500000001', { wa_matched: 'no' });
+  const r = await call(g, 'propose_action', { kind: 'invite_to_app', channel: 'whatsapp', targets: [{ phone: '0500000001' }], reason: 'x' });
+  assert.ok(r.result.isError);
+  assert.match(r.result.content[0].text, /нет WhatsApp/);
+  assert.ok((await call(g, 'propose_action', { kind: 'invite_to_app', channel: 'pigeon', targets: [{ phone: '0500000002' }], reason: 'x' })).result.isError);
+});

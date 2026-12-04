@@ -212,7 +212,8 @@ export const TOOLS: Tool[] = [
     description: [
       'Propose ONE change for one or many people (up to 30): FlowCat posts ONE card in the managers\' group with "✅ Да, всем N" / "❌ Нет". Nothing happens until a manager taps ✅; then the card shows the outcome and FlowCat posts the result. People for whom the action is impossible are skipped and returned in "skipped".',
       'Exactly what each kind does (do not promise anything else; SMS is used ONLY for invitations):',
-      '- invite_to_app: for workers who do NOT use the app (readiness status "noapp"). FlowCat makes each a personal REUSABLE link https://flow-cat.vercel.app/join/<code> and SENDS IT TO THE WORKER BY SMS (text from the managers\' SMS template, in the worker\'s language). If an SMS cannot go (not set up, daily limit of 30, already sent within the hour, Twilio error) the link is posted in this group for a manager to forward. The link opens: set password (ID number) → profile → notifications → install app. Workers who already use the app are refused.',
+      '- invite_to_app: for workers who do NOT use the app (readiness status "noapp"). FlowCat makes each a personal REUSABLE link https://flow-cat.vercel.app/join/<code> and SENDS IT TO THE WORKER BY SMS (text from the managers\' SMS template, in the worker\'s language). If an SMS cannot go (not set up, daily limit of 30, already sent within the hour, Twilio error) the link is posted in this group for a manager to forward. The link opens: set password (ID number) → profile → notifications → install app. Workers who already use the app are refused. '
+        + 'channel (optional): "sms" (default) as above, or "whatsapp" = the link goes from Roma\'s personal WhatsApp with his text: "Привет, это Рома, чтобы нам было удобнее работать, я сделал приложение <link>, тебе нужно только зарегистрироваться." — only for people not known to lack WhatsApp (on_whatsapp no → skipped); needs Roma\'s sending switch on and counts toward 20 WhatsApp a day; if it cannot be queued the link is posted in the group to forward. Use whatsapp only when a manager asks for it.',
       '- remind_confirm: for app users who have not confirmed (status "app"); needs instance_id of their shift TOMORROW. Sends a push and/or Telegram message: "Завтра у вас смена: <place>, <time>. Подтвердите в FlowCat, что придёте." with a button to open the app. Workers with neither push nor Telegram are listed in the group so a manager can call them.',
       '- assign_shift: assigns the worker to the shift (instance_id). The worker is NOT notified. Refused if already on it or it overlaps another of their shifts. Check free_workers first.',
       '- reassign_shift: moves the worker to the shift (instance_id) in one step: removes them from any of their shifts that overlap it, then assigns. The card lists what they will be taken off. Not notified.',
@@ -253,6 +254,7 @@ export const TOOLS: Tool[] = [
           properties: Object.fromEntries(['name', 'new_name', 'address', 'lat', 'lng', 'client', 'contact', 'geofence_radius_m', 'grace_mins', 'notes'].map((k) => [k, { type: 'string' }])),
           required: ['name'],
         },
+        channel: { type: 'string', enum: ['sms', 'whatsapp'], description: 'for invite_to_app: sms (default) or whatsapp' },
         attendance: { type: 'object', description: 'for fix_attendance', properties: { id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } }, required: ['id'] },
         reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
       },
@@ -267,6 +269,7 @@ export const TOOLS: Tool[] = [
         lang: str(a.lang) || undefined,
         message: str(a.message) || str(a.text) || str(a.body) || undefined,
         smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
+        channel: str(a.channel) || undefined,
         place: a.place && typeof a.place === 'object' ? (a.place as unknown as PlaceSpec) : undefined,
         attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
       });
