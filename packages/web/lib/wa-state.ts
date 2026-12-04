@@ -32,7 +32,7 @@ const toGroup = (gw: SheetsGateway) => async (text: string) => {
 
 export async function handleWaState(gw: SheetsGateway, body: WaStateBody, post: (text: string) => Promise<void> = toGroup(gw)): Promise<{
   listen: Array<{ phone: string; name: string; role: string; note: string }>; groups: Array<{ jid: string; name: string; note: string }>;
-  outbox: Array<{ id: string; phone: string; text: string }>; check: string[]; send_on: boolean;
+  outbox: Array<{ id: string; phone: string; text: string; name: string }>; check: string[]; send_on: boolean;
 }> {
   await saveWaStatus(gw, { state: body.state, qr: body.state === 'qr' ? body.qr ?? '' : '', updatedAt: new Date().toISOString(), ...(body.groups ? { groups: body.groups } : {}) });
   if (body.matched && Object.keys(body.matched).length) await setWaMatched(gw, body.matched);
@@ -43,10 +43,16 @@ export async function handleWaState(gw: SheetsGateway, body: WaStateBody, post: 
   return {
     listen: (await listWaListen(gw)).map(({ phone, name, role, note }) => ({ phone, name, role, note })),
     groups: (await listWaGroups(gw)).map(({ jid, name, note }) => ({ jid, name, note })),
-    outbox: claim.items,
+    // name: the listener forwards this person's replies for 10 min after sending, labelled with it
+    outbox: claim.items.length ? await withNames(gw, claim.items) : [],
     check: live ? await waChecksDue(gw, Date.now(), 20) : [],
     send_on: (await getWaSend(gw)).on,
   };
+}
+
+async function withNames<T extends { phone: string }>(gw: SheetsGateway, items: T[]): Promise<Array<T & { name: string }>> {
+  const names = new Map((await listWorkers(gw)).map((w) => [w.phone, w.name]));
+  return items.map((it) => ({ ...it, name: names.get(it.phone) ?? '' }));
 }
 
 /** If a write fails partway, rows already settled are still announced (a retry skips them), then the error goes on. */

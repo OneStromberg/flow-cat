@@ -66,7 +66,7 @@ test('connected + sending on: outbox and presence checks go out; not connected: 
   await setWaSend(g, true, 'Рома');
   await queueWa(g, { phone: '0500000001', text: 'Привет', cardId: 'c1' });
   const r = await handleWaState(g, { state: 'connected' }, async () => {});
-  assert.deepEqual(r.outbox.map((o) => [o.phone, o.text]), [['972500000001', 'Привет']]);
+  assert.deepEqual(r.outbox.map((o) => [o.phone, o.text, o.name]), [['972500000001', 'Привет', 'Анна']]);
   assert.deepEqual(r.check, ['972500000001', '972500000002', '972500000003']);
   const q = await handleWaState(g, { state: 'qr', qr: 'x' }, async () => {});
   assert.deepEqual([q.outbox, q.check], [[], []]);

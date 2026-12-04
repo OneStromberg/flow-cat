@@ -8,11 +8,13 @@ import { Batcher, type Item } from './batch.ts';
 import { syncState, type StateBody } from './sync.ts';
 import { Outbox, CheckQueue } from './sender.ts';
 import { quietSessionLogs } from './quiet.ts';
+import { ReplyWindow } from './reply-window.ts';
 import { postBatch } from './hermes.ts';
 import { describeImage, transcribeVoice } from './media.ts';
 
 /**
  * WhatsApp listener for Roma's number. Reads only recent 1:1 chats with numbers (or groups) FlowCat admins picked,
+ * plus, for 10 minutes after an approved send, the chat of the person we wrote to (ReplyWindow);
  * keeps no message store, and sends only one thing: messages from FlowCat's outbox that a manager approved with ✅
  * while Roma had sending on (see sendApproved — the only send call in this package).
  */
@@ -27,7 +29,7 @@ const IMAGE_MAX = 5 * 1024 * 1024;
 const VOICE_MAX_SEC = 180;
 
 const logger = pino({ level: 'silent' });
-let listen = new Map<string, Person>();
+let listenList = new Map<string, Person>(); // from FlowCat; replies.merged() adds open reply windows
 let state: StateBody['state'] = 'disconnected';
 let qr = '';
 let groups: Group[] = []; // Roma's groups, id + name only, for the admin picker
@@ -36,6 +38,7 @@ const batcher = new Batcher();
 const outbox = new Outbox();
 let sendOn = false; // Roma's switch, as of the last good heartbeat
 const checks = new CheckQueue();
+const replies = new ReplyWindow(); // people we just wrote to: their answers are forwarded for 10 min
 let sock: ReturnType<typeof makeWASocket> | null = null;
 
 const hhmm = (tsSec: number) => new Date(tsSec * 1000).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
@@ -53,8 +56,8 @@ async function reportNow(matched?: Record<string, boolean>) {
   const r = await syncState(fetch, FLOWCAT, SECRET, {
     state, ...(state === 'qr' ? { qr } : {}), ...(matched ? { matched } : {}), ...(state === 'connected' ? { groups } : {}),
     ...(Object.keys(sent).length ? { sent } : {}),
-  }, listen);
-  listen = r.listen;
+  }, listenList);
+  listenList = r.listen;
   if (!r.ok) return;
   outbox.ack(Object.keys(sent));
   checks.add(r.check);
@@ -67,9 +70,10 @@ async function reportNow(matched?: Record<string, boolean>) {
 /** The only send path: approved outbox items, text only, one at a time with a pause (Outbox.drain). */
 async function sendApproved() {
   await outbox.drain(
-    async (jid, body) => {
+    async (jid, body, it) => {
       if (!sock || state !== 'connected') throw new Error('not_connected');
       await sock.sendMessage(jid, { text: body });
+      replies.open(it.phone, it.name ?? '', Date.now());
     },
     async (phone) => {
       if (!sock || state !== 'connected') throw new Error('not_connected');
@@ -129,6 +133,7 @@ async function toText(m: WAMessage): Promise<string | null> {
 
 async function onMessages(messages: WAMessage[]) {
   const now = Math.floor(Date.now() / 1000);
+  const listen = replies.merged(listenList, Date.now());
   for (const m of messages) {
     const jid = m.key.remoteJid ?? '';
     const person = keep({ jid, altJid: m.key.remoteJidAlt ?? undefined, tsSec: Number(m.messageTimestamp ?? 0) }, listen, now);
@@ -173,7 +178,7 @@ async function connect() {
 }
 
 setInterval(() => {
-  const out = batcher.flush(listen);
+  const out = batcher.flush(replies.merged(listenList, Date.now() - 60_000)); // a reply caught at 9:59 still goes out
   if (out.length) void postBatch(out, HERMES, HERMES_SECRET).then((ok) => {
     if (!ok) batcher.requeue(out); // retried on the next flush (30 s)
     console.log('hermes delivery', ok ? 'ok' : 'failed, will retry', 'people:', out.length);

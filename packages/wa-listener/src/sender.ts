@@ -1,5 +1,5 @@
 /** An approved message from FlowCat's outbox (a manager tapped ✅). */
-export interface OutItem { id: string; phone: string; text: string }
+export interface OutItem { id: string; phone: string; text: string; name?: string }
 /** Held this long while WhatsApp is down, then reported not sent (FlowCat calls it unknown at 10 min). */
 const HOLD_MS = 8 * 60_000;
 
@@ -34,7 +34,7 @@ export class Outbox {
    * A send that throws may still have reached WhatsApp, so it is reported 'unknown', not failed.
    */
   async drain(
-    send: (jid: string, text: string) => Promise<void>,
+    send: (jid: string, text: string, item: OutItem) => Promise<void>,
     exists: (phone: string) => Promise<string | null>,
     sleep: (ms: number) => Promise<void>,
     rand: () => number = Math.random,
@@ -60,7 +60,7 @@ export class Outbox {
           if (!allowed()) { this.pending[it.id] = 'off'; this.cancel(); break; }
           this.lastSentAt = now();
           sending = true;
-          await send(jid, it.text);
+          await send(jid, it.text, it);
           this.pending[it.id] = 'ok';
         } catch (e) {
           const msg = (e as Error).message || 'send_failed';
