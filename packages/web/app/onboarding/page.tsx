@@ -7,6 +7,7 @@ import { CITIES, TRANSPORTATION, HEBREW_LEVEL, SCHEDULE } from '@scourage/worklo
 import { LargeUi } from '../components/large-ui';
 import { SwrProvider } from '../app/swr-provider';
 import { OnboardingClient } from './onboarding-client';
+import { needsName } from '../../lib/full-name';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,8 @@ export const dynamic = 'force-dynamic';
 export default async function OnboardingPage() {
   const worker = await requireWorker();
   if (!worker || !worker.active) redirect('/login');
-  if (!worker.onboarding) redirect('/app/checkin');
+  const nameOnly = !worker.onboarding; // registered already, only first name + surname missing
+  if (nameOnly && !needsName(worker.name)) redirect('/app/checkin');
   const lang = resolveLang(worker.lang);
   const profile = await loadProfileData(getRequestGateway(), worker);
   const options = {
@@ -30,7 +32,8 @@ export default async function OnboardingPage() {
       <SwrProvider>
         <OnboardingClient
           lang={lang}
-          step={worker.onboarding === 'profile_done' ? 'notify' : 'profile'}
+          step={worker.onboarding === 'profile_done' && !needsName(worker.name) ? 'notify' : 'profile'}
+          nameOnly={nameOnly}
           profile={profile}
           options={options}
           managerPhone={process.env.MANAGER_PHONE?.trim() ?? ''}

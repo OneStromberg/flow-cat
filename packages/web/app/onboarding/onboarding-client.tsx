@@ -13,16 +13,17 @@ const BTN_SOFT = `${BTN} border border-gray-300 bg-white text-gray-900`;
 const post = (body: object) =>
   fetch('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-export function OnboardingClient({ lang, step: initialStep, profile, options, managerPhone }: {
-  lang: Lang; step: 'profile' | 'notify'; profile: ProfileData; options: ProfileOptions; managerPhone: string;
+export function OnboardingClient({ lang, step: initialStep, profile, options, managerPhone, nameOnly = false }: {
+  lang: Lang; step: 'profile' | 'notify'; profile: ProfileData; options: ProfileOptions; managerPhone: string; nameOnly?: boolean;
 }) {
   const [step, setStep] = useState(initialStep);
-  const [name, setName] = useState(profile.name);
+  const [first, setFirst] = useState(profile.name.trim().split(/\s+/)[0] ?? '');
+  const [last, setLast] = useState(profile.name.trim().split(/\s+/).slice(1).join(' '));
   const [error, setError] = useState('');
 
   return (
     <div className="space-y-6">
-      <p className="text-base text-gray-500">{tf('onboard.step', lang, { n: step === 'profile' ? 1 : 2, total: 2 })}</p>
+      {!nameOnly && <p className="text-base text-gray-500">{tf('onboard.step', lang, { n: step === 'profile' ? 1 : 2, total: 2 })}</p>}
       {step === 'profile' ? (
         <>
           <div>
@@ -30,8 +31,12 @@ export function OnboardingClient({ lang, step: initialStep, profile, options, ma
             <p className="mt-2 text-lg text-gray-700">{t('onboard.profileHint', lang)}</p>
           </div>
           <label className="block">
-            <span className="block text-sm font-medium text-gray-700">{t('onboard.name', lang)}</span>
-            <input className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-base" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+            <span className="block text-lg font-medium text-gray-800">{t('onboard.firstName', lang)} *</span>
+            <input className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-lg" value={first} onChange={(e) => setFirst(e.target.value)} autoComplete="given-name" required />
+          </label>
+          <label className="block">
+            <span className="block text-lg font-medium text-gray-800">{t('onboard.lastName', lang)} *</span>
+            <input className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-3 text-lg" value={last} onChange={(e) => setLast(e.target.value)} autoComplete="family-name" required />
           </label>
           <ProfileForm
             initial={profile.answers}
@@ -39,9 +44,12 @@ export function OnboardingClient({ lang, step: initialStep, profile, options, ma
             lang={lang}
             submitLabel={t('join.next', lang)}
             onSaved={async () => {
-              const res = await post({ step: 'profile_done', name }).catch(() => null);
-              if (res?.ok) setStep('notify');
-              else setError(t('join.saveFailed', lang));
+              if (!first.trim() || !last.trim()) { setError(t('onboard.nameRequired', lang)); return; }
+              const res = await post({ step: nameOnly ? 'name' : 'profile_done', first, last }).catch(() => null);
+              if (res?.status === 400) setError(t('onboard.nameRequired', lang));
+              else if (!res?.ok) setError(t('join.saveFailed', lang));
+              else if (nameOnly) window.location.assign('/app/checkin');
+              else setStep('notify');
             }}
           />
         </>
