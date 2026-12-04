@@ -308,3 +308,48 @@ test('worker info says who is on WhatsApp and lists it as a channel', async () =
   assert.equal(b.on_whatsapp, 'unknown');
   assert.equal(b.reachable_by, 'none');
 });
+
+const attGw = () => createMemoryGateway({
+    Workers: [['phone', 'name', 'active', 'teudat_zeut'], ['972500000001', 'Анна', 'yes', '111111111']],
+    ShiftInstances: [['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status'], ['i1', '', 'Azrieli', '2026-11-17', '08:00', '16:00', '1', 'scheduled']],
+    ShiftAssignments: [['instance_id', 'employee_phone']],
+    Attendance: [
+      ['id', 'instance_id', 'employee_phone', 'date', 'check_in_at', 'check_out_at', 'hours', 'status'],
+      ['a1', 'i1', '972500000001', '2026-11-17', '2026-11-17T06:02:00.000Z', '', '', 'open'],
+    ],
+    Places: [['place_name', 'address', 'active'], ['Azrieli', 'Tel Aviv', 'yes']],
+});
+
+test('list_attendance: records with id and Israel local times', async () => {
+  const g = attGw();
+  const r = await call(g, 'list_attendance', { from: '2026-11-17', to: '2026-11-17' });
+  const [a] = JSON.parse(r.result.content[0].text);
+  assert.equal(a.attendance_id, 'a1');
+  assert.equal(a.name, 'Анна');
+  assert.equal(a.place, 'Azrieli');
+  assert.equal(a.check_in, '2026-11-17 08:02');
+  assert.equal(a.check_out, '');
+});
+
+test('fix_attendance: card shows before → after; ✅ writes the corrected times and hours', async () => {
+  const g = attGw();
+  const bad = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'забыла отметить уход', attendance: { id: 'a1', check_out: '2026-11-17 07:00' } });
+  assert.ok(bad.result.isError, 'check-out before check-in refused');
+  const r = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'забыла отметить уход', attendance: { id: 'a1', check_out: '2026-11-17 16:00' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  assert.equal(row.kind, 'fix_attendance');
+  const res = await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  assert.match(res.cardNote, /Выполнено/);
+  const [att] = rowsToObjects(await g.readTab('Attendance'));
+  assert.equal(att.check_out_at, '2026-11-17T14:00:00.000Z');
+  assert.equal(att.hours, '7.97');
+  assert.equal(att.status, 'corrected');
+  assert.match((await pending(g))[0].result, /Анна.*уход 16:00/);
+});
+
+test('fix_attendance: unknown record or no time → error', async () => {
+  const g = attGw();
+  assert.ok((await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'zz', check_out: '2026-11-17 16:00' } })).result.isError);
+  assert.ok((await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'a1' } })).result.isError);
+});

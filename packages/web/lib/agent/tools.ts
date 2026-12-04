@@ -1,13 +1,13 @@
 import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
   listWorkers, listInstances, listAssignments, listCalls, listTemplates, listRecurring, listLeave, isOnLeave, instancesOverlap, loadReadiness,
-  normalizePhone, todayISO, CALL_REASON_LABEL, createInvite, updateWorkerCells, type Worker,
+  normalizePhone, todayISO, CALL_REASON_LABEL, listAttendance, createInvite, updateWorkerCells, type Worker,
 } from '@scourage/worklog-core';
 import { tellManagers, iso } from '../tell-managers';
 import { loadCallerContext } from '../caller-context';
 import { loadHoursData } from '../data/worker-hours';
 import { addDaysISO } from '../data/worker-checkin';
-import { proposeAction, AGENT_KINDS, type TemplateSpec } from './actions';
+import { proposeAction, AGENT_KINDS, localTime, type TemplateSpec } from './actions';
 
 /**
  * Tools the Hermes agent gets over MCP. Reads are free; create_worker adds an invited worker (and tells the group); every other write is propose_action, which a manager
@@ -126,6 +126,25 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'list_attendance',
+    description: 'Check-in/check-out records between two dates (max 31 days), optionally for one worker (phone or part of name). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. attendance_id is for propose_action fix_attendance.',
+    inputSchema: { type: 'object', properties: { from: DATE, to: DATE, query: { type: 'string' } }, required: ['from', 'to'] },
+    run: async (gw, a) => {
+      const from = str(a.from), to = str(a.to);
+      if (!isDate(from) || !isDate(to) || to < from || addDaysISO(from, 31) < to) throw new Error('from/to must be YYYY-MM-DD, at most 31 days apart');
+      const ws = await listWorkers(gw);
+      const only = str(a.query) ? new Set(findWorkers(ws, str(a.query)).map((w) => w.phone)) : null;
+      const [att, inst] = await Promise.all([listAttendance(gw, { from, to }), listInstances(gw, { from, to })]);
+      const name = new Map(ws.map((w) => [w.phone, w.name]));
+      const shift = new Map(inst.map((i) => [i.id, i]));
+      return att.filter((r) => !only || only.has(r.employeePhone)).sort((x, y) => (x.date + x.checkInAt).localeCompare(y.date + y.checkInAt)).map((r) => ({
+        attendance_id: r.id, date: r.date, name: name.get(r.employeePhone) || r.employeePhone, phone: r.employeePhone,
+        place: shift.get(r.instanceId)?.location ?? '', shift_time: shift.has(r.instanceId) ? `${shift.get(r.instanceId)!.start}–${shift.get(r.instanceId)!.end}` : '',
+        check_in: localTime(r.checkInAt), check_out: localTime(r.checkOutAt), hours: r.hours, status: r.status,
+      }));
+    },
+  },
+  {
     name: 'list_templates',
     description: 'Recurring shift patterns (templates): id, place, label, days with times, valid from/to, and who is permanently on each.',
     inputSchema: { type: 'object', properties: {} },
@@ -197,6 +216,7 @@ export const TOOLS: Tool[] = [
         + 'Picking a channel when asked to "write to" someone: check reachable_by — app/telegram → message_worker, whatsapp → whatsapp_message; both → ask the manager which unless they said; none → say so and give the phone to call.',
       '- set_language: sets the language (lang: ru|he|en) of people (targets). It decides the language of their SMS invitation and of FlowCat messages to them (app, Telegram reminders). The worker can still change it in the app. Workers with no language (lang "" in get_worker) get Russian. Propose it when someone clearly reads only Hebrew/English (e.g. writes in it, hebrew level is native).',
       '- change_sms_template: new wording for the SMS invitation (the only SMS FlowCat sends). Give sms_template = {lang: ru|he|en, text}; text MUST contain {link} and may contain {name}; max 500 chars. No targets. The card shows the current and new text with segments and price ($0.2575 per segment; Cyrillic/Hebrew = 70 chars per segment). Short texts are cheaper.',
+      '- fix_attendance: corrects ONE check-in/check-out record (e.g. the worker forgot to check out). Give attendance = {id (attendance_id from list_attendance), check_in and/or check_out as Israel time "YYYY-MM-DD HH:MM" (a night shift\'s check-out is on the next date)}. No targets. Hours are recalculated from the two times. The card shows old → new times and hours; refused if check-out is before check-in, over 24 h or in the future. A worker with no record at all (never checked in) cannot be fixed this way — say so.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
     inputSchema: {
@@ -216,6 +236,7 @@ export const TOOLS: Tool[] = [
         lang: { type: 'string', enum: ['ru', 'he', 'en'], description: 'for set_language' },
         message: { type: 'string', description: 'for message_worker (max 500 chars) and whatsapp_message (max 1000): exact text the worker gets' },
         sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
+        attendance: { type: 'object', description: 'for fix_attendance', properties: { id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } }, required: ['id'] },
         reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
       },
       required: ['kind', 'reason'],
@@ -229,6 +250,7 @@ export const TOOLS: Tool[] = [
         lang: str(a.lang) || undefined,
         message: str(a.message) || str(a.text) || str(a.body) || undefined,
         smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
+        attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
       });
       if (!r.ok && str(a.kind) === 'message_worker') console.error('message_worker refused; arg keys:', Object.keys(a).join(','));
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
