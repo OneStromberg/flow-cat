@@ -411,6 +411,23 @@ test('delete_place: card warns what goes; ✅ switches it off, deletes schedules
   assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status, 'cancelled');
 });
 
+test('edit_place active: switches a place off and back on; add_place of a switched-off name points to it', async () => {
+  const g = placeGw();
+  const off = await call(g, 'propose_action', { kind: 'edit_place', reason: 'пауза', place: { name: 'Azrieli', active: false } });
+  assert.ok(!off.result.isError, off.result.content[0].text);
+  await decideAction(g, (await pending(g))[0].id, true, 'Алекс', 'https://x');
+  assert.equal(rowsToObjects(await g.readTab('Places'))[0].active, 'no');
+  const dup = await call(g, 'propose_action', { kind: 'add_place', reason: 'x', place: { name: 'Azrieli', lat: 32, lng: 34 } });
+  assert.match(dup.result.content[0].text, /выключен.*edit_place.*active/);
+  const on = await call(g, 'propose_action', { kind: 'edit_place', reason: 'снова работаем', place: { name: 'Azrieli', active: true } });
+  assert.ok(!on.result.isError, on.result.content[0].text);
+  const row = (await pending(g)).find((a) => a.status === 'pending')!;
+  await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  const [p] = rowsToObjects(await g.readTab('Places'));
+  assert.equal(p.active, 'yes');
+  assert.equal(p.base_rate, '55');
+});
+
 test('invite_to_app channel whatsapp: Roma\'s text with the link goes to the outbox; off → link posted for a manager', async () => {
   const { setWaSend } = await import('@scourage/worklog-core');
   const g = gw();

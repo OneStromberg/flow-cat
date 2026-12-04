@@ -51,6 +51,8 @@ const TITLE: Record<AgentKind, string> = {
 export interface PlaceSpec {
   name: string; new_name?: string; address?: string; lat?: string; lng?: string; client?: string; contact?: string;
   geofence_radius_m?: string; notes?: string; grace_mins?: string; place_id?: string;
+  /** edit_place only: 'true' switches the place on, 'false' off (schedules untouched). */
+  active?: string;
 }
 const PLACE_FIELDS: Array<[keyof PlaceSpec, keyof Place, string]> = [
   ['address', 'address', 'Адрес'], ['client', 'client', 'Клиент'], ['contact', 'contact', 'Контакт'],
@@ -66,7 +68,10 @@ async function planPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | '
   for (const k of ['lat', 'lng', 'geofence_radius_m', 'grace_mins'] as const) if (!num(spec[k])) return `${k} must be a number`;
   const places = await listPlaces(gw);
   const taken = (n: string, except = '') => places.some((p) => p.name.toLowerCase() === n.toLowerCase() && p.name !== except);
-  const cur = places.find((p) => p.name === spec.name && p.active);
+  if (spec.active !== undefined && spec.active !== 'true' && spec.active !== 'false') return 'active must be true or false';
+  if (spec.active !== undefined && kind !== 'edit_place') return 'active — только для edit_place';
+  // A switched-off place can only be edited (e.g. switched back on).
+  const cur = places.find((p) => p.name === spec.name && (p.active || kind === 'edit_place'));
   if (kind !== 'add_place' && !cur) return `объект "${spec.name}" не найден (точное имя — из list_places)`;
   if (lookup && spec.address && !(spec.lat && spec.lng)) {
     const g = await geocode(spec.address);
@@ -75,6 +80,8 @@ async function planPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | '
     Object.assign(spec, { lat: g.lat, lng: g.lng, address: g.address, place_id: g.placeId });
   }
   if (kind === 'add_place') {
+    const off = places.find((p) => !p.active && p.name.toLowerCase() === spec.name.toLowerCase());
+    if (off) return `объект "${off.name}" уже есть, но выключен — включить его: edit_place {name: "${off.name}", active: true}`;
     if (taken(spec.name)) return `объект "${spec.name}" уже есть`;
     if (spec.name.includes(',')) return 'в названии нельзя запятую';
     if (!spec.lat || !spec.lng) return 'нужен address или lat/lng — по ним работает зона отметки';
@@ -95,6 +102,9 @@ async function planPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | '
     else if (spec.new_name.includes(',')) return 'в названии нельзя запятую';
   }
   const lines = [`📍 ${iso(cur!.name)}`];
+  if (spec.active !== undefined && (spec.active === 'true') === cur!.active) delete spec.active;
+  if (spec.active === 'true') lines.push('Статус: выключен → включён (работники снова видят объект)');
+  if (spec.active === 'false') lines.push('Статус: включён → выключен (графики и смены не трогаются; убрать их — delete_place)');
   if (spec.new_name) lines.push(`Название: ${iso(cur!.name)} → ${iso(spec.new_name)} (везде: смены, графики, списки работников, часы)`);
   for (const [k, f, l] of PLACE_FIELDS) if (spec[k] !== undefined && spec[k] !== cur![f]) lines.push(`${l}: ${iso(String(cur![f]) || '—')} → ${iso(spec[k]! || '—')}`);
   if ((spec.lat && spec.lat !== cur!.lat) || (spec.lng && spec.lng !== cur!.lng)) lines.push(`Точка: ${mapLink(spec.lat || cur!.lat, spec.lng || cur!.lng)}`);
@@ -121,7 +131,7 @@ async function applyPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 
     const r = await cascadeDeletePlace(gw, spec.name, todayISO(COMPANY_TZ));
     return r.ok ? { ok: true, text: `🗑 Объект ${spec.name} удалён: графиков ${r.templatesDeleted}, отменено смен ${r.instancesCancelled}` } : { ok: false, error: r.error };
   }
-  const u = await updatePlace(gw, spec.name, input);
+  const u = await updatePlace(gw, spec.name, input, spec.active === undefined ? undefined : spec.active === 'true');
   if (!u.ok) return { ok: false, error: u.error };
   if (!spec.new_name) return { ok: true, text: `🏢 Объект ${spec.name} изменён` };
   const r = await renamePlace(gw, spec.name, spec.new_name);

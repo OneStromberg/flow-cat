@@ -80,6 +80,8 @@ export async function updatePlace(
   gateway: SheetsGateway,
   name: string,
   input: AddPlaceInput,
+  /** undefined = keep the current on/off state */
+  active?: boolean,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!numeric(input.lat)) return { ok: false, error: 'lat must be a valid number — select a place from the list' };
   if (!numeric(input.lng)) return { ok: false, error: 'lng must be a valid number — select a place from the list' };
@@ -99,7 +101,7 @@ export async function updatePlace(
 
   const record: Record<string, string> = {
     place_name: name,
-    active: existingActive,
+    active: active === undefined ? existingActive : active ? 'yes' : 'no',
     lat: input.lat.trim(),
     lng: input.lng.trim(),
     place_id: input.placeId.trim(),

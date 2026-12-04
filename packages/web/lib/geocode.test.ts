@@ -10,4 +10,7 @@ test('geocode: first result, not found, denied', async () => {
     { lat: '32.1', lng: '34.8', address: 'A 1, Tel Aviv', placeId: 'P' });
   assert.equal(await geocode('x', fake({ status: 'ZERO_RESULTS' })), null);
   assert.match(String(await geocode('x', fake({ status: 'REQUEST_DENIED' }))), /REQUEST_DENIED/);
+  const denied = String(await geocode('x', fake({ status: 'REQUEST_DENIED', error_message: 'API keys with referer restrictions cannot be used with this API.' })));
+  assert.match(denied, /referer restrictions/);
+  assert.match(denied, /ключ/);
 });
