@@ -150,8 +150,23 @@ const IL = 'Asia/Jerusalem';
 export const localTime = (isoUtc: string) => (isoUtc ? new Date(isoUtc).toLocaleString('sv-SE', { timeZone: IL }).slice(0, 16) : '');
 const LOCAL = /^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)$/;
 
+/** A corrected time more than an hour outside the planned shift — likely a typo, so the card says so (it is still allowed). */
+function outsideShift(s: { date: string; start: string; end: string }, inAt: string, outAt: string): string {
+  const start = Date.parse(localWallClockToUTC(s.date, s.start, IL));
+  const end = Date.parse(localWallClockToUTC(s.date, s.end, IL)) + (s.end <= s.start ? 86_400_000 : 0); // night shift ends next day
+  const plan = `${s.start}–${s.end}`, H = 3_600_000;
+  const dur = (ms: number) => { const m = Math.round(ms / 60_000); return `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ''}`; };
+  const w: string[] = [];
+  const i = inAt ? Date.parse(inAt) : NaN, o = outAt ? Date.parse(outAt) : NaN;
+  if (i < start - H) w.push(`приход на ${dur(start - i)} раньше начала смены ${plan}`);
+  if (i > end) w.push(`приход после конца смены ${plan}`);
+  if (o > end + H) w.push(`уход на ${dur(o - end)} позже конца смены ${plan}`);
+  if (o < start) w.push(`уход раньше начала смены ${plan}`);
+  return w.join('; ');
+}
+
 /** Checks a fix against the current record (at proposal and again at ✅): the card text and the UTC values to write. */
-async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise<{ header: string; summary: string; fields: { checkInAt?: string; checkOutAt?: string } } | string> {
+async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise<{ header: string; summary: string; warning: string; fields: { checkInAt?: string; checkOutAt?: string } } | string> {
   if (!f?.id) return 'attendance: {id, check_in?, check_out?} — id from list_attendance';
   if (!f.check_in && !f.check_out) return 'attendance: give check_in and/or check_out as "YYYY-MM-DD HH:MM" (Israel time)';
   const rec = (await listAttendance(gw, {})).find((r) => r.id === f.id);
@@ -176,14 +191,16 @@ async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise
   const shift = (await listInstances(gw, { from: rec.date, to: rec.date })).find((i) => i.id === rec.instanceId);
   const hm = (t: string) => localTime(t).slice(11) || '—';
   const line = (label: string, was: string, now: string) => `${label}: ${hm(was)} → ${hm(now)}${localTime(now).slice(0, 10) !== rec.date && now ? ` (${localTime(now).slice(0, 10)})` : ''}`;
+  const warning = shift ? outsideShift(shift, inAt, outAt) : '';
   const header = [
     `👤 ${iso(name)} (${toE164(rec.employeePhone)}) · ${rec.date}${shift ? ` · ${iso(shiftLine(shift))}` : ''}`,
+    ...(warning ? [`⚠️ ${warning}`] : []),
     ...(inAt ? [line('Приход', rec.checkInAt, inAt)] : []),
     ...(outAt ? [line('Уход', rec.checkOutAt, outAt)] : []),
     `Часов: ${rec.hours || '—'} → ${newIn && newOut ? hoursBetween(newIn, newOut) : '—'}`,
   ].join('\n');
   const summary = `🕒 ${name}, ${rec.date}:${inAt ? ` приход ${hm(inAt)}` : ''}${outAt ? ` уход ${hm(outAt)}` : ''}, часов: ${newIn && newOut ? hoursBetween(newIn, newOut) : '—'}`;
-  return { header, summary, fields: { ...(inAt ? { checkInAt: inAt } : {}), ...(outAt ? { checkOutAt: outAt } : {}) } };
+  return { header, summary, warning, fields: { ...(inAt ? { checkInAt: inAt } : {}), ...(outAt ? { checkOutAt: outAt } : {}) } };
 }
 
 /** Recurring pattern from the agent: days are 0–6 with 0 = Sunday (Israeli week). */
@@ -268,7 +285,8 @@ export function agentButtons(id: string, n: number) {
 export async function proposeAction(
   gw: SheetsGateway,
   input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string },
-): Promise<{ ok: true; id: string; proposed: number; skipped: string[] } | { ok: false; error: string; skipped?: string[] }> {
+): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string } | { ok: false; error: string; skipped?: string[] }> {
+  let warning = '';
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
   if (input.targets.length > MAX_TARGETS || (!input.targets.length && !NO_TARGETS.includes(kind))) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
@@ -336,6 +354,7 @@ export async function proposeAction(
     const plan = await planFix(gw, input.attendance);
     if (typeof plan === 'string') return { ok: false, error: plan };
     header = plan.header;
+    warning = plan.warning;
     payload = JSON.stringify({ attendance: input.attendance });
     input = { ...input, targets: [] };
   }
@@ -365,7 +384,7 @@ export async function proposeAction(
   const admins = (await listWorkers(gw)).filter((w) => w.admin);
   const list = [header, ok.map((x) => `• ${x.c.line}`).join('\n')].filter(Boolean).join('\n');
   await tellManagers(gw, admins, () => `🤖 Hermes предлагает:\n${TITLE[kind]}${ok.length > 1 ? ` (${ok.length})` : ''}:\n${list}${reason ? `\n\nПочему: ${reason}` : ''}`, { replyMarkup: agentButtons(id, Math.max(ok.length, 1)) });
-  return { ok: true, id, proposed: ok.length, skipped };
+  return { ok: true, id, proposed: ok.length, skipped, ...(warning ? { warning } : {}) };
 }
 
 /** A manager tapped ✅/❌ on a proposal card. Returns the short pop-up text and the line to put on the card. */

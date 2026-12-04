@@ -348,6 +348,19 @@ test('fix_attendance: card shows before → after; ✅ writes the corrected time
   assert.match((await pending(g))[0].result, /Анна.*уход 16:00/);
 });
 
+test('fix_attendance: a time far outside the planned shift is flagged (card still posted); list_places shows switched-off places', async () => {
+  const g = attGw();
+  const r = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'a1', check_out: '2026-11-17 19:30' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.match(JSON.parse(r.result.content[0].text).warning, /уход на 3 ч 30 мин позже конца смены 08:00–16:00/);
+  const ok = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'a1', check_out: '2026-11-17 16:20' } });
+  assert.equal(JSON.parse(ok.result.content[0].text).warning, undefined);
+  const pg = placeGw();
+  await pg.updateRow('Places', 2, ['Azrieli', 'no']);
+  const [p] = JSON.parse((await call(pg, 'list_places', {})).result.content[0].text);
+  assert.equal(p.active, false);
+});
+
 test('fix_attendance: unknown record or no time → error', async () => {
   const g = attGw();
   assert.ok((await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'zz', check_out: '2026-11-17 16:00' } })).result.isError);

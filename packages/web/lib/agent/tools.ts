@@ -127,7 +127,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_attendance',
-    description: 'Check-in/check-out records between two dates (max 31 days), optionally for one worker (phone or part of name). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. attendance_id is for propose_action fix_attendance.',
+    description: 'Check-in/check-out records between two dates (max 31 days), optionally for one worker (phone or part of name). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. shift_time is the PLANNED shift (start–end) — compare it with check_in/check_out to see who is wrong. attendance_id is for propose_action fix_attendance.',
     inputSchema: { type: 'object', properties: { from: DATE, to: DATE, query: { type: 'string' } }, required: ['from', 'to'] },
     run: async (gw, a) => {
       const from = str(a.from), to = str(a.to);
@@ -146,9 +146,9 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_places',
-    description: 'Places (objects) in FlowCat: exact name (use it everywhere), active, address, map link, client, contact, geofence_radius_m (check-in zone), grace_mins (late before an alarm), notes. Inactive ones only with all=true. Change them with propose_action add_place / edit_place / delete_place.',
-    inputSchema: { type: 'object', properties: { all: { type: 'boolean' } } },
-    run: async (gw, a) => (await listPlaces(gw)).filter((p) => a.all === true || p.active).map((p) => ({
+    description: 'Places (objects) in FlowCat: exact name (use it everywhere), active, address, map link, client, contact, geofence_radius_m (check-in zone), grace_mins (late before an alarm), notes. All places, switched-off ones too (active=false). Change them with propose_action add_place / edit_place / delete_place.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (gw) => (await listPlaces(gw)).map((p) => ({
       name: p.name, active: p.active, address: p.address, map: p.lat && p.lng ? `https://maps.google.com/?q=${p.lat},${p.lng}` : '',
       client: p.client, contact: p.contact, geofence_radius_m: p.geofenceRadiusM, grace_mins: p.graceMins, notes: p.notes,
     })),
@@ -226,9 +226,9 @@ export const TOOLS: Tool[] = [
         + 'Picking a channel when asked to "write to" someone: check reachable_by — app/telegram → message_worker, whatsapp → whatsapp_message; both → ask the manager which unless they said; none → say so and give the phone to call.',
       '- set_language: sets the language (lang: ru|he|en) of people (targets). It decides the language of their SMS invitation and of FlowCat messages to them (app, Telegram reminders). The worker can still change it in the app. Workers with no language (lang "" in get_worker) get Russian. Propose it when someone clearly reads only Hebrew/English (e.g. writes in it, hebrew level is native).',
       '- change_sms_template: new wording for the SMS invitation (the only SMS FlowCat sends). Give sms_template = {lang: ru|he|en, text}; text MUST contain {link} and may contain {name}; max 500 chars. No targets. The card shows the current and new text with segments and price ($0.2575 per segment; Cyrillic/Hebrew = 70 chars per segment). Short texts are cheaper.',
-      '- fix_attendance: corrects ONE check-in/check-out record (e.g. the worker forgot to check out). Give attendance = {id (attendance_id from list_attendance), check_in and/or check_out as Israel time "YYYY-MM-DD HH:MM" (a night shift\'s check-out is on the next date)}. No targets. Hours are recalculated from the two times. The card shows old → new times and hours; refused if check-out is before check-in, over 24 h or in the future. A worker with no record at all (never checked in) cannot be fixed this way — say so.',
+      '- fix_attendance: corrects ONE check-in/check-out record (e.g. the worker forgot to check out). Give attendance = {id (attendance_id from list_attendance), check_in and/or check_out as Israel time "YYYY-MM-DD HH:MM" (a night shift\'s check-out is on the next date)}. No targets. Hours are recalculated from the two times. The card shows old → new times and hours; refused if check-out is before check-in, over 24 h or in the future. A time more than 1 h outside the planned shift is allowed but flagged: the result has "warning" — tell the manager. A worker with no record at all (never checked in) cannot be fixed this way — say so.',
       '- add_place: a new place (object). Give place = {name (as the managers call it; no commas), address (FlowCat finds it on Google Maps and the card shows the found address and a map link) OR lat+lng, optional client, contact, geofence_radius_m (check-in zone, metres), grace_mins, notes}. No targets. If lat+lng are given the address is NOT looked up (use this when the lookup fails). Refused if the name exists (if it exists switched off, the error says so — propose edit_place active:true instead) or the address is not found / the lookup fails (the error explains why; then ask for lat/lng from Google Maps).',
-      '- edit_place: change a place. place = {name (exact, from list_places), and only what changes: new_name (renames it EVERYWHERE — shifts, schedules, workers\' place lists, hours), address (looked up again) or lat+lng, client, contact, geofence_radius_m, grace_mins, notes, active (true = switch a switched-off place back on, false = switch off; schedules and shifts stay — to remove them use delete_place)}. Switched-off places: list_places with all=true. The pay rate cannot be changed here — an admin does it in FlowCat. No targets. The card shows old → new.',
+      '- edit_place: change a place. place = {name (exact, from list_places), and only what changes: new_name (renames it EVERYWHERE — shifts, schedules, workers\' place lists, hours), address (looked up again) or lat+lng, client, contact, geofence_radius_m, grace_mins, notes, active (true = switch a switched-off place back on, false = switch off; schedules and shifts stay — to remove them use delete_place)}. Switched-off places are in list_places with active=false. The pay rate cannot be changed here — an admin does it in FlowCat. No targets. The card shows old → new.',
       '- delete_place: place = {name}. On ✅ the place is switched off, its recurring schedules are deleted and their future shifts cancelled (the card shows how many); one-off shifts and past hours stay. No targets. Destructive — propose only when a manager clearly asks.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
@@ -275,7 +275,7 @@ export const TOOLS: Tool[] = [
       });
       if (!r.ok && str(a.kind) === 'message_worker') console.error('message_worker refused; arg keys:', Object.keys(a).join(','));
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
-      return { posted: true, id: r.id, people: r.proposed, skipped: r.skipped, note: 'One card posted to the group; waiting for a manager to tap.' };
+      return { posted: true, id: r.id, people: r.proposed, skipped: r.skipped, ...(r.warning ? { warning: `${r.warning} — the card shows this; tell the manager to check the time` } : {}), note: 'One card posted to the group; waiting for a manager to tap.' };
     },
   },
 ];
