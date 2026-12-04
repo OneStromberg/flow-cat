@@ -353,3 +353,60 @@ test('fix_attendance: unknown record or no time → error', async () => {
   assert.ok((await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'zz', check_out: '2026-11-17 16:00' } })).result.isError);
   assert.ok((await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'a1' } })).result.isError);
 });
+
+const placeGw = () => createMemoryGateway({
+  Workers: [['phone', 'name', 'active', 'teudat_zeut', 'places'], ['972500000001', 'Анна', 'yes', '1', 'Azrieli']],
+  Places: [
+    ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins'],
+    ['Azrieli', 'yes', '32.07', '34.79', '', 'Derech Menachem Begin 132', 'Azrieli Group', '150', '', '55', '', '', ''],
+  ],
+  ShiftTemplates: [['id', 'location', 'label', 'days', 'start', 'end', 'headcount', 'valid_from', 'valid_to', 'active'], ['t1', 'Azrieli', 'утро', 'Sun', '08:00', '16:00', '1', '2026-01-01', '', 'yes']],
+  ShiftInstances: [['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status'], ['i1', 't1', 'Azrieli', '2099-01-04', '08:00', '16:00', '1', 'scheduled']],
+  ShiftAssignments: [['instance_id', 'employee_phone']],
+});
+
+test('list_places: name, address, client, zone; never the pay rate', async () => {
+  const r = await call(placeGw(), 'list_places', {});
+  const [p] = JSON.parse(r.result.content[0].text);
+  assert.equal(p.name, 'Azrieli');
+  assert.equal(p.geofence_radius_m, '150');
+  assert.ok(!('base_rate' in p) && !JSON.stringify(p).includes('55'));
+});
+
+test('add_place: card with address and map link; ✅ creates it; duplicate refused', async () => {
+  const g = placeGw();
+  assert.ok((await call(g, 'propose_action', { kind: 'add_place', reason: 'новый объект', place: { name: 'azrieli', lat: 32, lng: 34 } })).result.isError, 'duplicate name');
+  const r = await call(g, 'propose_action', { kind: 'add_place', reason: 'новый объект', place: { name: 'Ayalon Mall', address: 'Abba Hillel 301', lat: 32.1, lng: 34.8, client: 'Ayalon' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  const p = rowsToObjects(await g.readTab('Places')).find((o) => o.place_name === 'Ayalon Mall');
+  assert.ok(p);
+  assert.equal(p.lat, '32.1');
+  assert.equal(p.client, 'Ayalon');
+});
+
+test('edit_place: rename moves shifts, templates and worker lists; pay rate untouched', async () => {
+  const g = placeGw();
+  const r = await call(g, 'propose_action', { kind: 'edit_place', reason: 'новое имя', place: { name: 'Azrieli', new_name: 'Azrieli Tower', notes: 'вход с парковки' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  const [p] = rowsToObjects(await g.readTab('Places'));
+  assert.equal(p.place_name, 'Azrieli Tower');
+  assert.equal(p.notes, 'вход с парковки');
+  assert.equal(p.base_rate, '55');
+  assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].location, 'Azrieli Tower');
+  assert.equal(rowsToObjects(await g.readTab('Workers'))[0].places, 'Azrieli Tower');
+  assert.match((await pending(g))[0].result, /смен: 1/);
+});
+
+test('delete_place: card warns what goes; ✅ switches it off, deletes schedules, cancels future shifts', async () => {
+  const g = placeGw();
+  const r = await call(g, 'propose_action', { kind: 'delete_place', reason: 'контракт закончился', place: { name: 'Azrieli' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  assert.equal(rowsToObjects(await g.readTab('Places'))[0].active, 'no');
+  assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status, 'cancelled');
+});

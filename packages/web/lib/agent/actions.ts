@@ -1,4 +1,5 @@
-import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, type Place } from '@scourage/worklog-core';
+import { geocode } from '../geocode';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
 import { deliverInvites, type InvitePerson } from '../sms-invite';
 import { randomBytes } from 'node:crypto';
@@ -19,7 +20,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance', 'add_place', 'edit_place', 'delete_place'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -41,7 +42,93 @@ const TITLE: Record<AgentKind, string> = {
   whatsapp_message: '💬 WhatsApp от Ромы',
   change_sms_template: '✏️ Изменить шаблон SMS-приглашения',
   fix_attendance: '🕒 Исправить приход/уход',
+  add_place: '🏢 Новый объект',
+  edit_place: '🏢 Изменить объект',
+  delete_place: '🗑 Удалить объект',
 };
+
+/** A place change from the agent. lat/lng win over address; an address alone is looked up on Google. Pay rate is never touched. */
+export interface PlaceSpec {
+  name: string; new_name?: string; address?: string; lat?: string; lng?: string; client?: string; contact?: string;
+  geofence_radius_m?: string; notes?: string; grace_mins?: string; place_id?: string;
+}
+const PLACE_FIELDS: Array<[keyof PlaceSpec, keyof Place, string]> = [
+  ['address', 'address', 'Адрес'], ['client', 'client', 'Клиент'], ['contact', 'contact', 'Контакт'],
+  ['geofence_radius_m', 'geofenceRadiusM', 'Зона отметки, м'], ['grace_mins', 'graceMins', 'Опоздание без тревоги, мин'], ['notes', 'notes', 'Заметки'],
+];
+const mapLink = (lat: string, lng: string) => `https://maps.google.com/?q=${lat},${lng}`;
+const num = (v: string | undefined) => v === undefined || v === '' || Number.isFinite(Number(v));
+
+/** Validates a place change (again at ✅) and, for a new address, fixes its coordinates so the manager approves the exact spot. */
+async function planPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 'delete_place', raw: PlaceSpec | undefined, lookup = true): Promise<{ header: string; spec: PlaceSpec } | string> {
+  if (!raw?.name?.trim()) return 'place: {name, ...} is required';
+  const spec: PlaceSpec = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v).trim()])) as unknown as PlaceSpec;
+  for (const k of ['lat', 'lng', 'geofence_radius_m', 'grace_mins'] as const) if (!num(spec[k])) return `${k} must be a number`;
+  const places = await listPlaces(gw);
+  const taken = (n: string, except = '') => places.some((p) => p.name.toLowerCase() === n.toLowerCase() && p.name !== except);
+  const cur = places.find((p) => p.name === spec.name && p.active);
+  if (kind !== 'add_place' && !cur) return `объект "${spec.name}" не найден (точное имя — из list_places)`;
+  if (lookup && spec.address && !(spec.lat && spec.lng)) {
+    const g = await geocode(spec.address);
+    if (g === null) return `адрес "${spec.address}" не найден — уточните адрес или дайте lat/lng`;
+    if (typeof g === 'string') return `${g} — дайте координаты lat/lng (из Google Maps)`;
+    Object.assign(spec, { lat: g.lat, lng: g.lng, address: g.address, place_id: g.placeId });
+  }
+  if (kind === 'add_place') {
+    if (taken(spec.name)) return `объект "${spec.name}" уже есть`;
+    if (spec.name.includes(',')) return 'в названии нельзя запятую';
+    if (!spec.lat || !spec.lng) return 'нужен address или lat/lng — по ним работает зона отметки';
+    const lines = [`📍 ${iso(spec.name)}`, spec.address ? `Адрес: ${iso(spec.address)}` : '', `Карта: ${mapLink(spec.lat, spec.lng)}`,
+      ...PLACE_FIELDS.filter(([k]) => k !== 'address' && spec[k]).map(([k, , l]) => `${l}: ${iso(spec[k]!)}`)];
+    return { header: lines.filter(Boolean).join('\n'), spec };
+  }
+  if (kind === 'delete_place') {
+    const today = todayISO(COMPANY_TZ);
+    const tpls = (await listTemplates(gw)).filter((t) => t.active && t.location === cur!.name);
+    const ids = new Set(tpls.map((t) => t.id));
+    const future = (await listInstances(gw, { from: today, to: '9999-12-31' })).filter((i) => i.status !== 'cancelled' && ids.has(i.templateId));
+    return { header: `📍 ${iso(cur!.name)}\nОбъект выключится; удалятся его постоянные графики: ${tpls.length}; отменятся будущие смены по ним: ${future.length}. Разовые смены и прошлые часы останутся.`, spec };
+  }
+  if (spec.new_name !== undefined) {
+    if (!spec.new_name || spec.new_name === cur!.name) delete spec.new_name;
+    else if (taken(spec.new_name, cur!.name)) return `объект "${spec.new_name}" уже есть`;
+    else if (spec.new_name.includes(',')) return 'в названии нельзя запятую';
+  }
+  const lines = [`📍 ${iso(cur!.name)}`];
+  if (spec.new_name) lines.push(`Название: ${iso(cur!.name)} → ${iso(spec.new_name)} (везде: смены, графики, списки работников, часы)`);
+  for (const [k, f, l] of PLACE_FIELDS) if (spec[k] !== undefined && spec[k] !== cur![f]) lines.push(`${l}: ${iso(String(cur![f]) || '—')} → ${iso(spec[k]! || '—')}`);
+  if ((spec.lat && spec.lat !== cur!.lat) || (spec.lng && spec.lng !== cur!.lng)) lines.push(`Точка: ${mapLink(spec.lat || cur!.lat, spec.lng || cur!.lng)}`);
+  if (lines.length === 1) return 'нечего менять';
+  return { header: lines.join('\n'), spec };
+}
+
+/** Runs an approved place card; returns the result line or an error. */
+async function applyPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 'delete_place', spec: PlaceSpec): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const plan = await planPlace(gw, kind, spec, false);
+  if (typeof plan === 'string') return { ok: false, error: plan };
+  const cur = (await listPlaces(gw)).find((p) => p.name === spec.name);
+  const v = (k: keyof PlaceSpec, f: keyof Place) => spec[k] ?? (cur ? String(cur[f]) : '');
+  const input = {
+    name: spec.name, lat: v('lat', 'lat'), lng: v('lng', 'lng'), placeId: v('place_id', 'placeId'), address: v('address', 'address'), client: v('client', 'client'),
+    geofenceRadiusM: v('geofence_radius_m', 'geofenceRadiusM'), contact: v('contact', 'contact'), baseRate: cur?.baseRate ?? '',
+    requiredAttributes: (cur?.requiredAttributes ?? []).join(','), notes: v('notes', 'notes'), graceMins: v('grace_mins', 'graceMins'),
+  };
+  if (kind === 'add_place') {
+    const r = await addPlace(gw, input);
+    return r.ok ? { ok: true, text: `🏢 Объект добавлен: ${spec.name}` } : { ok: false, error: Object.values(r.errors).join('; ') };
+  }
+  if (kind === 'delete_place') {
+    const r = await cascadeDeletePlace(gw, spec.name, todayISO(COMPANY_TZ));
+    return r.ok ? { ok: true, text: `🗑 Объект ${spec.name} удалён: графиков ${r.templatesDeleted}, отменено смен ${r.instancesCancelled}` } : { ok: false, error: r.error };
+  }
+  const u = await updatePlace(gw, spec.name, input);
+  if (!u.ok) return { ok: false, error: u.error };
+  if (!spec.new_name) return { ok: true, text: `🏢 Объект ${spec.name} изменён` };
+  const r = await renamePlace(gw, spec.name, spec.new_name);
+  if (!r.ok) return { ok: false, error: `поля сохранены, но переименовать не удалось: ${r.error}` };
+  const c = r.counts;
+  return { ok: true, text: `🏢 ${spec.name} → ${spec.new_name}: графиков ${c.templates}, смен: ${c.shifts}, записей часов ${c.worklogs}, работников ${c.workers}` };
+}
 
 /** Correction of one attendance record; times are Israel wall clock "YYYY-MM-DD HH:MM". */
 export interface AttendanceFix { id: string; check_in?: string; check_out?: string }
@@ -167,7 +254,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec },
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[] } | { ok: false; error: string; skipped?: string[] }> {
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
@@ -217,6 +304,13 @@ export async function proposeAction(
     if (problem) return { ok: false, error: problem };
     header = smsCardHeader(st.lang, (await getSmsTemplates(gw))[st.lang as SmsLang].text, st.text.trim());
     payload = JSON.stringify({ smsTemplate: { lang: st.lang, text: st.text.trim() } });
+    input = { ...input, targets: [] };
+  }
+  if (kind === 'add_place' || kind === 'edit_place' || kind === 'delete_place') {
+    const plan = await planPlace(gw, kind, input.place);
+    if (typeof plan === 'string') return { ok: false, error: plan };
+    header = plan.header;
+    payload = JSON.stringify({ place: plan.spec });
     input = { ...input, targets: [] };
   }
   if (kind === 'fix_attendance') {
@@ -275,7 +369,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec }; } catch { return {}; } })();
   if (kind === 'change_sms_template') {
     const st = pl.smsTemplate;
     const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
@@ -287,6 +381,16 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     await say(`${result}\n(решение: ${by})`);
     await save('done', result);
     return { popup: result, cardNote: `✅ Выполнено (${by}): ${result}` };
+  }
+  if (kind === 'add_place' || kind === 'edit_place' || kind === 'delete_place') {
+    const r = pl.place ? await applyPlace(gw, kind, pl.place) : { ok: false as const, error: 'нет данных объекта' };
+    if (!r.ok) {
+      await save('rejected', r.error);
+      return { popup: `Нельзя выполнить: ${r.error}`.slice(0, 190), cardNote: `⚠️ Не выполнено: ${r.error}` };
+    }
+    await say(`${r.text}\n(решение: ${by})`);
+    await save('done', r.text);
+    return { popup: r.text.slice(0, 190), cardNote: `✅ Выполнено (${by}): ${r.text}` };
   }
   if (kind === 'fix_attendance') {
     const plan = await planFix(gw, pl.attendance);
@@ -386,7 +490,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   return { popup: note, cardNote: note };
 }
 
-const NO_TARGETS: AgentKind[] = ['create_template', 'change_sms_template', 'fix_attendance'];
+const NO_TARGETS: AgentKind[] = ['create_template', 'change_sms_template', 'fix_attendance', 'add_place', 'edit_place', 'delete_place'];
 
 /** Card body for a template change: what workers get now vs. after ✅, and what one SMS will cost. */
 export function smsCardHeader(lang: string, current: string, next: string): string {

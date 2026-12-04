@@ -1,13 +1,13 @@
 import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
   listWorkers, listInstances, listAssignments, listCalls, listTemplates, listRecurring, listLeave, isOnLeave, instancesOverlap, loadReadiness,
-  normalizePhone, todayISO, CALL_REASON_LABEL, listAttendance, createInvite, updateWorkerCells, type Worker,
+  normalizePhone, todayISO, CALL_REASON_LABEL, listAttendance, listPlaces, createInvite, updateWorkerCells, type Worker,
 } from '@scourage/worklog-core';
 import { tellManagers, iso } from '../tell-managers';
 import { loadCallerContext } from '../caller-context';
 import { loadHoursData } from '../data/worker-hours';
 import { addDaysISO } from '../data/worker-checkin';
-import { proposeAction, AGENT_KINDS, localTime, type TemplateSpec } from './actions';
+import { proposeAction, AGENT_KINDS, localTime, type TemplateSpec, type PlaceSpec } from './actions';
 
 /**
  * Tools the Hermes agent gets over MCP. Reads are free; create_worker adds an invited worker (and tells the group); every other write is propose_action, which a manager
@@ -145,6 +145,15 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: 'list_places',
+    description: 'Places (objects) in FlowCat: exact name (use it everywhere), active, address, map link, client, contact, geofence_radius_m (check-in zone), grace_mins (late before an alarm), notes. Inactive ones only with all=true. Change them with propose_action add_place / edit_place / delete_place.',
+    inputSchema: { type: 'object', properties: { all: { type: 'boolean' } } },
+    run: async (gw, a) => (await listPlaces(gw)).filter((p) => a.all === true || p.active).map((p) => ({
+      name: p.name, active: p.active, address: p.address, map: p.lat && p.lng ? `https://maps.google.com/?q=${p.lat},${p.lng}` : '',
+      client: p.client, contact: p.contact, geofence_radius_m: p.geofenceRadiusM, grace_mins: p.graceMins, notes: p.notes,
+    })),
+  },
+  {
     name: 'list_templates',
     description: 'Recurring shift patterns (templates): id, place, label, days with times, valid from/to, and who is permanently on each.',
     inputSchema: { type: 'object', properties: {} },
@@ -217,6 +226,9 @@ export const TOOLS: Tool[] = [
       '- set_language: sets the language (lang: ru|he|en) of people (targets). It decides the language of their SMS invitation and of FlowCat messages to them (app, Telegram reminders). The worker can still change it in the app. Workers with no language (lang "" in get_worker) get Russian. Propose it when someone clearly reads only Hebrew/English (e.g. writes in it, hebrew level is native).',
       '- change_sms_template: new wording for the SMS invitation (the only SMS FlowCat sends). Give sms_template = {lang: ru|he|en, text}; text MUST contain {link} and may contain {name}; max 500 chars. No targets. The card shows the current and new text with segments and price ($0.2575 per segment; Cyrillic/Hebrew = 70 chars per segment). Short texts are cheaper.',
       '- fix_attendance: corrects ONE check-in/check-out record (e.g. the worker forgot to check out). Give attendance = {id (attendance_id from list_attendance), check_in and/or check_out as Israel time "YYYY-MM-DD HH:MM" (a night shift\'s check-out is on the next date)}. No targets. Hours are recalculated from the two times. The card shows old → new times and hours; refused if check-out is before check-in, over 24 h or in the future. A worker with no record at all (never checked in) cannot be fixed this way — say so.',
+      '- add_place: a new place (object). Give place = {name (as the managers call it; no commas), address (FlowCat finds it on Google Maps and the card shows the found address and a map link) OR lat+lng, optional client, contact, geofence_radius_m (check-in zone, metres), grace_mins, notes}. No targets. Refused if the name exists or the address is not found (then ask for lat/lng from Google Maps).',
+      '- edit_place: change a place. place = {name (exact, from list_places), and only what changes: new_name (renames it EVERYWHERE — shifts, schedules, workers\' place lists, hours), address (looked up again) or lat+lng, client, contact, geofence_radius_m, grace_mins, notes}. The pay rate cannot be changed here — an admin does it in FlowCat. No targets. The card shows old → new.',
+      '- delete_place: place = {name}. On ✅ the place is switched off, its recurring schedules are deleted and their future shifts cancelled (the card shows how many); one-off shifts and past hours stay. No targets. Destructive — propose only when a manager clearly asks.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
     inputSchema: {
@@ -236,6 +248,11 @@ export const TOOLS: Tool[] = [
         lang: { type: 'string', enum: ['ru', 'he', 'en'], description: 'for set_language' },
         message: { type: 'string', description: 'for message_worker (max 500 chars) and whatsapp_message (max 1000): exact text the worker gets' },
         sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
+        place: {
+          type: 'object', description: 'for add_place / edit_place / delete_place',
+          properties: Object.fromEntries(['name', 'new_name', 'address', 'lat', 'lng', 'client', 'contact', 'geofence_radius_m', 'grace_mins', 'notes'].map((k) => [k, { type: 'string' }])),
+          required: ['name'],
+        },
         attendance: { type: 'object', description: 'for fix_attendance', properties: { id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } }, required: ['id'] },
         reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
       },
@@ -250,6 +267,7 @@ export const TOOLS: Tool[] = [
         lang: str(a.lang) || undefined,
         message: str(a.message) || str(a.text) || str(a.body) || undefined,
         smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
+        place: a.place && typeof a.place === 'object' ? (a.place as unknown as PlaceSpec) : undefined,
         attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
       });
       if (!r.ok && str(a.kind) === 'message_worker') console.error('message_worker refused; arg keys:', Object.keys(a).join(','));

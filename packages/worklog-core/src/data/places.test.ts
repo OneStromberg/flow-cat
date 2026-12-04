@@ -202,3 +202,30 @@ test('cascadeDeletePlace: a place with no templates still succeeds with counts o
   }
   assert.equal((await listPlaces(g)).find((p) => p.name === 'Lonely Site')?.active, false);
 });
+
+test('renamePlace: every record that names the place moves to the new name; others untouched', async () => {
+  const { renamePlace } = await import('./places.ts');
+  const g = createMemoryGateway({
+    Places: [['place_name', 'active', 'lat', 'lng'], ['Azrieli', 'yes', '32', '34'], ['Ayalon', 'yes', '32', '34']],
+    ShiftTemplates: [['id', 'location', 'label'], ['t1', 'Azrieli', 'утро'], ['t2', 'Ayalon', 'утро']],
+    ShiftInstances: [['id', 'template_id', 'location', 'date'], ['i1', 't1', 'Azrieli', '2026-12-01'], ['i2', 't2', 'Ayalon', '2026-12-01'], ['i3', '', 'Azrieli', '2026-12-02']],
+    WorkLogs: [['id', 'phone', 'place', 'hours'], ['w1', '9725', 'Azrieli', '8'], ['w2', '9725', 'Ayalon', '8']],
+    Workers: [['phone', 'name', 'places'], ['9721', 'Анна', 'Azrieli, Ayalon'], ['9722', 'Борис', 'Ayalon'], ['9723', 'Вера', 'Azrieli Mall']],
+  });
+  const r = await renamePlace(g, 'Azrieli', 'Azrieli Tower');
+  assert.deepEqual(r, { ok: true, counts: { templates: 1, shifts: 2, worklogs: 1, workers: 1 } });
+  const col = async (tab: string, c: string) => { const [h, ...rows] = await g.readTab(tab); return rows.map((x) => x[h.indexOf(c)]); };
+  assert.deepEqual(await col('Places', 'place_name'), ['Azrieli Tower', 'Ayalon']);
+  assert.deepEqual(await col('ShiftTemplates', 'location'), ['Azrieli Tower', 'Ayalon']);
+  assert.deepEqual(await col('ShiftInstances', 'location'), ['Azrieli Tower', 'Ayalon', 'Azrieli Tower']);
+  assert.deepEqual(await col('WorkLogs', 'place'), ['Azrieli Tower', 'Ayalon']);
+  assert.deepEqual(await col('Workers', 'places'), ['Azrieli Tower, Ayalon', 'Ayalon', 'Azrieli Mall']);
+});
+
+test('renamePlace refuses: unknown place, empty or taken name (any case)', async () => {
+  const { renamePlace } = await import('./places.ts');
+  const g = createMemoryGateway({ Places: [['place_name', 'active'], ['Azrieli', 'yes'], ['Ayalon', 'yes']] });
+  assert.equal((await renamePlace(g, 'Nope', 'X')).ok, false);
+  assert.equal((await renamePlace(g, 'Azrieli', ' ')).ok, false);
+  assert.equal((await renamePlace(g, 'Azrieli', 'ayalon')).ok, false);
+});

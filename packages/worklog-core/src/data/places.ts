@@ -210,3 +210,56 @@ export async function addPlace(
   await gateway.appendRow('Places', objectToRow(record, header));
   return { ok: true };
 }
+
+/** Tabs whose column holds one place name (exact match is renamed). */
+const PLACE_NAME_COLUMNS: Array<[tab: string, col: string, key: 'templates' | 'shifts' | 'worklogs']> = [
+  ['ShiftTemplates', 'location', 'templates'], ['ShiftInstances', 'location', 'shifts'], ['WorkLogs', 'place', 'worklogs'],
+];
+
+/**
+ * Renames a place everywhere its name is stored: Places, shift templates, shifts, old work logs and workers'
+ * place lists (comma-separated). Returns how many rows changed in each.
+ */
+export async function renamePlace(
+  gateway: SheetsGateway, from: string, to: string,
+): Promise<{ ok: true; counts: { templates: number; shifts: number; worklogs: number; workers: number } } | { ok: false; error: string }> {
+  const name = to.trim();
+  if (!name) return { ok: false, error: 'new name is empty' };
+  if (name.includes(',')) return { ok: false, error: 'name cannot contain a comma' };
+  const places = await gateway.readTab('Places');
+  const nameIdx = (places[0] ?? []).map((h) => h.trim()).indexOf('place_name');
+  const i = places.findIndex((r, idx) => idx > 0 && (r[nameIdx] ?? '').trim() === from);
+  if (i < 0) return { ok: false, error: 'Not found' };
+  if (places.some((r, idx) => idx > 0 && idx !== i && (r[nameIdx] ?? '').trim().toLowerCase() === name.toLowerCase())) return { ok: false, error: 'A place with this name already exists' };
+
+  const counts = { templates: 0, shifts: 0, worklogs: 0, workers: 0 };
+  for (const [tab, col, key] of PLACE_NAME_COLUMNS) {
+    const rows = await gateway.readTab(tab);
+    const c = (rows[0] ?? []).map((h) => h.trim()).indexOf(col);
+    if (c < 0) continue;
+    for (let r = 1; r < rows.length; r++) {
+      if ((rows[r][c] ?? '').trim() !== from) continue;
+      const row = [...rows[r]];
+      row[c] = name;
+      await gateway.updateRow(tab, r + 1, row);
+      counts[key]++;
+    }
+  }
+  const workers = await gateway.readTab('Workers');
+  const pc = (workers[0] ?? []).map((h) => h.trim()).indexOf('places');
+  if (pc >= 0) {
+    for (let r = 1; r < workers.length; r++) {
+      const list = (workers[r][pc] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      if (!list.includes(from)) continue;
+      const row = [...workers[r]];
+      row[pc] = list.map((p) => (p === from ? name : p)).join(', ');
+      await gateway.updateRow('Workers', r + 1, row);
+      counts.workers++;
+    }
+  }
+  // The place row last: if anything above fails, a retry still finds the place under its old name.
+  const row = [...places[i]];
+  row[nameIdx] = name;
+  await gateway.updateRow('Places', i + 1, row);
+  return { ok: true, counts };
+}
