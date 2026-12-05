@@ -144,6 +144,9 @@ async function applyPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 
   return { ok: true, text: `🏢 ${spec.name} → ${spec.new_name}: графиков ${c.templates}, смен: ${c.shifts}, записей часов ${c.worklogs}, работников ${c.workers}` };
 }
 
+/** Kinds Volodia may run without a ✅ card when a manager asks directly (owner's decision, 2026-12-05). */
+export const DIRECT_KINDS = ['cancel_shift', 'delete_template', 'unassign_shift'] as const;
+
 type AdminSpec = { instanceId?: string; templateId?: string; label?: string };
 const ADMIN_KINDS = ['cancel_shift', 'delete_template', 'edit_template'] as const;
 /** Cancel one shift / switch off a schedule / rename a schedule: checked at proposal and again at ✅; run() does it and returns the result line. */
@@ -351,8 +354,11 @@ export function agentButtons(id: string, n: number) {
 export async function proposeAction(
   gw: SheetsGateway,
   input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string },
-): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string } | { ok: false; error: string; skipped?: string[] }> {
+  /** Run at once, without a ✅ card — only DIRECT_KINDS (owner's decision); the group still gets the result. */
+  direct = false,
+): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string; result?: string } | { ok: false; error: string; skipped?: string[] }> {
   let warning = '';
+  if (direct && !(DIRECT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `без карточки можно только: ${DIRECT_KINDS.join(', ')}; остальное — propose_action` };
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
   if (input.targets.length > MAX_TARGETS || (!input.targets.length && !NO_TARGETS.includes(kind))) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
@@ -454,6 +460,12 @@ export async function proposeAction(
     id, kind, phone: targets[0]?.phone ?? '', instance_id: targets[0]?.instanceId ?? '', reason, status: 'pending',
     created_at: new Date().toISOString(), targets: JSON.stringify(targets), payload,
   } as Record<string, string>)[k] ?? ''));
+  if (direct) {
+    const by = `Володя без карточки${reason ? ` (${reason.slice(0, 120)})` : ''}`;
+    const d = await decideAction(gw, id, true, by, appUrl(''));
+    const saved = (await rows(gw)).find((r) => r.id === id);
+    return saved?.status === 'done' ? { ok: true, id, proposed: ok.length, skipped, result: saved.result } : { ok: false, error: saved?.result || d.cardNote || d.popup, skipped };
+  }
   const admins = (await listWorkers(gw)).filter((w) => w.admin);
   const list = [header, ok.map((x) => `• ${x.c.line}`).join('\n')].filter(Boolean).join('\n');
   await tellManagers(gw, admins, () => `🤖 Hermes предлагает:\n${TITLE[kind]}${ok.length > 1 ? ` (${ok.length})` : ''}:\n${list}${reason ? `\n\nПочему: ${reason}` : ''}`, { replyMarkup: agentButtons(id, Math.max(ok.length, 1)) });

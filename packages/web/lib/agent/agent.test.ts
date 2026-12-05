@@ -491,6 +491,27 @@ test('edit_template: ✅ changes only the label', async () => {
   assert.equal(t.active, 'yes');
 });
 
+test('do_action: cancel_shift / delete_template / unassign_shift run at once, no card; other kinds refused', async () => {
+  const g = placeGw();
+  await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
+  await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
+  const un = await call(g, 'do_action', { kind: 'unassign_shift', reason: 'менеджер попросил', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
+  assert.ok(!un.result.isError, un.result.content[0].text);
+  assert.match(un.result.content[0].text, /Анна/);
+  const [row] = await pending(g);
+  assert.equal(row.status, 'done');
+  assert.match(row.decided_by, /Володя.*без карточки/);
+  const c = await call(g, 'do_action', { kind: 'cancel_shift', reason: 'дубль', instance_id: 'i1' });
+  assert.ok(!c.result.isError, c.result.content[0].text);
+  assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status, 'cancelled');
+  const d = await call(g, 'do_action', { kind: 'delete_template', reason: 'не нужен', template_id: 't1' });
+  assert.ok(!d.result.isError, d.result.content[0].text);
+  assert.equal(rowsToObjects(await g.readTab('ShiftTemplates'))[0].active, 'no');
+  assert.ok((await call(g, 'do_action', { kind: 'delete_place', reason: 'x', place: { name: 'Azrieli' } })).result.isError);
+  assert.ok((await call(g, 'do_action', { kind: 'cancel_shift', reason: 'x', instance_id: 'nope' })).result.isError);
+  assert.ok((await pending(g)).every((r) => r.status === 'done'), 'no pending cards left');
+});
+
 test('invite_to_app channel whatsapp: Roma\'s text with the link goes to the outbox; off → link posted for a manager', async () => {
   const { setWaSend } = await import('@scourage/worklog-core');
   const g = gw();

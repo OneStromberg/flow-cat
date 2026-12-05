@@ -7,7 +7,7 @@ import { tellManagers, iso } from '../tell-managers';
 import { loadCallerContext } from '../caller-context';
 import { loadHoursData } from '../data/worker-hours';
 import { addDaysISO } from '../data/worker-checkin';
-import { proposeAction, AGENT_KINDS, localTime, shiftBounds, type TemplateSpec, type PlaceSpec } from './actions';
+import { proposeAction, AGENT_KINDS, DIRECT_KINDS, localTime, shiftBounds, type TemplateSpec, type PlaceSpec } from './actions';
 
 /**
  * Tools the Hermes agent gets over MCP. Reads are free; create_worker adds an invited worker (and tells the group); every other write is propose_action, which a manager
@@ -214,6 +214,28 @@ export const TOOLS: Tool[] = [
       await tellManagers(gw, admins, () => `🤖 Hermes добавил работника: ${iso(name)} (+${phone})${city ? `, ${iso(city)}` : ''}. Ещё не в приложении — нужно приглашение.`)
         .catch((e) => console.error('create_worker notice failed:', (e as Error).message));
       return { status: 'created', id: phone, next: 'propose invite_to_app so they get the link and set their ID and password' };
+    },
+  },
+  {
+    name: 'do_action',
+    description: 'Do it NOW, without a ✅ card — ONLY when a manager in the chat directly asked for this exact change. Allowed kinds: cancel_shift (instance_id), delete_template (template_id), unassign_shift (targets with phone + instance_id). Same checks as propose_action; the result is posted to the group so every manager sees it. Cannot be undone by a button — to put someone back use propose_action assign_shift. Anything else (or when unsure) → propose_action.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: [...DIRECT_KINDS] },
+        reason: { type: 'string', description: 'who asked and why, in one line' },
+        instance_id: { type: 'string' }, template_id: { type: 'string' },
+        targets: { type: 'array', maxItems: 30, items: { type: 'object', properties: { phone: { type: 'string' }, instance_id: { type: 'string' } }, required: ['phone'] } },
+      },
+      required: ['kind', 'reason'],
+    },
+    run: async (gw, a) => {
+      const targets = Array.isArray(a.targets) ? (a.targets as Args[]).map((t) => ({ phone: str(t.phone), instanceId: str(t.instance_id) || undefined })) : [];
+      const r = await proposeAction(gw, {
+        kind: str(a.kind), targets, reason: str(a.reason), instanceId: str(a.instance_id) || undefined, templateId: str(a.template_id) || undefined,
+      }, true);
+      if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
+      return { done: true, result: r.result, skipped: r.skipped, note: 'Done; the result was posted to the group.' };
     },
   },
   {
