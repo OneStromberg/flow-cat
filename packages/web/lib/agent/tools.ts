@@ -309,8 +309,9 @@ export const TOOLS: Tool[] = [
       required: ['kind', 'reason', 'decision'],
     },
     run: async (gw, a) => {
-      const decision = str(a.decision) === 'reject' ? 'reject' : str(a.decision) === 'approve' ? 'approve' : '';
-      if (!decision) throw new Error('decision: approve or reject');
+      // A missing decision with the manager's permission quoted means approve — the weak model often drops the field.
+      const decision = str(a.decision) === 'reject' ? 'reject' : str(a.decision) === 'approve' || (!str(a.decision) && str(a.permission)) ? 'approve' : '';
+      if (!decision) throw new Error('Missing field "decision". YOU decide it now, do not ask the manager: call do_action again with decision "approve" (+ permission = the manager\'s exact words allowing it without confirmation) or "reject" (+ note = why). No such words from a manager → use propose_action instead.');
       const r = await proposeAction(gw, cardInput(a), { decision, permission: str(a.permission), note: str(a.note) });
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
       return { decision, result: r.result, skipped: r.skipped, ...(r.warning ? { warning: r.warning } : {}), note: 'The decided card was posted to the group.' };

@@ -502,11 +502,13 @@ test('do_action approve: needs the manager\'s permission words; any kind runs at
   process.env.TELEGRAM_CALLS_CHAT_ID = '-100';
   globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => { sent.push(JSON.parse(init?.body ?? '{}')); return new Response('{"ok":true}'); }) as typeof fetch;
   try {
+    const noDecision = await call(g, 'do_action', { kind: 'unassign_shift', reason: 'x', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
+    assert.match(noDecision.result.content[0].text, /YOU decide/);
     const noPerm = await call(g, 'do_action', { kind: 'unassign_shift', decision: 'approve', reason: 'x', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
     assert.ok(noPerm.result.isError);
     assert.match(noPerm.result.content[0].text, /permission/);
     assert.equal(sent.length, 0);
-    const un = await call(g, 'do_action', { kind: 'unassign_shift', decision: 'approve', permission: 'сними её, можно без подтверждения', reason: 'менеджер попросил', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
+    const un = await call(g, 'do_action', { kind: 'unassign_shift', permission: 'сними её, можно без подтверждения', reason: 'менеджер попросил', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
     assert.ok(!un.result.isError, un.result.content[0].text);
     assert.equal(sent.length, 1, JSON.stringify(sent));
     assert.match(sent[0].text, /Анна/);
