@@ -462,18 +462,26 @@ export async function proposeAction(
   } as Record<string, string>)[k] ?? ''));
   if (direct) {
     const by = `Володя без карточки${reason ? ` (${reason.slice(0, 120)})` : ''}`;
-    const d = await decideAction(gw, id, true, by, appUrl(''));
+    const d = await decideAction(gw, id, true, by, appUrl(''), true);
     const saved = (await rows(gw)).find((r) => r.id === id);
-    return saved?.status === 'done' ? { ok: true, id, proposed: ok.length, skipped, result: saved.result } : { ok: false, error: saved?.result || d.cardNote || d.popup, skipped };
+    const done = saved?.status === 'done';
+    const outcome = done ? `✅ Одобрено Володей — выполнено:\n${saved!.result}` : `❌ Отклонено Володей — не выполнено: ${saved?.result || d.cardNote || d.popup}`;
+    await tellManagers(gw, (await listWorkers(gw)).filter((w) => w.admin), () => `${cardText(kind, ok.map((x) => x.c.line), header, reason)}\n\n${outcome}`);
+    return done ? { ok: true, id, proposed: ok.length, skipped, result: saved.result } : { ok: false, error: saved?.result || d.cardNote || d.popup, skipped };
   }
   const admins = (await listWorkers(gw)).filter((w) => w.admin);
-  const list = [header, ok.map((x) => `• ${x.c.line}`).join('\n')].filter(Boolean).join('\n');
-  await tellManagers(gw, admins, () => `🤖 Hermes предлагает:\n${TITLE[kind]}${ok.length > 1 ? ` (${ok.length})` : ''}:\n${list}${reason ? `\n\nПочему: ${reason}` : ''}`, { replyMarkup: agentButtons(id, Math.max(ok.length, 1)) });
+  await tellManagers(gw, admins, () => `🤖 Hermes предлагает:\n${cardText(kind, ok.map((x) => x.c.line), header, reason)}`, { replyMarkup: agentButtons(id, Math.max(ok.length, 1)) });
   return { ok: true, id, proposed: ok.length, skipped, ...(warning ? { warning } : {}) };
 }
 
+/** The card body (title, people/details, why) — the same for a ✅ card and for one Volodia decided himself. */
+function cardText(kind: AgentKind, lines: string[], header: string, reason: string): string {
+  const list = [header, lines.map((l) => `• ${l}`).join('\n')].filter(Boolean).join('\n');
+  return `${TITLE[kind]}${lines.length > 1 ? ` (${lines.length})` : ''}:\n${list}${reason ? `\n\nПочему: ${reason}` : ''}`;
+}
+
 /** A manager tapped ✅/❌ on a proposal card. Returns the short pop-up text and the line to put on the card. */
-export async function decideAction(gw: SheetsGateway, id: string, approve: boolean, by: string, origin: string): Promise<{ popup: string; cardNote: string }> {
+export async function decideAction(gw: SheetsGateway, id: string, approve: boolean, by: string, origin: string, quiet = false): Promise<{ popup: string; cardNote: string }> {
   const all = await rows(gw);
   const i = all.findIndex((o) => o.id === id);
   if (i < 0) return { popup: 'Предложение не найдено', cardNote: '' };
@@ -486,7 +494,8 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   const save = (status: string, result: string) =>
     gw.updateRow(TAB, i + 2, COLS.map((k) => ({ ...a, ...kept, status, decided_by: by, decided_at: new Date().toISOString(), result } as Record<string, string>)[k] ?? ''));
   const admins = (await listWorkers(gw)).filter((w) => w.admin);
-  const say = (text: string) => tellManagers(gw, admins, () => text);
+  // quiet: do_action posts its own decided card with the result instead.
+  const say = (text: string) => (quiet ? Promise.resolve() : tellManagers(gw, admins, () => text));
 
   if (!approve) {
     await save('rejected', '');

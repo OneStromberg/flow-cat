@@ -512,6 +512,30 @@ test('do_action: cancel_shift / delete_template / unassign_shift run at once, no
   assert.ok((await pending(g)).every((r) => r.status === 'done'), 'no pending cards left');
 });
 
+test('do_action posts the full card to the group, decided by Volodia — no buttons, one message', async () => {
+  const g = placeGw();
+  await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
+  await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
+  const sent: Array<{ text: string; reply_markup?: unknown }> = [];
+  const env = { ...process.env };
+  const realFetch = globalThis.fetch;
+  process.env.TELEGRAM_BOT_TOKEN = 'tok';
+  process.env.TELEGRAM_CALLS_CHAT_ID = '-100';
+  globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => { sent.push(JSON.parse(init?.body ?? '{}')); return new Response('{"ok":true}'); }) as typeof fetch;
+  try {
+    const un = await call(g, 'do_action', { kind: 'unassign_shift', reason: 'менеджер попросил', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
+    assert.ok(!un.result.isError, un.result.content[0].text);
+    assert.equal(sent.length, 1, JSON.stringify(sent));
+    assert.match(sent[0].text, /Анна/);
+    assert.match(sent[0].text, /Почему: менеджер попросил/);
+    assert.match(sent[0].text, /✅ Одобрено Володей/);
+    assert.ok(!sent[0].reply_markup, 'no ✅/❌ buttons');
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});
+
 test('invite_to_app channel whatsapp: Roma\'s text with the link goes to the outbox; off → link posted for a manager', async () => {
   const { setWaSend } = await import('@scourage/worklog-core');
   const g = gw();
