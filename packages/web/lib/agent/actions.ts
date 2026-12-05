@@ -144,8 +144,12 @@ async function applyPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 
   return { ok: true, text: `🏢 ${spec.name} → ${spec.new_name}: графиков ${c.templates}, смен: ${c.shifts}, записей часов ${c.worklogs}, работников ${c.workers}` };
 }
 
-/** Kinds Volodia may run without a ✅ card when a manager asks directly (owner's decision, 2026-12-05). */
-export const DIRECT_KINDS = ['cancel_shift', 'delete_template', 'unassign_shift'] as const;
+/**
+ * do_action: Volodia decides a card himself (owner's decision, 2026-12-05). approve = only when a manager in the chat
+ * explicitly allowed it without confirmation (their words are quoted on the card); reject = Volodia drops a card that
+ * would not move the goal forward. Either way the group sees the full card with the decision.
+ */
+export type DirectDecision = { decision: 'approve' | 'reject'; permission: string; note: string };
 
 type AdminSpec = { instanceId?: string; templateId?: string; label?: string };
 const ADMIN_KINDS = ['cancel_shift', 'delete_template', 'edit_template'] as const;
@@ -354,11 +358,12 @@ export function agentButtons(id: string, n: number) {
 export async function proposeAction(
   gw: SheetsGateway,
   input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string },
-  /** Run at once, without a ✅ card — only DIRECT_KINDS (owner's decision); the group still gets the result. */
-  direct = false,
+  /** Decided by Volodia instead of a manager's tap (do_action). */
+  direct?: DirectDecision,
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string; result?: string } | { ok: false; error: string; skipped?: string[] }> {
   let warning = '';
-  if (direct && !(DIRECT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `без карточки можно только: ${DIRECT_KINDS.join(', ')}; остальное — propose_action` };
+  if (direct?.decision === 'approve' && !direct.permission.trim()) return { ok: false, error: 'permission: quote the manager\'s exact words allowing this without confirmation; without them use propose_action' };
+  if (direct?.decision === 'reject' && !direct.note.trim()) return { ok: false, error: 'note: why you reject it' };
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
   if (input.targets.length > MAX_TARGETS || (!input.targets.length && !NO_TARGETS.includes(kind))) return { ok: false, error: `targets: 1..${MAX_TARGETS} people` };
@@ -461,12 +466,18 @@ export async function proposeAction(
     created_at: new Date().toISOString(), targets: JSON.stringify(targets), payload,
   } as Record<string, string>)[k] ?? ''));
   if (direct) {
-    const by = `Володя без карточки${reason ? ` (${reason.slice(0, 120)})` : ''}`;
-    const d = await decideAction(gw, id, true, by, appUrl(''), true);
+    const approve = direct.decision === 'approve';
+    const permission = direct.permission.trim().slice(0, 200);
+    const note = direct.note.trim().slice(0, 300);
+    const by = approve ? `Володя без подтверждения (разрешил: «${permission}»)` : `Володя отклонил: ${note}`;
+    const d = await decideAction(gw, id, approve, by, appUrl(''), true);
     const saved = (await rows(gw)).find((r) => r.id === id);
     const done = saved?.status === 'done';
-    const outcome = done ? `✅ Одобрено Володей — выполнено:\n${saved!.result}` : `❌ Отклонено Володей — не выполнено: ${saved?.result || d.cardNote || d.popup}`;
-    await tellManagers(gw, (await listWorkers(gw)).filter((w) => w.admin), () => `${cardText(kind, ok.map((x) => x.c.line), header, reason)}\n\n${outcome}`);
+    const outcome = !approve ? `❌ Отклонено Володей: ${note}\nНичего не изменено.`
+      : done ? `✅ Одобрено Володей без подтверждения\nРазрешение: «${permission}»${note ? `\n${note}` : ''}\n\nВыполнено:\n${saved!.result}`
+      : `⚠️ Одобрено Володей, но не выполнено: ${saved?.result || d.cardNote || d.popup}`;
+    await tellManagers(gw, (await listWorkers(gw)).filter((w) => w.admin), () => `🤖 Карточка Володи:\n${cardText(kind, ok.map((x) => x.c.line), header, reason)}\n\n${outcome}`);
+    if (!approve) return { ok: true, id, proposed: 0, skipped, result: 'rejected — nothing changed; the group sees the rejected card' };
     return done ? { ok: true, id, proposed: ok.length, skipped, result: saved.result } : { ok: false, error: saved?.result || d.cardNote || d.popup, skipped };
   }
   const admins = (await listWorkers(gw)).filter((w) => w.admin);

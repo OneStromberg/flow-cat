@@ -7,7 +7,7 @@ import { tellManagers, iso } from '../tell-managers';
 import { loadCallerContext } from '../caller-context';
 import { loadHoursData } from '../data/worker-hours';
 import { addDaysISO } from '../data/worker-checkin';
-import { proposeAction, AGENT_KINDS, DIRECT_KINDS, localTime, shiftBounds, type TemplateSpec, type PlaceSpec } from './actions';
+import { proposeAction, AGENT_KINDS, localTime, shiftBounds, type TemplateSpec, type PlaceSpec } from './actions';
 
 /**
  * Tools the Hermes agent gets over MCP. Reads are free; create_worker adds an invited worker (and tells the group); every other write is propose_action, which a manager
@@ -72,6 +72,34 @@ function findWorkers(ws: Worker[], q: string): Worker[] {
   const s = q.toLowerCase();
   return ws.filter((w) => w.name.toLowerCase().includes(s));
 }
+
+/** Card fields shared by propose_action and do_action. */
+const CARD_PROPS = {
+    kind: { type: 'string', enum: [...AGENT_KINDS] },
+    targets: { type: 'array', maxItems: 30, items: { type: 'object', properties: { phone: { type: 'string' }, instance_id: { type: 'string' } }, required: ['phone'] } },
+    template: {
+      type: 'object',
+      properties: {
+        place: { type: 'string' }, label: { type: 'string' }, valid_from: { type: 'string' }, valid_to: { type: 'string' }, headcount: { type: 'number' },
+        schedule: { type: 'array', items: { type: 'object', properties: { days: { type: 'array', items: { type: 'integer' } }, start: { type: 'string' }, end: { type: 'string' } }, required: ['days', 'start', 'end'] } },
+      },
+      required: ['place', 'schedule', 'valid_from'],
+    },
+    template_id: { type: 'string' },
+    instance_id: { type: 'string', description: 'for cancel_shift (from list_shifts)' },
+    label: { type: 'string', description: 'for edit_template: the new name of the schedule' },
+    lang: { type: 'string', enum: ['ru', 'he', 'en'], description: 'for set_language' },
+    message: { type: 'string', description: 'for message_worker (max 500 chars) and whatsapp_message (max 1000): exact text the worker gets' },
+    sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
+    place: {
+      type: 'object', description: 'for add_place / edit_place / delete_place',
+      properties: { ...Object.fromEntries(['name', 'new_name', 'address', 'lat', 'lng', 'client', 'contact', 'geofence_radius_m', 'grace_mins', 'notes'].map((k) => [k, { type: 'string' }])), active: { type: 'boolean', description: 'edit_place only: true = switch on, false = switch off' } },
+      required: ['name'],
+    },
+    channel: { type: 'string', enum: ['sms', 'whatsapp'], description: 'for invite_to_app: sms (default) or whatsapp' },
+    attendance: { type: 'object', description: 'for fix_attendance', properties: { id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } }, required: ['id'] },
+    reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
+};
 
 export const TOOLS: Tool[] = [
   {
@@ -217,28 +245,6 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    name: 'do_action',
-    description: 'Do it NOW, without a ✅ card — ONLY when a manager in the chat directly asked for this exact change. Allowed kinds: cancel_shift (instance_id), delete_template (template_id), unassign_shift (targets with phone + instance_id). Same checks as propose_action; the result is posted to the group so every manager sees it. Cannot be undone by a button — to put someone back use propose_action assign_shift. Anything else (or when unsure) → propose_action.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        kind: { type: 'string', enum: [...DIRECT_KINDS] },
-        reason: { type: 'string', description: 'who asked and why, in one line' },
-        instance_id: { type: 'string' }, template_id: { type: 'string' },
-        targets: { type: 'array', maxItems: 30, items: { type: 'object', properties: { phone: { type: 'string' }, instance_id: { type: 'string' } }, required: ['phone'] } },
-      },
-      required: ['kind', 'reason'],
-    },
-    run: async (gw, a) => {
-      const targets = Array.isArray(a.targets) ? (a.targets as Args[]).map((t) => ({ phone: str(t.phone), instanceId: str(t.instance_id) || undefined })) : [];
-      const r = await proposeAction(gw, {
-        kind: str(a.kind), targets, reason: str(a.reason), instanceId: str(a.instance_id) || undefined, templateId: str(a.template_id) || undefined,
-      }, true);
-      if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
-      return { done: true, result: r.result, skipped: r.skipped, note: 'Done; the result was posted to the group.' };
-    },
-  },
-  {
     name: 'propose_action',
     description: [
       'Propose ONE change for one or many people (up to 30): FlowCat posts ONE card in the managers\' group with "✅ Да, всем N" / "❌ Нет". Nothing happens until a manager taps ✅; then the card shows the outcome and FlowCat posts the result. People for whom the action is impossible are skipped and returned in "skipped".',
@@ -269,54 +275,59 @@ export const TOOLS: Tool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: [...AGENT_KINDS] },
-        targets: { type: 'array', maxItems: 30, items: { type: 'object', properties: { phone: { type: 'string' }, instance_id: { type: 'string' } }, required: ['phone'] } },
-        template: {
-          type: 'object',
-          properties: {
-            place: { type: 'string' }, label: { type: 'string' }, valid_from: { type: 'string' }, valid_to: { type: 'string' }, headcount: { type: 'number' },
-            schedule: { type: 'array', items: { type: 'object', properties: { days: { type: 'array', items: { type: 'integer' } }, start: { type: 'string' }, end: { type: 'string' } }, required: ['days', 'start', 'end'] } },
-          },
-          required: ['place', 'schedule', 'valid_from'],
-        },
-        template_id: { type: 'string' },
-        instance_id: { type: 'string', description: 'for cancel_shift (from list_shifts)' },
-        label: { type: 'string', description: 'for edit_template: the new name of the schedule' },
-        lang: { type: 'string', enum: ['ru', 'he', 'en'], description: 'for set_language' },
-        message: { type: 'string', description: 'for message_worker (max 500 chars) and whatsapp_message (max 1000): exact text the worker gets' },
-        sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
-        place: {
-          type: 'object', description: 'for add_place / edit_place / delete_place',
-          properties: { ...Object.fromEntries(['name', 'new_name', 'address', 'lat', 'lng', 'client', 'contact', 'geofence_radius_m', 'grace_mins', 'notes'].map((k) => [k, { type: 'string' }])), active: { type: 'boolean', description: 'edit_place only: true = switch on, false = switch off' } },
-          required: ['name'],
-        },
-        channel: { type: 'string', enum: ['sms', 'whatsapp'], description: 'for invite_to_app: sms (default) or whatsapp' },
-        attendance: { type: 'object', description: 'for fix_attendance', properties: { id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } }, required: ['id'] },
-        reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
+        ...CARD_PROPS,
       },
       required: ['kind', 'reason'],
     },
     run: async (gw, a) => {
-      const targets = (Array.isArray(a.targets) ? a.targets : []).map((t: Record<string, unknown>) => ({ phone: str(t?.phone), instanceId: str(t?.instance_id) || undefined }));
-      const r = await proposeAction(gw, {
-        kind: str(a.kind), targets, reason: str(a.reason),
-        template: a.template && typeof a.template === 'object' ? (a.template as TemplateSpec) : undefined,
-        templateId: str(a.template_id) || undefined,
-        lang: str(a.lang) || undefined,
-        message: str(a.message) || str(a.text) || str(a.body) || undefined,
-        smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
-        channel: str(a.channel) || undefined,
-        instanceId: str(a.instance_id) || undefined,
-        label: str(a.label) || undefined,
-        place: a.place && typeof a.place === 'object' ? (a.place as unknown as PlaceSpec) : undefined,
-        attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
-      });
+      const r = await proposeAction(gw, cardInput(a));
       if (!r.ok && str(a.kind) === 'message_worker') console.error('message_worker refused; arg keys:', Object.keys(a).join(','));
       if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
       return { posted: true, id: r.id, people: r.proposed, skipped: r.skipped, ...(r.warning ? { warning: `${r.warning} — the card shows this; tell the manager to check the time` } : {}), note: 'One card posted to the group; waiting for a manager to tap.' };
     },
   },
+  {
+    name: 'do_action',
+    description: 'Decide a card YOURSELF instead of waiting for a manager\'s ✅. Same kinds, fields and checks as propose_action, plus decision. '
+      + 'decision "approve": FlowCat runs it at once. ONLY when a manager in the chat EXPLICITLY said this may be done without confirmation (e.g. «можно без подтверждения», «делай без карточки») — put their exact words in permission. A plain request ("отмени смену") is NOT permission: use propose_action. '
+      + 'decision "reject": you drop a card you were about to make (or were asked to make) because it does not move the managers\' goal forward, contradicts what they said, or looks like a mistake — write why in note; nothing changes. '
+      + 'Either way the group gets the full card marked "одобрено Володей" / "отклонено Володей". Nothing is undone by a button — to reverse, propose the opposite action.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...CARD_PROPS,
+        decision: { type: 'string', enum: ['approve', 'reject'] },
+        permission: { type: 'string', description: 'approve: the manager\'s exact words allowing it without confirmation' },
+        note: { type: 'string', description: 'reject: why (required); approve: optional comment' },
+      },
+      required: ['kind', 'reason', 'decision'],
+    },
+    run: async (gw, a) => {
+      const decision = str(a.decision) === 'reject' ? 'reject' : str(a.decision) === 'approve' ? 'approve' : '';
+      if (!decision) throw new Error('decision: approve or reject');
+      const r = await proposeAction(gw, cardInput(a), { decision, permission: str(a.permission), note: str(a.note) });
+      if (!r.ok) throw new Error(`${r.error}${r.skipped?.length ? `; skipped: ${r.skipped.join('; ')}` : ''}`);
+      return { decision, result: r.result, skipped: r.skipped, ...(r.warning ? { warning: r.warning } : {}), note: 'The decided card was posted to the group.' };
+    },
+  },
 ];
+
+function cardInput(a: Args): Parameters<typeof proposeAction>[1] {
+  const targets = (Array.isArray(a.targets) ? a.targets : []).map((t: Record<string, unknown>) => ({ phone: str(t?.phone), instanceId: str(t?.instance_id) || undefined }));
+  return {
+    kind: str(a.kind), targets, reason: str(a.reason),
+    template: a.template && typeof a.template === 'object' ? (a.template as TemplateSpec) : undefined,
+    templateId: str(a.template_id) || undefined,
+    lang: str(a.lang) || undefined,
+    message: str(a.message) || str(a.text) || str(a.body) || undefined,
+    smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
+    channel: str(a.channel) || undefined,
+    instanceId: str(a.instance_id) || undefined,
+    label: str(a.label) || undefined,
+    place: a.place && typeof a.place === 'object' ? (a.place as unknown as PlaceSpec) : undefined,
+    attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
+  };
+}
 
 /** MCP JSON-RPC (stateless, JSON responses). Returns null for notifications (no reply). */
 export async function handleMcp(gw: SheetsGateway, msg: { id?: unknown; method?: string; params?: Record<string, unknown> }, tz: string) {

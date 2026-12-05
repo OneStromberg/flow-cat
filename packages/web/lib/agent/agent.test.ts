@@ -491,28 +491,7 @@ test('edit_template: ✅ changes only the label', async () => {
   assert.equal(t.active, 'yes');
 });
 
-test('do_action: cancel_shift / delete_template / unassign_shift run at once, no card; other kinds refused', async () => {
-  const g = placeGw();
-  await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
-  await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
-  const un = await call(g, 'do_action', { kind: 'unassign_shift', reason: 'менеджер попросил', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
-  assert.ok(!un.result.isError, un.result.content[0].text);
-  assert.match(un.result.content[0].text, /Анна/);
-  const [row] = await pending(g);
-  assert.equal(row.status, 'done');
-  assert.match(row.decided_by, /Володя.*без карточки/);
-  const c = await call(g, 'do_action', { kind: 'cancel_shift', reason: 'дубль', instance_id: 'i1' });
-  assert.ok(!c.result.isError, c.result.content[0].text);
-  assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status, 'cancelled');
-  const d = await call(g, 'do_action', { kind: 'delete_template', reason: 'не нужен', template_id: 't1' });
-  assert.ok(!d.result.isError, d.result.content[0].text);
-  assert.equal(rowsToObjects(await g.readTab('ShiftTemplates'))[0].active, 'no');
-  assert.ok((await call(g, 'do_action', { kind: 'delete_place', reason: 'x', place: { name: 'Azrieli' } })).result.isError);
-  assert.ok((await call(g, 'do_action', { kind: 'cancel_shift', reason: 'x', instance_id: 'nope' })).result.isError);
-  assert.ok((await pending(g)).every((r) => r.status === 'done'), 'no pending cards left');
-});
-
-test('do_action posts the full card to the group, decided by Volodia — no buttons, one message', async () => {
+test('do_action approve: needs the manager\'s permission words; any kind runs at once, full card to the group', async () => {
   const g = placeGw();
   await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
   await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
@@ -523,13 +502,50 @@ test('do_action posts the full card to the group, decided by Volodia — no butt
   process.env.TELEGRAM_CALLS_CHAT_ID = '-100';
   globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => { sent.push(JSON.parse(init?.body ?? '{}')); return new Response('{"ok":true}'); }) as typeof fetch;
   try {
-    const un = await call(g, 'do_action', { kind: 'unassign_shift', reason: 'менеджер попросил', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
+    const noPerm = await call(g, 'do_action', { kind: 'unassign_shift', decision: 'approve', reason: 'x', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
+    assert.ok(noPerm.result.isError);
+    assert.match(noPerm.result.content[0].text, /permission/);
+    assert.equal(sent.length, 0);
+    const un = await call(g, 'do_action', { kind: 'unassign_shift', decision: 'approve', permission: 'сними её, можно без подтверждения', reason: 'менеджер попросил', targets: [{ phone: '972500000001', instance_id: 'i1' }] });
     assert.ok(!un.result.isError, un.result.content[0].text);
     assert.equal(sent.length, 1, JSON.stringify(sent));
     assert.match(sent[0].text, /Анна/);
     assert.match(sent[0].text, /Почему: менеджер попросил/);
     assert.match(sent[0].text, /✅ Одобрено Володей/);
+    assert.match(sent[0].text, /можно без подтверждения/);
     assert.ok(!sent[0].reply_markup, 'no ✅/❌ buttons');
+    const [row] = await pending(g);
+    assert.equal(row.status, 'done');
+    assert.match(row.decided_by, /Володя без подтверждения/);
+    // a kind outside the old three: edit_template
+    const e = await call(g, 'do_action', { kind: 'edit_template', decision: 'approve', permission: 'переименуй, без карточки', reason: 'x', template_id: 't1', label: 'ночь' });
+    assert.ok(!e.result.isError, e.result.content[0].text);
+    assert.equal(rowsToObjects(await g.readTab('ShiftTemplates'))[0].label, 'ночь');
+    assert.ok((await call(g, 'do_action', { kind: 'cancel_shift', decision: 'approve', permission: 'ok', reason: 'x', instance_id: 'nope' })).result.isError);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});
+
+test('do_action reject: nothing changes, the group sees the rejected card with the reason', async () => {
+  const g = placeGw();
+  await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
+  await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
+  const sent: Array<{ text: string }> = [];
+  const env = { ...process.env };
+  const realFetch = globalThis.fetch;
+  process.env.TELEGRAM_BOT_TOKEN = 'tok';
+  process.env.TELEGRAM_CALLS_CHAT_ID = '-100';
+  globalThis.fetch = (async (_u: unknown, init?: { body?: string }) => { sent.push(JSON.parse(init?.body ?? '{}')); return new Response('{"ok":true}'); }) as typeof fetch;
+  try {
+    assert.ok((await call(g, 'do_action', { kind: 'cancel_shift', decision: 'reject', reason: 'x', instance_id: 'i1' })).result.isError, 'reject needs a note');
+    const r = await call(g, 'do_action', { kind: 'cancel_shift', decision: 'reject', note: 'на смене Анна, её некем заменить', reason: 'дубль?', instance_id: 'i1' });
+    assert.ok(!r.result.isError, r.result.content[0].text);
+    assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status === 'cancelled', false);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /❌ Отклонено Володей: на смене Анна/);
+    assert.equal((await pending(g))[0].status, 'rejected');
   } finally {
     globalThis.fetch = realFetch;
     process.env = env;
