@@ -581,3 +581,33 @@ test('invite_to_app channel whatsapp: worker known not on WhatsApp is skipped; b
   assert.match(r.result.content[0].text, /нет WhatsApp/);
   assert.ok((await call(g, 'propose_action', { kind: 'invite_to_app', channel: 'pigeon', targets: [{ phone: '0500000002' }], reason: 'x' })).result.isError);
 });
+
+test('mark_absent: card lists her shifts in the dates; ✅ records approved leave and takes her off them', async () => {
+  const g = placeGw();
+  await g.appendRow('ShiftInstances', ['i2', 't1', 'Azrieli', '2099-01-11', '08:00', '16:00', '1', 'scheduled']);
+  await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
+  await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
+  await g.appendRow('ShiftAssignments', ['i2', '972500000001', 'assigned']);
+  assert.ok((await call(g, 'propose_action', { kind: 'mark_absent', reason: 'x', targets: [{ phone: '972500000001' }], leave: { type: 'sick', from: '2099-01-05', to: '2099-01-04' } })).result.isError, 'from > to');
+  const r = await call(g, 'propose_action', { kind: 'mark_absent', reason: 'болеет', targets: [{ phone: '972500000001' }], leave: { type: 'sick', from: '2099-01-04', to: '2099-01-04' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  await decideAction(g, (await pending(g))[0].id, true, 'Рома', 'https://x');
+  const [lv] = rowsToObjects(await g.readTab('Leave'));
+  assert.equal(lv.type, 'sick');
+  assert.equal(lv.status, 'approved');
+  assert.equal(lv.from, '2099-01-04');
+  const left = rowsToObjects(await g.readTab('ShiftAssignments')).filter((x) => x.status === 'assigned').map((x) => x.instance_id);
+  assert.deepEqual(left, ['i2'], 'only the shift in the dates is freed');
+  assert.match((await pending(g))[0].result, /болеет 04\.01.*нужна замена/);
+});
+
+test('list_shifts query: by Hebrew place part or worker name', async () => {
+  const g = placeGw();
+  await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
+  await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
+  const q = async (query: string) => JSON.parse((await call(g, 'list_shifts', { from: '2099-01-01', to: '2099-01-20', query })).result.content[0].text).length;
+  assert.equal(await q('azri'), 1);
+  assert.equal(await q('анна'), 1);
+  assert.equal(await q('0500000001'), 1);
+  assert.equal(await q('нет такого'), 0);
+});

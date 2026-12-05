@@ -97,6 +97,7 @@ const CARD_PROPS = {
       required: ['name'],
     },
     channel: { type: 'string', enum: ['sms', 'whatsapp'], description: 'for invite_to_app: sms (default) or whatsapp' },
+    leave: { type: 'object', description: 'for mark_absent', properties: { type: { type: 'string', enum: ['sick', 'vacation', 'unpaid', 'other'] }, from: { type: 'string' }, to: { type: 'string' } }, required: ['type', 'from', 'to'] },
     attendance: { type: 'object', description: 'for fix_attendance', properties: { id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } }, required: ['id'] },
     reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
 };
@@ -110,14 +111,18 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_shifts',
-    description: 'Shifts between two dates (max 31 days) with assigned workers and their confirmation. Includes instance_id for propose_action.',
-    inputSchema: { type: 'object', properties: { from: DATE, to: DATE }, required: ['from', 'to'] },
+    description: 'Shifts between two dates (max 31 days) with assigned workers and their confirmation. Includes instance_id for propose_action. Place and worker names are mostly in HEBREW (e.g. ויקטורי הרצליה, ילנה רוגק) — to find one, pass query = part of the place name, worker name (as written in FlowCat) or phone; read every row before saying a shift does not exist.',
+    inputSchema: { type: 'object', properties: { from: DATE, to: DATE, query: { type: 'string', description: 'optional: part of place / worker name, or phone' } }, required: ['from', 'to'] },
     run: async (gw, a) => {
       const from = str(a.from), to = str(a.to);
       if (!isDate(from) || !isDate(to) || to < from || addDaysISO(from, 31) < to) throw new Error('from/to must be YYYY-MM-DD, at most 31 days apart');
       const [inst, asg, ws] = await Promise.all([listInstances(gw, { from, to }), listAssignments(gw), listWorkers(gw)]);
       const name = new Map(ws.map((w) => [w.phone, w.name]));
-      return inst.filter((i) => i.status !== 'cancelled').sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start)).map((i) => ({
+      const q = str(a.query).toLowerCase();
+      const qPhone = q.replace(/\D/g, '').replace(/^0/, '');
+      const hit = (i: { location: string; id: string }) => !q || i.location.toLowerCase().includes(q)
+        || asg.some((x) => x.instanceId === i.id && ((name.get(x.employeePhone) ?? '').toLowerCase().includes(q) || (qPhone.length >= 6 && x.employeePhone.includes(qPhone))));
+      return inst.filter((i) => i.status !== 'cancelled' && hit(i)).sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start)).map((i) => ({
         instance_id: i.id, date: i.date, start: i.start, end: i.end, place: i.location, headcount: i.headcount,
         people: asg.filter((x) => x.instanceId === i.id).map((x) => ({ name: name.get(x.employeePhone) || x.employeePhone, phone: x.employeePhone, confirmed: x.confirmed || '' })),
       }));
@@ -269,6 +274,7 @@ export const TOOLS: Tool[] = [
       '- cancel_shift: cancels ONE future shift. Give instance_id (top level, from list_shifts). No targets. The card lists who is on it; FlowCat does NOT tell them — the result lists name + phone for a manager to call. To take one person off a shift and keep the shift, use unassign_shift instead.',
       '- delete_template: switches off a recurring schedule (template_id from list_templates) and cancels its future shifts from tomorrow; today\'s shift stays. No targets. The card shows how many shifts go and who is on the schedule (they are not told — the result lists them).',
       '- edit_template: renames a schedule. Give template_id and label (the new name, max 60 chars). No targets. Only the name changes — times, days, pay stay.',
+      '- mark_absent: a worker is sick / on vacation / away and will not come. targets = the people (phone only), leave = {type: sick|vacation|unpaid|other, from YYYY-MM-DD, to YYYY-MM-DD (same date for one day)}. On ✅ FlowCat records approved leave and takes them off ALL their shifts in those dates (the card lists them), so no more missed-check-in alarms. The worker is not notified. Their places become free — then suggest a replacement (free_workers → assign_shift).',
       '- delete_place: place = {name}. On ✅ the place is switched off, its recurring schedules are deleted and their future shifts cancelled (the card shows how many); one-off shifts and past hours stay. No targets. Destructive — propose only when a manager clearly asks.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
@@ -325,6 +331,7 @@ function cardInput(a: Args): Parameters<typeof proposeAction>[1] {
     instanceId: str(a.instance_id) || undefined,
     label: str(a.label) || undefined,
     place: a.place && typeof a.place === 'object' ? (a.place as unknown as PlaceSpec) : undefined,
+    leave: a.leave && typeof a.leave === 'object' ? { type: str((a.leave as Args).type), from: str((a.leave as Args).from), to: str((a.leave as Args).to) } : undefined,
     attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
   };
 }

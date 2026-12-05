@@ -1,4 +1,4 @@
-import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, type Place } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, addLeave, setLeaveStatus, type Place } from '@scourage/worklog-core';
 import { addDaysISO } from '../data/worker-checkin';
 import { geocode } from '../geocode';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
@@ -21,7 +21,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template', 'mark_absent'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -49,6 +49,7 @@ const TITLE: Record<AgentKind, string> = {
   cancel_shift: '🚫 Отменить смену',
   delete_template: '🗑 Удалить постоянный график',
   edit_template: '✏️ Переименовать график',
+  mark_absent: '🤒 Отметить отсутствие',
 };
 
 /** A place change from the agent. lat/lng win over address; an address alone is looked up on Google. Pay rate is never touched. */
@@ -297,10 +298,22 @@ function templateDayTimes(t: TemplateSpec): DayTime[] | string {
 
 const scheduleLine = (dts: DayTime[]) => dts.map((d) => `${DAY_RU[DAY.indexOf(d.day)]} ${d.start}–${d.end}`).join(', ');
 
+/** mark_absent: a sick day / vacation from..to (YYYY-MM-DD). */
+export interface LeaveSpec { type: string; from: string; to: string }
+const LEAVE_RU: Record<string, string> = { sick: 'болеет', vacation: 'отпуск', unpaid: 'за свой счёт', other: 'отсутствует' };
+const ddmm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+const leaveLine = (l: LeaveSpec) => `${LEAVE_RU[l.type]} ${ddmm(l.from)}${l.to !== l.from ? `–${ddmm(l.to)}` : ''}`;
+function checkLeave(l: LeaveSpec | undefined): string | null {
+  if (!l || !LEAVE_RU[l.type]) return 'leave = {type: sick|vacation|unpaid|other, from, to}';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(l.from) || !/^\d{4}-\d{2}-\d{2}$/.test(l.to) || l.from > l.to) return 'leave.from / leave.to: YYYY-MM-DD, from <= to';
+  if (addDaysISO(l.from, 62) < l.to) return 'leave: at most 2 months at once';
+  return null;
+}
+
 interface Checked { worker: Worker; shift?: ShiftInstance; off?: ShiftInstance[]; line: string }
 
 /** Is the action still valid for this person right now? Run when proposing and again at tap time. */
-async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftInstance[], onTpl?: Set<string>): Promise<Checked | string> {
+async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftInstance[], onTpl?: Set<string>, leave?: LeaveSpec): Promise<Checked | string> {
   const worker = await findWorker(gw, t.phone);
   if (!worker) return `${t.phone}: работник не найден`;
   const who = `${iso(worker.name || worker.phone)} (${toE164(worker.phone)})`;
@@ -313,6 +326,11 @@ async function check(gw: SheetsGateway, kind: AgentKind, t: Target, all: ShiftIn
   if (kind === 'set_language') return { worker, line: `${who} — сейчас: ${LANG_RU[worker.lang ?? ''] ?? 'не выбран'}` };
   if (kind === 'assign_template') return { worker, line: who };
   if (kind === 'unassign_template') return onTpl?.has(worker.phone) ? { worker, line: who } : `${worker.name || worker.phone}: не стоит в этом графике`;
+  if (kind === 'mark_absent') {
+    const ids = new Set((await listAssignments(gw, { employeePhone: worker.phone })).map((a) => a.instanceId));
+    const off = all.filter((i) => ids.has(i.id) && i.status !== 'cancelled' && i.date >= leave!.from && i.date <= leave!.to).sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start));
+    return { worker, off, line: `${who} — ${off.length ? `снимем со смен: ${off.map((o) => iso(shiftLine(o))).join(', ')}` : 'смен в эти дни нет'}` };
+  }
 
   const shift = all.find((i) => i.id === t.instanceId);
   if (!shift || shift.status === 'cancelled') return `${worker.name}: смена не найдена или отменена`;
@@ -357,7 +375,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec },
   /** Decided by Volodia instead of a manager's tap (do_action). */
   direct?: DirectDecision,
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string; result?: string } | { ok: false; error: string; skipped?: string[] }> {
@@ -434,6 +452,12 @@ export async function proposeAction(
     payload = JSON.stringify(plan.payload);
     input = { ...input, targets: [] };
   }
+  if (kind === 'mark_absent') {
+    const bad = checkLeave(input.leave);
+    if (bad) return { ok: false, error: bad };
+    header = `Отсутствие: ${leaveLine(input.leave!)}. Работника не уведомляем; свободные места — найдите замену (free_workers).`;
+    payload = JSON.stringify({ leave: input.leave });
+  }
   if (kind === 'fix_attendance') {
     const plan = await planFix(gw, input.attendance);
     if (typeof plan === 'string') return { ok: false, error: plan };
@@ -451,7 +475,7 @@ export async function proposeAction(
     const key = `${t.phone}|${t.instanceId ?? ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const c = await check(gw, kind, t, all, onTpl);
+    const c = await check(gw, kind, t, all, onTpl, input.leave);
     if (typeof c === 'string') skipped.push(c);
     else if (viaWa && c.worker.waMatched === 'no') skipped.push(`${c.worker.name || c.worker.phone}: нет WhatsApp`);
     else ok.push({ t: { phone: c.worker.phone, instanceId: t.instanceId }, c });
@@ -513,7 +537,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec }; } catch { return {}; } })();
   if (kind === 'change_sms_template') {
     const st = pl.smsTemplate;
     const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
@@ -583,7 +607,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   const done: string[] = [];
   const failed: string[] = [];
   for (const t of targetsOf(a)) {
-    const c = await check(gw, kind, t, inst, onTpl);
+    const c = await check(gw, kind, t, inst, onTpl, pl.leave);
     if (typeof c === 'string') { failed.push(c); continue; }
     const name = c.worker.name || c.worker.phone;
     if (kind === 'invite_to_app') {
@@ -614,6 +638,13 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     } else if (kind === 'unassign_template') {
       const u = await unassignFromTemplate(gw, templateId, c.worker.phone, today);
       done.push(`${name} снят(а) с постоянного графика; убрано будущих смен: ${u.removed}${u.keptConfirmed.length ? ` (подтверждённые оставлены: ${u.keptConfirmed.join(', ')} — снимите вручную, если нужно)` : ''}`);
+    } else if (kind === 'mark_absent') {
+      const l = pl.leave!;
+      const lv = await addLeave(gw, { employeePhone: c.worker.phone, type: l.type, from: l.from, to: l.to, reason: a.reason || '', createdBy: `hermes/${by}`.slice(0, 200) });
+      if (!lv.ok) { failed.push(`${name}: ${Object.values(lv.errors).join('; ')}`); continue; }
+      await setLeaveStatus(gw, lv.id, 'approved');
+      for (const o of c.off ?? []) await removeAssignment(gw, o.id, c.worker.phone);
+      done.push(`🤒 ${name}: ${leaveLine(l)} — записано${c.off?.length ? `; снят(а) со смен: ${c.off.map(shiftLine).join(', ')} — нужна замена` : ''} (работник не уведомлён)`);
     } else if (kind === 'unassign_shift') {
       await removeAssignment(gw, c.shift!.id, c.worker.phone);
       done.push(`${name} снят(а) со смены ${shiftLine(c.shift!)} (работник не уведомлён)`);
