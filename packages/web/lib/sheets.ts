@@ -1,5 +1,6 @@
 import 'server-only';
 import { createGoogleGateway, createCachingGateway, createTtlCachingGateway, parseServiceAccountJson, createFirestoreGateway, type SheetsGateway } from '@scourage/sheets-helper';
+import { getMemoryGateway } from './memory-storage';
 
 const READ_CACHE_TTL_MS = 10_000;
 
@@ -7,6 +8,11 @@ let cached: SheetsGateway | null = null;
 
 export function getGateway(): SheetsGateway {
   if (cached) return cached;
+  // Local-dev only: in-memory storage with seeded demo data, no Google creds needed.
+  if ((process.env.STORAGE_BACKEND ?? '').toLowerCase() === 'memory') {
+    cached = getMemoryGateway();
+    return cached;
+  }
   const json = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
   if (!json) throw new Error('Missing GOOGLE_SERVICE_ACCOUNT_JSON');
   const creds = parseServiceAccountJson(json);
