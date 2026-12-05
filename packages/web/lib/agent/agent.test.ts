@@ -331,6 +331,20 @@ test('list_attendance: records with id and Israel local times', async () => {
   assert.equal(a.check_out, '');
 });
 
+test('list_attendance: minutes vs the planned shift; get_worker: gender, birth date, preferred shifts', async () => {
+  const g = attGw();
+  const [a] = JSON.parse((await call(g, 'list_attendance', { from: '2026-11-17', to: '2026-11-17' })).result.content[0].text);
+  assert.equal(a.late_min, 2);
+  assert.equal(a.left_early_min, null);
+  const { updateWorkerCells } = await import('@scourage/worklog-core');
+  await updateWorkerCells(g, '972500000001', { gender: 'female', birthdate: '1990-05-01', schedule: 'nights' });
+  const w = JSON.parse((await call(g, 'get_worker', { query: 'Анна' })).result.content[0].text);
+  assert.equal(w.gender, 'female');
+  assert.equal(w.birthdate, '1990-05-01');
+  assert.equal(w.preferred_shifts, 'nights');
+  assert.ok(!JSON.stringify(w).includes('111111111'), 'no ID number');
+});
+
 test('fix_attendance: card shows before → after; ✅ writes the corrected times and hours', async () => {
   const g = attGw();
   const bad = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'забыла отметить уход', attendance: { id: 'a1', check_out: '2026-11-17 07:00' } });
@@ -439,6 +453,42 @@ test('edit_place active: switches a place off and back on; add_place of a switch
   const [p] = rowsToObjects(await g.readTab('Places'));
   assert.equal(p.active, 'yes');
   assert.equal(p.base_rate, '55');
+});
+
+test('cancel_shift: card names the people on it; ✅ cancels it and lists whom to tell', async () => {
+  const g = placeGw();
+  await g.writeHeaderRow('ShiftAssignments', ['instance_id', 'employee_phone', 'status']);
+  await g.appendRow('ShiftAssignments', ['i1', '972500000001', 'assigned']);
+  assert.ok((await call(g, 'propose_action', { kind: 'cancel_shift', reason: 'x', instance_id: 'nope' })).result.isError);
+  const r = await call(g, 'propose_action', { kind: 'cancel_shift', reason: 'дубль', instance_id: 'i1' });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status, 'cancelled');
+  assert.match((await pending(g))[0].result, /Анна.*\+972500000001/);
+  assert.ok((await call(g, 'propose_action', { kind: 'cancel_shift', reason: 'x', instance_id: 'i1' })).result.isError, 'already cancelled');
+});
+
+test('delete_template: ✅ switches the schedule off and cancels its future shifts', async () => {
+  const g = placeGw();
+  const r = await call(g, 'propose_action', { kind: 'delete_template', reason: 'не нужен', template_id: 't1' });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  await decideAction(g, (await pending(g))[0].id, true, 'Алекс', 'https://x');
+  assert.equal(rowsToObjects(await g.readTab('ShiftTemplates'))[0].active, 'no');
+  assert.equal(rowsToObjects(await g.readTab('ShiftInstances'))[0].status, 'cancelled');
+});
+
+test('edit_template: ✅ changes only the label', async () => {
+  const g = placeGw();
+  assert.ok((await call(g, 'propose_action', { kind: 'edit_template', reason: 'x', template_id: 't1' })).result.isError, 'label required');
+  const r = await call(g, 'propose_action', { kind: 'edit_template', reason: 'опечатка', template_id: 't1', label: 'ночь' });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  await decideAction(g, (await pending(g))[0].id, true, 'Алекс', 'https://x');
+  const [t] = rowsToObjects(await g.readTab('ShiftTemplates'));
+  assert.equal(t.label, 'ночь');
+  assert.equal(t.location, 'Azrieli');
+  assert.equal(t.start, '08:00');
+  assert.equal(t.active, 'yes');
 });
 
 test('invite_to_app channel whatsapp: Roma\'s text with the link goes to the outbox; off → link posted for a manager', async () => {

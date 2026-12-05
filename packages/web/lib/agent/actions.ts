@@ -1,4 +1,5 @@
-import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, type Place } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, type Place } from '@scourage/worklog-core';
+import { addDaysISO } from '../data/worker-checkin';
 import { geocode } from '../geocode';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
 import { deliverInvites, type InvitePerson } from '../sms-invite';
@@ -20,7 +21,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance', 'add_place', 'edit_place', 'delete_place'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -45,6 +46,9 @@ const TITLE: Record<AgentKind, string> = {
   add_place: '🏢 Новый объект',
   edit_place: '🏢 Изменить объект',
   delete_place: '🗑 Удалить объект',
+  cancel_shift: '🚫 Отменить смену',
+  delete_template: '🗑 Удалить постоянный график',
+  edit_template: '✏️ Переименовать график',
 };
 
 /** A place change from the agent. lat/lng win over address; an address alone is looked up on Google. Pay rate is never touched. */
@@ -140,6 +144,63 @@ async function applyPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 
   return { ok: true, text: `🏢 ${spec.name} → ${spec.new_name}: графиков ${c.templates}, смен: ${c.shifts}, записей часов ${c.worklogs}, работников ${c.workers}` };
 }
 
+type AdminSpec = { instanceId?: string; templateId?: string; label?: string };
+const ADMIN_KINDS = ['cancel_shift', 'delete_template', 'edit_template'] as const;
+/** Cancel one shift / switch off a schedule / rename a schedule: checked at proposal and again at ✅; run() does it and returns the result line. */
+async function planAdmin(gw: SheetsGateway, kind: (typeof ADMIN_KINDS)[number], p: AdminSpec): Promise<{ header: string; payload: AdminSpec; run: () => Promise<string> } | string> {
+  const today = todayISO(COMPANY_TZ);
+  const names = async (phones: string[]) => {
+    const ws = new Map((await listWorkers(gw)).map((w) => [w.phone, w.name]));
+    return phones.map((ph) => `${ws.get(ph) || ph} ${toE164(ph)}`);
+  };
+  if (kind === 'cancel_shift') {
+    const inst = (await listInstances(gw, { from: today, to: '9999-12-31' })).find((i) => i.id === p.instanceId);
+    if (!inst) return 'смена не найдена (instance_id из list_shifts; прошедшие смены не отменяются)';
+    if (inst.status === 'cancelled') return 'смена уже отменена';
+    const people = await names((await listAssignments(gw, { instanceId: inst.id })).map((x) => x.employeePhone));
+    return {
+      header: `📅 ${iso(shiftLine(inst))}\nНа смене: ${people.length ? iso(people.join(', ')) : 'никого'}${people.length ? '\nFlowCat им не пишет — сообщите сами.' : ''}`,
+      payload: { instanceId: inst.id },
+      run: async () => { await cancelInstance(gw, inst.id); return `🚫 Смена отменена: ${shiftLine(inst)}${people.length ? `. Сообщите: ${people.join(', ')}` : ''}`; },
+    };
+  }
+  const tpl = (await listTemplates(gw)).find((t) => t.id === p.templateId && t.active);
+  if (!tpl) return 'template_id не найден или график уже выключен (list_templates)';
+  const what = `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''} — ${scheduleLine(tpl.dayTimes)}`;
+  if (kind === 'edit_template') {
+    const label = (p.label ?? '').trim();
+    if (!label || label.length > 60) return 'label: новое название графика (1–60 знаков)';
+    if (label === tpl.label) return 'нечего менять';
+    return {
+      header: `${what}\nНазвание: ${iso(tpl.label || '—')} → ${iso(label)}`,
+      payload: { templateId: tpl.id, label },
+      run: async () => {
+        const r = await updateTemplate(gw, tpl.id, {
+          location: tpl.location, label, days: tpl.days, start: tpl.start, end: tpl.end, headcount: String(tpl.headcount),
+          validFrom: tpl.validFrom, validTo: tpl.validTo, rate: tpl.rate, instructions: tpl.instructions, dayTimes: tpl.dayTimes,
+          selfieStart: tpl.selfieStart, selfieEnd: tpl.selfieEnd,
+        });
+        if (!r.ok) throw new Error(Object.values(r.errors).join('; '));
+        return `✏️ График ${tpl.location}: «${tpl.label || '—'}» → «${label}»`;
+      },
+    };
+  }
+  // Today's shift stays (people may be on the way), like unassign_template.
+  const from = addDaysISO(today, 1);
+  const future = (await listInstances(gw, { from, to: '9999-12-31' })).filter((i) => i.templateId === tpl.id && i.status === 'scheduled');
+  const people = await names((await listRecurring(gw, tpl.id)).filter((x) => x.active).map((x) => x.employeePhone));
+  return {
+    header: `${what}\nГрафик выключится; отменятся будущие смены по нему (с завтра): ${future.length}. Сегодняшняя остаётся.\nВ графике: ${people.length ? iso(people.join(', ')) : 'никого'}`,
+    payload: { templateId: tpl.id },
+    run: async () => {
+      const d = await deleteTemplate(gw, tpl.id);
+      if (!d.ok) throw new Error(d.error);
+      const c = await cancelFutureInstancesForTemplate(gw, tpl.id, from);
+      return `🗑 График ${tpl.location}${tpl.label ? ` · ${tpl.label}` : ''} выключен, отменено смен: ${c.cancelled}${people.length ? `. Сообщите: ${people.join(', ')}` : ''}`;
+    },
+  };
+}
+
 /** Roma's own wording for a WhatsApp invitation; {link} = the worker's personal join link. */
 export const WA_INVITE_TEXT = 'Привет, это Рома, чтобы нам было удобнее работать, я сделал приложение {link}, тебе нужно только зарегистрироваться.';
 
@@ -151,9 +212,14 @@ export const localTime = (isoUtc: string) => (isoUtc ? new Date(isoUtc).toLocale
 const LOCAL = /^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)$/;
 
 /** A corrected time more than an hour outside the planned shift — likely a typo, so the card says so (it is still allowed). */
-function outsideShift(s: { date: string; start: string; end: string }, inAt: string, outAt: string): string {
+/** Planned start/end of a shift as epoch ms (Israel time); a night shift ends the next day. */
+export function shiftBounds(s: { date: string; start: string; end: string }): { start: number; end: number } {
   const start = Date.parse(localWallClockToUTC(s.date, s.start, IL));
-  const end = Date.parse(localWallClockToUTC(s.date, s.end, IL)) + (s.end <= s.start ? 86_400_000 : 0); // night shift ends next day
+  return { start, end: Date.parse(localWallClockToUTC(s.date, s.end, IL)) + (s.end <= s.start ? 86_400_000 : 0) };
+}
+
+function outsideShift(s: { date: string; start: string; end: string }, inAt: string, outAt: string): string {
+  const { start, end } = shiftBounds(s);
   const plan = `${s.start}–${s.end}`, H = 3_600_000;
   const dur = (ms: number) => { const m = Math.round(ms / 60_000); return `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ''}`; };
   const w: string[] = [];
@@ -284,7 +350,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string },
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string } | { ok: false; error: string; skipped?: string[] }> {
   let warning = '';
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
@@ -350,6 +416,13 @@ export async function proposeAction(
     payload = JSON.stringify({ place: plan.spec });
     input = { ...input, targets: [] };
   }
+  if ((ADMIN_KINDS as readonly string[]).includes(kind)) {
+    const plan = await planAdmin(gw, kind as (typeof ADMIN_KINDS)[number], { instanceId: input.instanceId, templateId: input.templateId, label: input.label });
+    if (typeof plan === 'string') return { ok: false, error: plan };
+    header = plan.header;
+    payload = JSON.stringify(plan.payload);
+    input = { ...input, targets: [] };
+  }
   if (kind === 'fix_attendance') {
     const plan = await planFix(gw, input.attendance);
     if (typeof plan === 'string') return { ok: false, error: plan };
@@ -408,7 +481,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string }; } catch { return {}; } })();
   if (kind === 'change_sms_template') {
     const st = pl.smsTemplate;
     const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
@@ -423,6 +496,17 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   }
   if (kind === 'add_place' || kind === 'edit_place' || kind === 'delete_place') {
     const r = pl.place ? await applyPlace(gw, kind, pl.place) : { ok: false as const, error: 'нет данных объекта' };
+    if (!r.ok) {
+      await save('rejected', r.error);
+      return { popup: `Нельзя выполнить: ${r.error}`.slice(0, 190), cardNote: `⚠️ Не выполнено: ${r.error}` };
+    }
+    await say(`${r.text}\n(решение: ${by})`);
+    await save('done', r.text);
+    return { popup: r.text.slice(0, 190), cardNote: `✅ Выполнено (${by}): ${r.text}` };
+  }
+  if ((ADMIN_KINDS as readonly string[]).includes(kind)) {
+    const plan = await planAdmin(gw, kind as (typeof ADMIN_KINDS)[number], pl);
+    const r = typeof plan === 'string' ? { ok: false as const, error: plan } : await plan.run().then((text) => ({ ok: true as const, text }), (e: Error) => ({ ok: false as const, error: e.message }));
     if (!r.ok) {
       await save('rejected', r.error);
       return { popup: `Нельзя выполнить: ${r.error}`.slice(0, 190), cardNote: `⚠️ Не выполнено: ${r.error}` };
@@ -535,7 +619,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   return { popup: note, cardNote: note };
 }
 
-const NO_TARGETS: AgentKind[] = ['create_template', 'change_sms_template', 'fix_attendance', 'add_place', 'edit_place', 'delete_place'];
+const NO_TARGETS: AgentKind[] = ['create_template', 'change_sms_template', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template'];
 
 /** Card body for a template change: what workers get now vs. after ✅, and what one SMS will cost. */
 export function smsCardHeader(lang: string, current: string, next: string): string {

@@ -7,7 +7,7 @@ import { tellManagers, iso } from '../tell-managers';
 import { loadCallerContext } from '../caller-context';
 import { loadHoursData } from '../data/worker-hours';
 import { addDaysISO } from '../data/worker-checkin';
-import { proposeAction, AGENT_KINDS, localTime, type TemplateSpec, type PlaceSpec } from './actions';
+import { proposeAction, AGENT_KINDS, localTime, shiftBounds, type TemplateSpec, type PlaceSpec } from './actions';
 
 /**
  * Tools the Hermes agent gets over MCP. Reads are free; create_worker adds an invited worker (and tells the group); every other write is propose_action, which a manager
@@ -58,6 +58,14 @@ const brief = (w: Worker, u?: Usage) => ({
   ...(u ? usageOf(w, u) : {}),
 });
 
+/** Minutes late at check-in / early at check-out against the planned shift. */
+function vsPlan(s: { date: string; start: string; end: string } | undefined, inAt: string, outAt: string) {
+  if (!s) return { late_min: null, left_early_min: null };
+  const b = shiftBounds(s);
+  const m = (ms: number) => Math.round(ms / 60_000);
+  return { late_min: inAt ? m(Date.parse(inAt) - b.start) : null, left_early_min: outAt ? m(b.end - Date.parse(outAt)) : null };
+}
+
 function findWorkers(ws: Worker[], q: string): Worker[] {
   const p = normalizePhone(q);
   if (p && /\d{6}/.test(q)) return ws.filter((w) => w.phone === p);
@@ -89,7 +97,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'get_worker',
-    description: 'One worker by phone or (part of) name: profile, current/next/past shifts, places, hours this cycle and total, recent calls. Several matches → list to choose from.',
+    description: 'One worker by phone or (part of) name: profile (incl. gender, birthdate, age, preferred_shifts: days/nights/all), current/next/past shifts, places, hours this cycle and total, recent calls. Several matches → list to choose from.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
     run: async (gw, a, tz) => {
       const found = findWorkers(await listWorkers(gw), str(a.query));
@@ -97,7 +105,7 @@ export const TOOLS: Tool[] = [
       if (found.length !== 1) return { matches: found.slice(0, 20).map((w) => brief(w, u)) };
       const w = found[0];
       const [ctx, hours] = await Promise.all([loadCallerContext(gw, w.phone, tz), loadHoursData(gw, w)]);
-      return { ...brief(w, u), ...ctx, hours_current_cycle: +hours.openHours.toFixed(2), hours_total: +(hours.openHours + hours.lockedHours).toFixed(2) };
+      return { ...brief(w, u), gender: w.gender ?? '', birthdate: w.birthdate ?? '', age: w.age ?? '', preferred_shifts: w.schedule ?? '', ...ctx, hours_current_cycle: +hours.openHours.toFixed(2), hours_total: +(hours.openHours + hours.lockedHours).toFixed(2) };
     },
   },
   {
@@ -127,7 +135,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_attendance',
-    description: 'Check-in/check-out records between two dates (max 31 days), optionally for one worker (phone or part of name). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. shift_time is the PLANNED shift (start–end) — compare it with check_in/check_out to see who is wrong. attendance_id is for propose_action fix_attendance.',
+    description: 'Check-in/check-out records between two dates (max 31 days), optionally for one worker (phone or part of name). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. shift_time is the PLANNED shift (start–end). late_min = minutes after the planned start (negative = came early), left_early_min = minutes before the planned end (negative = stayed longer); null = no time or no shift. attendance_id is for propose_action fix_attendance.',
     inputSchema: { type: 'object', properties: { from: DATE, to: DATE, query: { type: 'string' } }, required: ['from', 'to'] },
     run: async (gw, a) => {
       const from = str(a.from), to = str(a.to);
@@ -141,6 +149,7 @@ export const TOOLS: Tool[] = [
         attendance_id: r.id, date: r.date, name: name.get(r.employeePhone) || r.employeePhone, phone: r.employeePhone,
         place: shift.get(r.instanceId)?.location ?? '', shift_time: shift.has(r.instanceId) ? `${shift.get(r.instanceId)!.start}–${shift.get(r.instanceId)!.end}` : '',
         check_in: localTime(r.checkInAt), check_out: localTime(r.checkOutAt), hours: r.hours, status: r.status,
+        ...vsPlan(shift.get(r.instanceId), r.checkInAt, r.checkOutAt),
       }));
     },
   },
@@ -229,6 +238,9 @@ export const TOOLS: Tool[] = [
       '- fix_attendance: corrects ONE check-in/check-out record (e.g. the worker forgot to check out). Give attendance = {id (attendance_id from list_attendance), check_in and/or check_out as Israel time "YYYY-MM-DD HH:MM" (a night shift\'s check-out is on the next date)}. No targets. Hours are recalculated from the two times. The card shows old → new times and hours; refused if check-out is before check-in, over 24 h or in the future. A time more than 1 h outside the planned shift is allowed but flagged: the result has "warning" — tell the manager. A worker with no record at all (never checked in) cannot be fixed this way — say so.',
       '- add_place: a new place (object). Give place = {name (as the managers call it; no commas), address (FlowCat finds it on Google Maps and the card shows the found address and a map link) OR lat+lng, optional client, contact, geofence_radius_m (check-in zone, metres), grace_mins, notes}. No targets. If lat+lng are given the address is NOT looked up (use this when the lookup fails). Refused if the name exists (if it exists switched off, the error says so — propose edit_place active:true instead) or the address is not found / the lookup fails (the error explains why; then ask for lat/lng from Google Maps).',
       '- edit_place: change a place. place = {name (exact, from list_places), and only what changes: new_name (renames it EVERYWHERE — shifts, schedules, workers\' place lists, hours), address (looked up again) or lat+lng, client, contact, geofence_radius_m, grace_mins, notes, active (true = switch a switched-off place back on, false = switch off; schedules and shifts stay — to remove them use delete_place)}. Switched-off places are in list_places with active=false. The pay rate cannot be changed here — an admin does it in FlowCat. No targets. The card shows old → new.',
+      '- cancel_shift: cancels ONE future shift. Give instance_id (top level, from list_shifts). No targets. The card lists who is on it; FlowCat does NOT tell them — the result lists name + phone for a manager to call. To take one person off a shift and keep the shift, use unassign_shift instead.',
+      '- delete_template: switches off a recurring schedule (template_id from list_templates) and cancels its future shifts from tomorrow; today\'s shift stays. No targets. The card shows how many shifts go and who is on the schedule (they are not told — the result lists them).',
+      '- edit_template: renames a schedule. Give template_id and label (the new name, max 60 chars). No targets. Only the name changes — times, days, pay stay.',
       '- delete_place: place = {name}. On ✅ the place is switched off, its recurring schedules are deleted and their future shifts cancelled (the card shows how many); one-off shifts and past hours stay. No targets. Destructive — propose only when a manager clearly asks.',
       'Prefer one card for a group of people over many cards. The evening readiness card already has buttons to invite everyone without the app and remind everyone with it — suggest pressing those when it fits.',
     ].join('\n'),
@@ -246,6 +258,8 @@ export const TOOLS: Tool[] = [
           required: ['place', 'schedule', 'valid_from'],
         },
         template_id: { type: 'string' },
+        instance_id: { type: 'string', description: 'for cancel_shift (from list_shifts)' },
+        label: { type: 'string', description: 'for edit_template: the new name of the schedule' },
         lang: { type: 'string', enum: ['ru', 'he', 'en'], description: 'for set_language' },
         message: { type: 'string', description: 'for message_worker (max 500 chars) and whatsapp_message (max 1000): exact text the worker gets' },
         sms_template: { type: 'object', properties: { lang: { type: 'string', enum: ['ru', 'he', 'en'] }, text: { type: 'string' } }, required: ['lang', 'text'] },
@@ -270,6 +284,8 @@ export const TOOLS: Tool[] = [
         message: str(a.message) || str(a.text) || str(a.body) || undefined,
         smsTemplate: a.sms_template && typeof a.sms_template === 'object' ? { lang: str((a.sms_template as Args).lang), text: str((a.sms_template as Args).text) } : undefined,
         channel: str(a.channel) || undefined,
+        instanceId: str(a.instance_id) || undefined,
+        label: str(a.label) || undefined,
         place: a.place && typeof a.place === 'object' ? (a.place as unknown as PlaceSpec) : undefined,
         attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
       });
