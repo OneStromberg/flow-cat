@@ -22,8 +22,19 @@ interface Tool {
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-const DATE = { type: 'string', description: 'YYYY-MM-DD (company time, Israel)' };
+const DATE = { type: 'string', description: 'YYYY-MM-DD (Israel), or the word today / tomorrow / yesterday — prefer the word, FlowCat works the date out' };
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+const REL: Record<string, number> = { today: 0, tomorrow: 1, yesterday: -1, 'сегодня': 0, 'завтра': 1, 'вчера': -1 };
+/** The model keeps getting "today" wrong by a day: let it pass the word and resolve it here, in Israel time. */
+const resolveDate = (v: unknown, tz: string) => { const s = str(v).toLowerCase(); return s in REL ? addDaysISO(todayISO(tz), REL[s]) : s; };
+const WD = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+/** "суббота 06.12 (сегодня)" — next to every date, so the model never has to work out a weekday. */
+export function dayOf(d: string, tz: string): string {
+  if (!isDate(d)) return '';
+  const t = todayISO(tz);
+  const rel = d === t ? ' (сегодня)' : d === addDaysISO(t, 1) ? ' (завтра)' : d === addDaysISO(t, -1) ? ' (вчера)' : '';
+  return `${WD[new Date(`${d}T12:00:00Z`).getUTCDay()]} ${d.slice(8, 10)}.${d.slice(5, 7)}${rel}`;
+}
 
 type Usage = { lastIn: Map<string, string>; pushOn: Set<string> };
 
@@ -104,17 +115,29 @@ const CARD_PROPS = {
 
 export const TOOLS: Tool[] = [
   {
+    name: 'now',
+    description: 'The current date, time and weekday in Israel, plus yesterday/today/tomorrow. Call it before saying any date or weekday; never work them out yourself. Every date in other tools comes with "day" — copy it, do not compute it.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (_gw, _a, tz) => {
+      const t = todayISO(tz);
+      return { now: localTime(new Date().toISOString()), today: dayOf(t, tz), yesterday: dayOf(addDaysISO(t, -1), tz), tomorrow: dayOf(addDaysISO(t, 1), tz), dates: { yesterday: addDaysISO(t, -1), today: t, tomorrow: addDaysISO(t, 1) } };
+    },
+  },
+  {
     name: 'get_readiness',
     description: 'Who is ready for a date: per shift, each assigned worker is confirmed / declined / app (has the app, not answered) / noapp. Default: tomorrow.',
     inputSchema: { type: 'object', properties: { date: DATE } },
-    run: (gw, a, tz) => loadReadiness(gw, isDate(str(a.date)) ? str(a.date) : addDaysISO(todayISO(tz), 1)),
+    run: async (gw, a, tz) => {
+      const d = isDate(resolveDate(a.date, tz)) ? resolveDate(a.date, tz) : addDaysISO(todayISO(tz), 1);
+      return { day: dayOf(d, tz), ...(await loadReadiness(gw, d)) };
+    },
   },
   {
     name: 'list_shifts',
     description: 'Shifts between two dates (max 31 days) with assigned workers and their confirmation. Includes instance_id for propose_action. Place and worker names are mostly in HEBREW (e.g. ויקטורי הרצליה, ילנה רוגק) — to find one, pass query = part of the place name, worker name (as written in FlowCat) or phone; read every row before saying a shift does not exist.',
     inputSchema: { type: 'object', properties: { from: DATE, to: DATE, query: { type: 'string', description: 'optional: part of place / worker name, or phone' } }, required: ['from', 'to'] },
-    run: async (gw, a) => {
-      const from = str(a.from), to = str(a.to);
+    run: async (gw, a, tz) => {
+      const from = resolveDate(a.from, tz), to = resolveDate(a.to, tz);
       if (!isDate(from) || !isDate(to) || to < from || addDaysISO(from, 31) < to) throw new Error('from/to must be YYYY-MM-DD, at most 31 days apart');
       const [inst, asg, ws] = await Promise.all([listInstances(gw, { from, to }), listAssignments(gw), listWorkers(gw)]);
       const name = new Map(ws.map((w) => [w.phone, w.name]));
@@ -123,7 +146,7 @@ export const TOOLS: Tool[] = [
       const hit = (i: { location: string; id: string }) => !q || i.location.toLowerCase().includes(q)
         || asg.some((x) => x.instanceId === i.id && ((name.get(x.employeePhone) ?? '').toLowerCase().includes(q) || (qPhone.length >= 6 && x.employeePhone.includes(qPhone))));
       return inst.filter((i) => i.status !== 'cancelled' && hit(i)).sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start)).map((i) => ({
-        instance_id: i.id, date: i.date, start: i.start, end: i.end, place: i.location, headcount: i.headcount,
+        instance_id: i.id, date: i.date, day: dayOf(i.date, tz), start: i.start, end: i.end, place: i.location, headcount: i.headcount,
         people: asg.filter((x) => x.instanceId === i.id).map((x) => ({ name: name.get(x.employeePhone) || x.employeePhone, phone: x.employeePhone, confirmed: x.confirmed || '' })),
       }));
     },
@@ -170,8 +193,8 @@ export const TOOLS: Tool[] = [
     name: 'list_attendance',
     description: 'Check-in/check-out records between two dates (max 31 days), optionally for one worker (phone or part of name). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. shift_time is the PLANNED shift (start–end). late_min = minutes after the planned start (negative = came early), left_early_min = minutes before the planned end (negative = stayed longer); null = no time or no shift. attendance_id is for propose_action fix_attendance.',
     inputSchema: { type: 'object', properties: { from: DATE, to: DATE, query: { type: 'string' } }, required: ['from', 'to'] },
-    run: async (gw, a) => {
-      const from = str(a.from), to = str(a.to);
+    run: async (gw, a, tz) => {
+      const from = resolveDate(a.from, tz), to = resolveDate(a.to, tz);
       if (!isDate(from) || !isDate(to) || to < from || addDaysISO(from, 31) < to) throw new Error('from/to must be YYYY-MM-DD, at most 31 days apart');
       const ws = await listWorkers(gw);
       const only = str(a.query) ? new Set(findWorkers(ws, str(a.query)).map((w) => w.phone)) : null;
@@ -179,7 +202,7 @@ export const TOOLS: Tool[] = [
       const name = new Map(ws.map((w) => [w.phone, w.name]));
       const shift = new Map(inst.map((i) => [i.id, i]));
       return att.filter((r) => !only || only.has(r.employeePhone)).sort((x, y) => (x.date + x.checkInAt).localeCompare(y.date + y.checkInAt)).map((r) => ({
-        attendance_id: r.id, date: r.date, name: name.get(r.employeePhone) || r.employeePhone, phone: r.employeePhone,
+        attendance_id: r.id, date: r.date, day: dayOf(r.date, tz), name: name.get(r.employeePhone) || r.employeePhone, phone: r.employeePhone,
         place: shift.get(r.instanceId)?.location ?? '', shift_time: shift.has(r.instanceId) ? `${shift.get(r.instanceId)!.start}–${shift.get(r.instanceId)!.end}` : '',
         check_in: localTime(r.checkInAt), check_out: localTime(r.checkOutAt), hours: r.hours, status: r.status,
         ...vsPlan(shift.get(r.instanceId), r.checkInAt, r.checkOutAt),

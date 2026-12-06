@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway, rowsToObjects } from '@scourage/sheets-helper';
 import { listAssignments, listTemplates, listRecurring } from '@scourage/worklog-core';
-import { handleMcp } from './tools';
+import { handleMcp, dayOf } from './tools';
 import { decideAction } from './actions';
 
 const gw = () => createMemoryGateway({
@@ -612,4 +612,18 @@ test('list_shifts query: by Hebrew place part or worker name', async () => {
   assert.equal(await q('анна'), 1);
   assert.equal(await q('0500000001'), 1);
   assert.equal(await q('нет такого'), 0);
+});
+
+test('dates: weekday + today/tomorrow next to every date; the words today/tomorrow are accepted', async () => {
+  const g = placeGw();
+  const now = JSON.parse((await call(g, 'now', {})).result.content[0].text);
+  const today = now.dates.today as string;
+  assert.match(now.today, /\(сегодня\)$/);
+  assert.match(now.tomorrow, /\(завтра\)$/);
+  assert.equal(dayOf('2026-12-06', 'Asia/Jerusalem').split(' ')[0], 'воскресенье');
+  await g.appendRow('ShiftInstances', ['i9', 't1', 'Azrieli', today, '08:00', '16:00', '1', 'scheduled']);
+  const rows = JSON.parse((await call(g, 'list_shifts', { from: 'today', to: 'tomorrow' })).result.content[0].text);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].date, today);
+  assert.match(rows[0].day, /\(сегодня\)$/);
 });
