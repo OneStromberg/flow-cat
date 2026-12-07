@@ -1,4 +1,4 @@
-import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, addLeave, setLeaveStatus, type Place } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, applyTemplateEdit, addLeave, setLeaveStatus, type Place } from '@scourage/worklog-core';
 import { addDaysISO } from '../data/worker-checkin';
 import { geocode } from '../geocode';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
@@ -48,7 +48,7 @@ const TITLE: Record<AgentKind, string> = {
   delete_place: '🗑 Удалить объект',
   cancel_shift: '🚫 Отменить смену',
   delete_template: '🗑 Удалить постоянный график',
-  edit_template: '✏️ Переименовать график',
+  edit_template: '✏️ Изменить постоянный график',
   mark_absent: '🤒 Отметить отсутствие',
 };
 
@@ -152,7 +152,7 @@ async function applyPlace(gw: SheetsGateway, kind: 'add_place' | 'edit_place' | 
  */
 export type DirectDecision = { decision: 'approve' | 'reject'; permission: string; note: string };
 
-type AdminSpec = { instanceId?: string; templateId?: string; label?: string };
+type AdminSpec = { instanceId?: string; templateId?: string; label?: string; schedule?: TemplateSpec['schedule'] };
 const ADMIN_KINDS = ['cancel_shift', 'delete_template', 'edit_template'] as const;
 /** Cancel one shift / switch off a schedule / rename a schedule: checked at proposal and again at ✅; run() does it and returns the result line. */
 async function planAdmin(gw: SheetsGateway, kind: (typeof ADMIN_KINDS)[number], p: AdminSpec): Promise<{ header: string; payload: AdminSpec; run: () => Promise<string> } | string> {
@@ -176,20 +176,34 @@ async function planAdmin(gw: SheetsGateway, kind: (typeof ADMIN_KINDS)[number], 
   if (!tpl) return 'template_id не найден или график уже выключен (list_templates)';
   const what = `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''} — ${scheduleLine(tpl.dayTimes)}`;
   if (kind === 'edit_template') {
-    const label = (p.label ?? '').trim();
-    if (!label || label.length > 60) return 'label: новое название графика (1–60 знаков)';
-    if (label === tpl.label) return 'нечего менять';
+    const label = p.label === undefined ? tpl.label : p.label.trim();
+    if (label.length > 60) return 'label: до 60 знаков';
+    const dts = p.schedule ? templateDayTimes({ place: tpl.location, schedule: p.schedule, valid_from: tpl.validFrom }) : tpl.dayTimes;
+    if (typeof dts === 'string') return `schedule: ${dts}`;
+    const newSched = scheduleLine(dts), oldSched = scheduleLine(tpl.dayTimes);
+    if (label === tpl.label && newSched === oldSched) return 'нечего менять: дай label (новое название) и/или schedule (ВСЕ дни и время графика, как в create_template)';
+    const people = await names((await listRecurring(gw, tpl.id)).filter((x) => x.active).map((x) => x.employeePhone));
+    const changes = [
+      label !== tpl.label ? `Название: ${iso(tpl.label || '—')} → ${iso(label || '—')}` : '',
+      newSched !== oldSched ? `Дни и время: ${oldSched}\n→ ${newSched}\nБудущие смены (с сегодня) пересоберутся: новые дни добавятся людям из графика, убранные — отменятся. Работников не уведомляем.` : '',
+    ].filter(Boolean).join('\n');
     return {
-      header: `${what}\nНазвание: ${iso(tpl.label || '—')} → ${iso(label)}`,
-      payload: { templateId: tpl.id, label },
+      header: `📍 ${iso(tpl.location)}${tpl.label ? ` · ${iso(tpl.label)}` : ''}\n${changes}${newSched !== oldSched ? `\nВ графике: ${people.length ? iso(people.join(', ')) : 'никого'}` : ''}`,
+      payload: { templateId: tpl.id, ...(p.label !== undefined ? { label } : {}), ...(p.schedule ? { schedule: p.schedule } : {}) },
       run: async () => {
         const r = await updateTemplate(gw, tpl.id, {
-          location: tpl.location, label, days: tpl.days, start: tpl.start, end: tpl.end, headcount: String(tpl.headcount),
-          validFrom: tpl.validFrom, validTo: tpl.validTo, rate: tpl.rate, instructions: tpl.instructions, dayTimes: tpl.dayTimes,
+          location: tpl.location, label, days: [...new Set(dts.map((d) => d.day))], start: dts[0].start, end: dts[0].end, headcount: String(tpl.headcount),
+          validFrom: tpl.validFrom, validTo: tpl.validTo, rate: tpl.rate, instructions: tpl.instructions, dayTimes: dts,
           selfieStart: tpl.selfieStart, selfieEnd: tpl.selfieEnd,
         });
         if (!r.ok) throw new Error(Object.values(r.errors).join('; '));
-        return `✏️ График ${tpl.location}: «${tpl.label || '—'}» → «${label}»`;
+        let extra = '';
+        if (newSched !== oldSched) {
+          const e = await applyTemplateEdit(gw, tpl.id, today);
+          await generateInstances(gw, today);
+          extra = `; смен изменено: ${e.updated}, отменено: ${e.cancelled}, новые дни добавлены${people.length ? `. Сообщите: ${people.join(', ')}` : ''}`;
+        }
+        return `✏️ График ${tpl.location}${label ? ` · ${label}` : ''}: ${newSched}${extra}`;
       },
     };
   }
@@ -375,7 +389,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec; schedule?: TemplateSpec['schedule'] },
   /** Decided by Volodia instead of a manager's tap (do_action). */
   direct?: DirectDecision,
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string; result?: string } | { ok: false; error: string; skipped?: string[] }> {
@@ -446,7 +460,7 @@ export async function proposeAction(
     input = { ...input, targets: [] };
   }
   if ((ADMIN_KINDS as readonly string[]).includes(kind)) {
-    const plan = await planAdmin(gw, kind as (typeof ADMIN_KINDS)[number], { instanceId: input.instanceId, templateId: input.templateId, label: input.label });
+    const plan = await planAdmin(gw, kind as (typeof ADMIN_KINDS)[number], { instanceId: input.instanceId, templateId: input.templateId, label: input.label, schedule: input.schedule });
     if (typeof plan === 'string') return { ok: false, error: plan };
     header = plan.header;
     payload = JSON.stringify(plan.payload);

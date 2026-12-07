@@ -627,3 +627,18 @@ test('dates: weekday + today/tomorrow next to every date; the words today/tomorr
   assert.equal(rows[0].date, today);
   assert.match(rows[0].day, /\(сегодня\)$/);
 });
+
+test('edit_template schedule: add Friday in place — template updated, Friday shifts generated', async () => {
+  const g = placeGw();
+  const r = await call(g, 'propose_action', { kind: 'edit_template', reason: 'добавить пятницу', template_id: 't1', schedule: [{ days: [0], start: '08:00', end: '16:00' }, { days: [5], start: '07:00', end: '13:00' }] });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  assert.ok((await call(g, 'propose_action', { kind: 'edit_template', reason: 'x', template_id: 't1', schedule: [{ days: [0], start: '08:00', end: '16:00' }] })).result.isError, 'nothing to change');
+  await decideAction(g, (await pending(g))[0].id, true, 'Рома', 'https://x');
+  assert.equal((await pending(g))[0].status, 'done', (await pending(g))[0].result);
+  const [t] = await listTemplates(g);
+  assert.deepEqual(t.dayTimes.map((d) => `${d.day} ${d.start}-${d.end}`), ['Sun 08:00-16:00', 'Fri 07:00-13:00']);
+  assert.equal(t.label, 'утро', 'name kept');
+  const fri = rowsToObjects(await g.readTab('ShiftInstances')).filter((i) => i.template_id === 't1' && new Date(`${i.date}T12:00:00Z`).getUTCDay() === 5);
+  assert.ok(fri.length > 0, 'Friday shifts generated');
+  assert.equal(fri[0].start, '07:00');
+});

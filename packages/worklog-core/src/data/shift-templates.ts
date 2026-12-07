@@ -179,8 +179,8 @@ export async function copyTemplate(
 export async function updateTemplate(gateway: SheetsGateway, id: string, input: AddTemplateInput) {
   const errors = validate(input);
   if (Object.keys(errors).length) return { ok: false as const, errors };
+  const header = await ensureHeader(gateway); // an old sheet without day_times would silently drop per-day times
   const rows = await gateway.readTab('ShiftTemplates');
-  const header = rows[0].map((h) => h.trim());
   const idx = rows.findIndex((r, i) => i > 0 && (r[header.indexOf('id')] ?? '').trim() === id);
   if (idx < 0) return { ok: false as const, errors: { id: 'Not found' } };
   const rec = { ...recordOf(id, input), active: (rows[idx][header.indexOf('active')] ?? 'yes') };
