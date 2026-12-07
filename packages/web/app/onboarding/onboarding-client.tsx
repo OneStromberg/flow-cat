@@ -90,7 +90,8 @@ function NotifyStep({ lang, telegramLinked, telegramUrl, onError }: {
     return () => clearInterval(id);
   }, [telegram]);
 
-  const canFinish = telegram || push === 'on' || (noTelegram && push === 'unsupported');
+  // No Telegram is fine, and notifications may be blocked (incognito, browser settings): never a dead end.
+  const canFinish = telegram || push === 'on' || noTelegram;
 
   return (
     <div className="space-y-5">
@@ -108,7 +109,7 @@ function NotifyStep({ lang, telegramLinked, telegramUrl, onError }: {
       )}
       <NotificationsOptin lang={lang} />
       {push === 'on' && <p className="rounded-xl bg-green-50 p-4 text-lg text-green-800">{t('onboard.pushDone', lang)}</p>}
-      {noTelegram && !telegram && push === 'off' && <p className="text-lg text-gray-700">{t('onboard.needPush', lang)}</p>}
+      {noTelegram && !telegram && push !== 'on' && <p className="text-lg text-gray-700">{t('onboard.needPush', lang)}</p>}
       <button
         type="button"
         className={BTN_MAIN}
