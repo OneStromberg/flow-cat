@@ -41,5 +41,7 @@ export function createTtlCachingGateway(
     tryClaim(key, ttlMs, nowMs) {
       return inner.tryClaim(key, ttlMs, nowMs);
     },
+    // Filtered reads are small; pass through uncached.
+    ...(inner.queryRows ? { queryRows: inner.queryRows.bind(inner) } : {}),
   };
 }

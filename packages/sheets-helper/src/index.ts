@@ -1,5 +1,5 @@
-export type { SheetsGateway } from './gateway.ts';
-export { rowsToObjects, objectToRow } from './rows.ts';
+export type { SheetsGateway, RowQuery } from './gateway.ts';
+export { rowsToObjects, objectToRow, queryRows } from './rows.ts';
 export { createMemoryGateway } from './memory-gateway.ts';
 export { createGoogleGateway } from './google-gateway.ts';
 export { createCachingGateway } from './caching-gateway.ts';

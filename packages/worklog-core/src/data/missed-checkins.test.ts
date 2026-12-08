@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMemoryGateway } from '@scourage/sheets-helper';
+import { createMemoryGateway, queryRows, type SheetsGateway } from '@scourage/sheets-helper';
 import { findMissedCheckins, lastAlertAtByKey, recordAlerts, shouldRealert } from './missed-checkins.ts';
 
 function seed(extra: Record<string, string[][]> = {}) {
@@ -142,4 +142,22 @@ test('recordAlerts appends in column order without reading the whole Alerts tab'
   const rows = await readTab('Alerts');
   assert.deepEqual(rows[1].slice(0, 3), ['i1', '972501234567', 'in']);
   assert.match(rows[1][3], /^\d{4}-\d\d-\d\dT/);
+});
+
+test('looks only at shifts from the last few days, without reading whole shift tables', async () => {
+  const mem = seed({
+    ShiftInstances: [['id','template_id','location','date','start','end','headcount','status','generated_at'],
+      ['old','t1','Site A','2026-01-01','08:00','16:00','1','scheduled',''],
+      ['i1','t1','Site A','2026-07-01','08:00','16:00','1','scheduled','']],
+    ShiftAssignments: [['instance_id','employee_phone','source','status','assigned_at','assigned_by'],
+      ['old','972501234567','manual','assigned','',''],
+      ['i1','972501234567','manual','assigned','','']],
+  });
+  const fullReads: string[] = [];
+  const g: SheetsGateway = { ...mem,
+    readTab: async (t) => { fullReads.push(t); return mem.readTab(t); },
+    queryRows: (t, q) => queryRows(mem, t, q) };
+  const m = await findMissedCheckins(g, '2026-07-01T08:15:00.000Z', 10);
+  assert.deepEqual(m.map((x) => x.instanceId), ['i1']);
+  assert.deepEqual(fullReads.filter((t) => ['ShiftInstances', 'ShiftAssignments', 'Attendance'].includes(t)), []);
 });

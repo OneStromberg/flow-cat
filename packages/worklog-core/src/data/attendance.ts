@@ -1,4 +1,4 @@
-import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
+import { objectToRow, queryRows, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 
 export interface Attendance {
   id: string;
@@ -92,7 +92,12 @@ export async function listAttendance(
   gateway: SheetsGateway,
   filter: { instanceId?: string; employeePhone?: string; from?: string; to?: string },
 ): Promise<Attendance[]> {
-  const objs = rowsToObjects(await gateway.readTab('Attendance'));
+  // Narrowest indexed column first; the filters below still apply in full.
+  const q = filter.instanceId ? { col: 'instance_id', in: [filter.instanceId] }
+    : filter.from || filter.to ? { col: 'date', from: filter.from, to: filter.to }
+    : filter.employeePhone ? { col: 'employee_phone', in: [filter.employeePhone] }
+    : null;
+  const objs = rowsToObjects(q ? await queryRows(gateway, 'Attendance', q) : await gateway.readTab('Attendance'));
   return objs
     .filter((o) => (o.id ?? '').trim() !== '')
     .filter((o) => !filter.instanceId || (o.instance_id ?? '').trim() === filter.instanceId)

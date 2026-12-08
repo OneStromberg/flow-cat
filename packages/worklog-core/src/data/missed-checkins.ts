@@ -1,4 +1,4 @@
-import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
+import { objectToRow, queryRows, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { localWallClockToUTC, shiftEndMs } from '../time/dates';
 import { listPlaces, placeGraceMins } from './places';
 import { normalizePhone } from './phone';
@@ -34,10 +34,14 @@ export async function findMissedCheckins(
 ): Promise<MissedEvent[]> {
   const now = Date.parse(nowISO);
 
-  const [instanceObjs, assignObjs, attObjs, places] = await Promise.all([
-    rowsToObjects(await gateway.readTab('ShiftInstances')),
-    rowsToObjects(await gateway.readTab('ShiftAssignments')),
-    rowsToObjects(await gateway.readTab('Attendance')),
+  // Only recent shifts can still alert (check-ins stop ~2h after start; overnight shifts end next
+  // day). ±days in UTC covers any company tz. Reading just these keeps each 5-minute run small.
+  const day = (offset: number) => new Date(now + offset * 86_400_000).toISOString().slice(0, 10);
+  const instanceObjs = rowsToObjects(await queryRows(gateway, 'ShiftInstances', { col: 'date', from: day(-3), to: day(1) }));
+  const ids = instanceObjs.map((o) => (o.id ?? '').trim()).filter(Boolean);
+  const [assignObjs, attObjs, places] = await Promise.all([
+    queryRows(gateway, 'ShiftAssignments', { col: 'instance_id', in: ids }).then(rowsToObjects),
+    queryRows(gateway, 'Attendance', { col: 'instance_id', in: ids }).then(rowsToObjects),
     listPlaces(gateway),
   ]);
 

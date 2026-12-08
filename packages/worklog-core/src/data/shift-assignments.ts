@@ -1,4 +1,4 @@
-import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
+import { objectToRow, queryRows, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 
 export interface RecurringAssignment {
   templateId: string;
@@ -104,7 +104,10 @@ export async function listAssignments(
   gateway: SheetsGateway,
   filter?: { instanceId?: string; employeePhone?: string },
 ): Promise<ShiftAssignment[]> {
-  const objs = rowsToObjects(await gateway.readTab('ShiftAssignments'));
+  const q = filter?.instanceId ? { col: 'instance_id', in: [filter.instanceId] }
+    : filter?.employeePhone ? { col: 'employee_phone', in: [filter.employeePhone] }
+    : null;
+  const objs = rowsToObjects(q ? await queryRows(gateway, 'ShiftAssignments', q) : await gateway.readTab('ShiftAssignments'));
   return objs
     .filter((o) => (o.status ?? '').trim() === 'assigned')
     .filter((o) => !filter?.instanceId || (o.instance_id ?? '').trim() === filter.instanceId)

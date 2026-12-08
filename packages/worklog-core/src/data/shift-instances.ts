@@ -1,4 +1,4 @@
-import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
+import { objectToRow, queryRows, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { listTemplates } from './shift-templates.ts';
 import { listRecurring, listAssignments, removeAssignment, removeRecurring } from './shift-assignments.ts';
 
@@ -63,7 +63,7 @@ export async function listInstances(
   gateway: SheetsGateway,
   filter: { from: string; to: string; location?: string },
 ): Promise<ShiftInstance[]> {
-  const objs = rowsToObjects(await gateway.readTab('ShiftInstances'));
+  const objs = rowsToObjects(await queryRows(gateway, 'ShiftInstances', { col: 'date', from: filter.from, to: filter.to }));
   return objs
     .filter((o) => (o.id ?? '').trim() !== '')
     .filter((o) => {
