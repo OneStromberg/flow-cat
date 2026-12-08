@@ -141,12 +141,9 @@ export async function recordAlerts(
 ): Promise<void> {
   if (events.length === 0) return;
 
-  const rows = await gateway.readTab('Alerts');
-  const header =
-    rows[0] && rows[0].length
-      ? rows[0].map((h) => h.trim())
-      : ALERTS_COLUMNS;
-
+  // Fixed column order: reading the tab for its header cost a full scan per alert,
+  // and prod's first row is data, not a header, which blanked every row written.
+  const header = ALERTS_COLUMNS;
   const sentAt = new Date().toISOString();
   for (const ev of events) {
     const record: Record<string, string> = {

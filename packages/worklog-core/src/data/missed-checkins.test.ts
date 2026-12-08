@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { findMissedCheckins, lastAlertAtByKey, shouldRealert } from './missed-checkins.ts';
+import { findMissedCheckins, lastAlertAtByKey, recordAlerts, shouldRealert } from './missed-checkins.ts';
 
 function seed(extra: Record<string, string[][]> = {}) {
   return createMemoryGateway({
@@ -129,4 +129,17 @@ test('lastAlertAtByKey returns latest sent_at; shouldRealert respects the window
   assert.equal(shouldRealert(m.get('i1|p1|in'), '2026-07-06T08:09:00.000Z', 5*60000), false);
   assert.equal(shouldRealert(m.get('i1|p1|in'), '2026-07-06T08:11:00.000Z', 5*60000), true);
   assert.equal(shouldRealert(undefined, '2026-07-06T08:11:00.000Z', 5*60000), true);
+});
+
+test('recordAlerts appends in column order without reading the whole Alerts tab', async () => {
+  // Prod's Alerts tab has a data row where the header should be; reading it to find columns blanked every row.
+  const g = seed({ Alerts: [['tpl_x', '972500000000', 'offsite', '2026-07-08T11:56:13.665Z']] });
+  let reads = 0;
+  const readTab = g.readTab.bind(g);
+  g.readTab = async (tab: string) => { if (tab === 'Alerts') reads++; return readTab(tab); };
+  await recordAlerts(g, [{ instanceId: 'i1', employeePhone: '972501234567', type: 'in', location: 'Site A', expectedAt: '' }]);
+  assert.equal(reads, 0);
+  const rows = await readTab('Alerts');
+  assert.deepEqual(rows[1].slice(0, 3), ['i1', '972501234567', 'in']);
+  assert.match(rows[1][3], /^\d{4}-\d\d-\d\dT/);
 });
