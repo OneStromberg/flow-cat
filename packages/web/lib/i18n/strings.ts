@@ -5,6 +5,7 @@ export const LANGS: Array<[Lang, string]> = [['ru', 'Русский'], ['he', '�
 export const DEFAULT_LANG: Lang = 'ru';
 
 const EN = {
+  'join.guide': "📖 Step-by-step guide with pictures (in Russian)",
   'login.title': "FlowCat — Log in",
   'login.hint': "Enter your phone number and teudat zeut.",
   'login.phone': "Phone",
@@ -267,6 +268,7 @@ const EN = {
 export type StringKey = keyof typeof EN;
 
 const RU: Record<StringKey, string> = {
+  'join.guide': "📖 Пошаговая инструкция с картинками",
   'login.title': "FlowCat — вход",
   'login.hint': "Введите номер телефона и теудат зеут.",
   'login.phone': "Телефон",
@@ -528,6 +530,7 @@ const RU: Record<StringKey, string> = {
 
 // Hebrew is completed progressively — Partial is intentional; t() falls back he → en.
 const HE: Partial<Record<StringKey, string>> = {
+  'join.guide': "📖 מדריך צעד אחר צעד עם תמונות (ברוסית)",
   'login.title': "FlowCat — כניסה",
   'login.hint': "הזינו מספר טלפון ותעודת זהות.",
   'login.phone': "טלפון",

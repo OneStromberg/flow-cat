@@ -177,6 +177,7 @@ function Help({ code, lang, managerPhone, canTell, step }: { code: string; lang:
   }
   return (
     <div className="space-y-3 border-t border-gray-200 pt-6">
+      <a href="/help" target="_blank" rel="noopener" className={`${BTN_SOFT} block text-center`}>{t('join.guide', lang)}</a>
       {sent ? (
         <p className="rounded-xl bg-green-50 p-4 text-lg text-green-800">{t('join.helpSent', lang)}</p>
       ) : (
