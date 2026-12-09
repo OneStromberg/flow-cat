@@ -1,10 +1,12 @@
 import { createMemoryGateway, type SheetsGateway } from '@scourage/sheets-helper';
+import { buildMockData, WORKER_MOCK_COLUMNS } from './memory-mock-data';
 
 /**
  * LOCAL DEVELOPMENT ONLY. Enabled with `STORAGE_BACKEND=memory` in `.env.local`.
  *
  * Keeps all data in process memory, seeded with a demo admin, a demo worker,
- * places and the default questions. Data is lost when the dev server restarts.
+ * the default questions and fake mock data for every on-screen table
+ * (memory-mock-data.ts). Data is lost when the dev server restarts.
  * Refuses to run in production so a misconfigured deploy fails loudly instead of
  * silently serving an empty, throwaway database.
  */
@@ -16,7 +18,7 @@ export const DEMO_WORKER = { phone: '0500000002', teudatZeut: '000000026', name:
 const WORKER_HEADERS = [
   'phone', 'name', 'greeting', 'places', 'active', 'teudat_zeut', 'admin', 'role',
   'city', 'age', 'birthdate', 'transportation', 'hebrew_level', 'pay_type', 'pay_amount',
-  'schedule', 'gender', 'lang',
+  'schedule', 'gender', 'lang', ...WORKER_MOCK_COLUMNS,
 ];
 
 function workerRow(w: { phone: string; teudatZeut: string; name: string }, role: 'admin' | 'worker'): string[] {
@@ -33,10 +35,16 @@ function workerRow(w: { phone: string; teudatZeut: string; name: string }, role:
   return WORKER_HEADERS.map((h) => values[h] ?? '');
 }
 
-export function buildMemorySeed(): Record<string, string[][]> {
+export function buildMemorySeed(now: Date = new Date()): Record<string, string[][]> {
+  const mock = buildMockData(now);
   return {
-    Workers: [WORKER_HEADERS, workerRow(DEMO_ADMIN, 'admin'), workerRow(DEMO_WORKER, 'worker')],
-    Places: [['place_name', 'active'], ['Demo Site A', 'yes'], ['Demo Site B', 'yes']],
+    ...mock.tables,
+    Workers: [
+      WORKER_HEADERS,
+      workerRow(DEMO_ADMIN, 'admin'),
+      workerRow(DEMO_WORKER, 'worker'),
+      ...mock.workers.map((w) => WORKER_HEADERS.map((h) => w[h] ?? '')),
+    ],
     Questions: [
       ['order', 'key', 'type', 'text', 'options', 'required'],
       ['1', 'place', 'worker_places', 'Where did you work?', '', 'yes'],
@@ -44,7 +52,6 @@ export function buildMemorySeed(): Record<string, string[][]> {
       ['3', 'start', 'time', 'What time did you start?', '', 'yes'],
       ['4', 'end', 'time', 'What time did you finish?', '', 'yes'],
     ],
-    WorkLogs: [['logged_at', 'phone', 'name', 'id', 'place', 'date', 'start', 'end', 'hours', 'locked']],
   };
 }
 
