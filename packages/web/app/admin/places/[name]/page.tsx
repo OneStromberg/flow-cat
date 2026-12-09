@@ -48,6 +48,7 @@ export default async function PlaceDetailPage({ params }: { params: Promise<{ na
     listAssignments(gw, {}),
   ]);
 
+  instances.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
   const placeTemplates = sortTemplatesForDisplay(templates.filter((t) => t.location === place.name));
 
   const instanceIds = new Set(instances.map((i) => i.id));
