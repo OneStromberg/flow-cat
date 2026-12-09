@@ -4,12 +4,12 @@ import type { ShiftTemplate, TemplateSort, TemplateSortKey } from '@scourage/wor
 
 type Row = Pick<ShiftTemplate, 'id' | 'location' | 'label' | 'days' | 'start' | 'end' | 'headcount'>;
 
-type Column = { label: string; sortKey?: TemplateSortKey; cell: (t: Row) => ReactNode };
+type Column = { label: string; sortKey?: TemplateSortKey; wrap?: boolean; cell: (t: Row) => ReactNode };
 
 const COLUMNS: (Column & { siteOnly?: boolean })[] = [
   { label: 'Site', sortKey: 'site', siteOnly: true, cell: (t) => <bdi className="font-medium">{t.location}</bdi> },
   { label: 'Shift', sortKey: 'shift', cell: (t) => <bdi className="text-gray-700">{t.label || '—'}</bdi> },
-  { label: 'Days', cell: (t) => <span className="text-gray-500">{t.days.join(',')}</span> },
+  { label: 'Days', wrap: true, cell: (t) => <span className="text-gray-500">{t.days.join(', ')}</span> },
   { label: 'Time', sortKey: 'time', cell: (t) => <span className="text-gray-500">{t.start}–{t.end}</span> },
   { label: 'Staff', sortKey: 'staff', cell: (t) => <span className="text-gray-500">{t.headcount}</span> },
 ];
@@ -59,12 +59,12 @@ export function TemplateTable({ templates, sort, showSite }: { templates: Row[];
           {templates.map((t) => (
             <tr key={t.id} className="hover:bg-gray-50">
               {columns.map((c, i) => (
-                <td key={c.label} className="whitespace-nowrap p-0">
+                <td key={c.label} className={`h-px p-0 ${c.wrap ? 'min-w-36' : 'whitespace-nowrap'}`}>
                   <Link
                     href={`/admin/shifts/templates/${t.id}`}
                     tabIndex={i === 0 ? undefined : -1}
                     aria-hidden={i === 0 ? undefined : true}
-                    className="block px-4 py-3"
+                    className="block h-full px-4 py-3"
                   >
                     {c.cell(t)}
                   </Link>
