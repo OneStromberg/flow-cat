@@ -7,6 +7,7 @@ import {
   listPlaces,
   listTemplates,
   sortTemplatesForDisplay,
+  sortInstancesByTime,
   listInstances,
   listAssignments,
   wazeUrl,
@@ -42,14 +43,14 @@ export default async function PlaceDetailPage({ params }: { params: Promise<{ na
   }
 
   const today = todayISO(COMPANY_TZ);
-  const [templates, instances, allAssignments] = await Promise.all([
+  const [templates, allInstances, allAssignments] = await Promise.all([
     listTemplates(gw),
     listInstances(gw, { from: today, to: '2099-12-31', location: place.name }),
     listAssignments(gw, {}),
   ]);
 
-  instances.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
-  const placeTemplates = sortTemplatesForDisplay(templates.filter((t) => t.location === place.name));
+  const instances = sortInstancesByTime(allInstances.filter((i) => i.status !== 'cancelled'));
+  const placeTemplates = sortTemplatesForDisplay(templates.filter((t) => t.active && t.location === place.name));
 
   const instanceIds = new Set(instances.map((i) => i.id));
   const assignedCountMap = new Map<string, number>();

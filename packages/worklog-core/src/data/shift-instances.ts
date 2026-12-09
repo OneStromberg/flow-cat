@@ -59,6 +59,11 @@ async function ensureAssignHeader(gateway: SheetsGateway): Promise<string[]> {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
+/** Chronological order for display: date, then start time. Returns a new array. */
+export function sortInstancesByTime<T extends Pick<ShiftInstance, 'date' | 'start'>>(instances: readonly T[]): T[] {
+  return [...instances].sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+}
+
 export async function listInstances(
   gateway: SheetsGateway,
   filter: { from: string; to: string; location?: string },
