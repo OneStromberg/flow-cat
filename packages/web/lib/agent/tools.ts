@@ -319,7 +319,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'do_action',
     description: 'Decide a card YOURSELF instead of waiting for a manager\'s ✅. Same kinds, fields and checks as propose_action, plus decision. '
-      + 'decision "approve": FlowCat runs it at once. ONLY when a manager in the chat EXPLICITLY said this may be done without confirmation (e.g. «можно без подтверждения», «делай без карточки») — put their exact words in permission. A plain request ("отмени смену") is NOT permission: use propose_action. '
+      + 'decision "approve": FlowCat runs it at once. ONLY when a manager in the chat EXPLICITLY said this may be done without confirmation (e.g. «можно без подтверждения», «делай без карточки») — put their exact words in permission. A plain request ("отмени смену") is NOT permission: use propose_action. EXCEPTION fix_attendance: a manager telling you the actual time (e.g. «он отработал до 20:00», «она ушла в 8 вечера») IS permission — call do_action approve at once with permission = that message quoted exactly (it must contain the time); no card. If the time is vague («вечером», «как обычно»), ask for it instead. '
       + 'decision "reject": you drop a card you were about to make (or were asked to make) because it does not move the managers\' goal forward, contradicts what they said, or looks like a mistake — write why in note; nothing changes. '
       + 'Either way the group gets the full card marked "одобрено Володей" / "отклонено Володей". Nothing is undone by a button — to reverse, propose the opposite action.',
     inputSchema: {

@@ -395,6 +395,13 @@ export async function proposeAction(
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string; result?: string } | { ok: false; error: string; skipped?: string[] }> {
   let warning = '';
   if (direct?.decision === 'approve' && !direct.permission.trim()) return { ok: false, error: 'permission: quote the manager\'s exact words allowing this without confirmation; without them use propose_action' };
+  if (direct?.decision === 'approve' && input.kind === 'fix_attendance') {
+    // The manager's own words must name the time being written («до 20:00», «в 8», «20.00»): no card guards a typo otherwise.
+    const times = [input.attendance?.check_in, input.attendance?.check_out].map((t) => /(\d\d):(\d\d)$/.exec(t ?? '')).filter((m): m is RegExpExecArray => !!m);
+    const said = (m: RegExpExecArray) => { const h = Number(m[1]); const hs = [h, h > 12 ? h - 12 : h].map(String); return hs.some((x) => new RegExp(`(^|\\D)0?${x}([:.]${m[2]}|(?!\\d))`).test(direct.permission)) && (m[2] === '00' || direct.permission.includes(m[2])); };
+    const miss = times.find((m) => !said(m));
+    if (miss) return { ok: false, error: `permission: the manager's words do not contain ${miss[1]}:${miss[2]}; quote the message where they named this time, or use propose_action` };
+  }
   if (direct?.decision === 'reject' && !direct.note.trim()) return { ok: false, error: 'note: why you reject it' };
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
