@@ -66,6 +66,21 @@ test('no worker is assigned twice on the same instance', () => {
   assert.equal(new Set(keys).size, keys.length);
 });
 
+test('regulars work their own shift and nobody has two shifts on one day', () => {
+  // The app re-adds a template's recurring worker on read, so if the rota gave the
+  // regular another shift that day the regular would end up double-booked.
+  const regularByTpl = new Map(objs('RecurringAssignments').map((r) => [r.template_id, r.employee_phone]));
+  const instById = new Map(objs('ShiftInstances').map((i) => [i.id, i]));
+  const assigned = objs('ShiftAssignments');
+  for (const inst of instById.values()) {
+    const regular = regularByTpl.get(inst.template_id);
+    if (!regular || inst.status === 'cancelled') continue;
+    assert.ok(assigned.some((a) => a.instance_id === inst.id && a.employee_phone === regular), `${inst.id} misses its regular`);
+  }
+  const perDay = assigned.map((a) => `${instById.get(a.instance_id)!.date}|${a.employee_phone}`);
+  assert.equal(new Set(perDay).size, perDay.length);
+});
+
 test('shift data spans the past week and the next two weeks, relative to today', async () => {
   const gw = createMemoryGateway(seed);
   const all = await listInstances(gw, { from: '2000-01-01', to: '2099-12-31' });

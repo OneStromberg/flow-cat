@@ -137,6 +137,13 @@ export function buildMockData(now: Date): { workers: Row[]; tables: Record<strin
   const recurringByTpl = new Map(RECURRING);
   const busy = new Map<string, Set<string>>();
   const assignments: Row[] = [];
+  // Hold each regular for their own shift, so the rota never books them elsewhere that day
+  // (the app re-adds the regular on read, which would double-book them).
+  const reserved = new Map<string, Set<string>>();
+  for (const inst of instances) {
+    const regular = recurringByTpl.get(inst.template_id);
+    if (regular && inst.status !== 'cancelled') reserved.set(inst.date, (reserved.get(inst.date) ?? new Set<string>()).add(regular));
+  }
   let rota = 0, slot = 0;
   for (const inst of instances) {
     if (inst.status === 'cancelled') continue;
@@ -148,7 +155,7 @@ export function buildMockData(now: Date): { workers: Row[]; tables: Record<strin
     if (regular && !day.has(regular)) picked.push({ phone: regular, source: 'recurring' });
     while (picked.length < headcount) {
       if (++slot % 5 === 0) break; // leave this slot unfilled
-      const free = ROTA.map((_, k) => ROTA[(rota + k) % ROTA.length]).find((p) => !day.has(p) && !picked.some((x) => x.phone === p));
+      const free = ROTA.map((_, k) => ROTA[(rota + k) % ROTA.length]).find((p) => !day.has(p) && !reserved.get(inst.date)?.has(p) && !picked.some((x) => x.phone === p));
       if (!free) break;
       rota = (ROTA.indexOf(free) + 1) % ROTA.length;
       picked.push({ phone: free, source: 'manual' });
