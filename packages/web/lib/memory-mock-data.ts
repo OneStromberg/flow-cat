@@ -60,7 +60,7 @@ const CITIES = ['תל אביב-יפו', 'ירושלים', 'ראשון לציון
 
 interface MockWorker { local: string; name: string; role: 'admin' | 'manager' | 'worker'; gender: string; lang: string; city: string; places: string; extra?: Row }
 const MOCK_WORKERS: MockWorker[] = [
-  { local: '0500000003', name: 'Мария Коваленко', role: 'worker', gender: 'female', lang: 'ru', city: 'אשדוד', places: 'מרכז רפואי שקד,קניון הדקל', extra: { birthdate: '1990-04-12', transportation: 'car', hebrew_level: 'mid', schedule: 'days' } },
+  { local: '0500000011', name: 'Мария Коваленко', role: 'worker', gender: 'female', lang: 'ru', city: 'אשדוד', places: 'מרכז רפואי שקד,קניון הדקל', extra: { birthdate: '1990-04-12', transportation: 'car', hebrew_level: 'mid', schedule: 'days' } },
   { local: '0500000004', name: 'יוסי כהן', role: 'manager', gender: 'male', lang: 'he', city: 'תל אביב-יפו', places: 'Demo Site A,בניין משרדים אלון,Tech Park Herzliya', extra: { birthdate: '1984-09-30', transportation: 'car', hebrew_level: 'read_write', schedule: 'all' } },
   { local: '0500000005', name: 'Алексей Петров', role: 'worker', gender: 'male', lang: 'ru', city: 'ירושלים', places: 'Demo Site B', extra: { birthdate: '1979-01-05', transportation: 'nothing', hebrew_level: 'speaks_good', schedule: 'nights', pay_structure: 'hourly', pay_rate: '52' } },
   { local: '0500000006', name: 'נועה לוי', role: 'worker', gender: 'female', lang: 'he', city: 'ראשון לציון', places: 'מרכז רפואי שקד,קניון הדקל', extra: { birthdate: '1998-07-21', transportation: 'electric_bicycle', hebrew_level: 'read_write', schedule: 'days' } },
@@ -71,7 +71,7 @@ const MOCK_WORKERS: MockWorker[] = [
 ];
 const phoneOf = (local: string) => '972' + local.slice(1);
 const DEMO_GUARD = '972500000002';
-const MARIA = phoneOf('0500000003'), YOSSI = phoneOf('0500000004'), ALEXEY = phoneOf('0500000005'), NOA = phoneOf('0500000006');
+const MARIA = phoneOf('0500000011'), YOSSI = phoneOf('0500000004'), ALEXEY = phoneOf('0500000005'), NOA = phoneOf('0500000006');
 const DANIEL = phoneOf('0500000007'), AVI = phoneOf('0500000009'), IGOR = phoneOf('0500000010');
 /** WhatsApp listening notes by MOCK_WORKERS index (workers without one are not listened to). */
 const WA_NOTES: Record<number, string> = {

@@ -362,6 +362,24 @@ test('fix_attendance: card shows before → after; ✅ writes the corrected time
   assert.match((await pending(g))[0].result, /Анна.*уход 16:00/);
 });
 
+test('fix_attendance via do_action: the manager naming the time is the permission; words without that time are refused', async () => {
+  const g = attGw();
+  const env = { ...process.env };
+  process.env.TELEGRAM_BOT_TOKEN = '';
+  try {
+    const wrong = await call(g, 'do_action', { kind: 'fix_attendance', decision: 'approve', permission: 'Володя, она отработала до 15:00', reason: 'забыла отметить уход', attendance: { id: 'a1', check_out: '2026-11-17 16:00' } });
+    assert.ok(wrong.result.isError, 'time not in the manager\'s words');
+    assert.match(wrong.result.content[0].text, /16:00/);
+    const ok = await call(g, 'do_action', { kind: 'fix_attendance', decision: 'approve', permission: 'Володя, она отработала до 16:00', reason: 'забыла отметить уход', attendance: { id: 'a1', check_out: '2026-11-17 16:00' } });
+    assert.ok(!ok.result.isError, ok.result.content[0].text);
+    const [att] = rowsToObjects(await g.readTab('Attendance'));
+    assert.equal(att.check_out_at, '2026-11-17T14:00:00.000Z');
+    assert.equal(att.status, 'corrected');
+  } finally {
+    process.env = env;
+  }
+});
+
 test('fix_attendance: a time far outside the planned shift is flagged (card still posted); list_places shows switched-off places', async () => {
   const g = attGw();
   const r = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'a1', check_out: '2026-11-17 19:30' } });

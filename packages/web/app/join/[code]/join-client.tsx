@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { t, tf, type Lang } from '../../../lib/i18n/strings';
+import { LANGS, t, tf, type Lang } from '../../../lib/i18n/strings';
 import { detectPlatform, type InstallPlatform } from '../../../lib/pwa-install';
 import { subscribe, hasPrompt, getInstalled, getServerSnapshot, triggerInstall } from '../../../lib/pwa-install-store';
 
@@ -10,7 +10,6 @@ type State = 'notFound' | 'done' | 'password' | 'install';
 const BTN = 'block w-full rounded-xl px-4 py-4 text-center text-lg font-semibold';
 const BTN_MAIN = `${BTN} bg-blue-600 text-white disabled:opacity-50`;
 const BTN_SOFT = `${BTN} border border-gray-300 bg-white text-gray-900`;
-const LANGS: Array<[Lang, string]> = [['ru', 'Русский'], ['he', 'עברית'], ['en', 'English']];
 
 /** Telegram / Facebook / Instagram / Android WebView in-app browsers can't install a web app. */
 const inAppBrowser = (ua: string) => /Telegram|FBAN|FBAV|Instagram|; wv\)/i.test(ua);
@@ -30,7 +29,7 @@ export function JoinClient({ code, lang, initialState, name, managerPhone, dev }
       {state === 'done' && (
         <>
           <p className="text-lg">{t('join.done', lang)}</p>
-          <a href="/login" className={BTN_MAIN}>{t('join.toLogin', lang)}</a>
+          <a href={`/login?lang=${lang}`} className={BTN_MAIN}>{t('join.toLogin', lang)}</a>
         </>
       )}
       {state === 'password' && <PasswordStep code={code} lang={lang} name={name} onDone={() => setState('install')} />}
@@ -106,7 +105,7 @@ function InstallStep({ lang, dev }: { lang: Lang; dev: boolean }) {
     return (
       <div className="space-y-5">
         <p className="text-lg">{t('join.installed', lang)}</p>
-        <a href="/login" className={BTN_MAIN}>{t('join.toLogin', lang)}</a>
+        <a href={`/login?lang=${lang}`} className={BTN_MAIN}>{t('join.toLogin', lang)}</a>
       </div>
     );
   }
@@ -178,6 +177,7 @@ function Help({ code, lang, managerPhone, canTell, step }: { code: string; lang:
   }
   return (
     <div className="space-y-3 border-t border-gray-200 pt-6">
+      <a href="/help" target="_blank" rel="noopener" className={`${BTN_SOFT} block text-center`}>{t('join.guide', lang)}</a>
       {sent ? (
         <p className="rounded-xl bg-green-50 p-4 text-lg text-green-800">{t('join.helpSent', lang)}</p>
       ) : (

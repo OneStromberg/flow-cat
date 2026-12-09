@@ -1,7 +1,22 @@
 export type Lang = 'ru' | 'en' | 'he';
+
+/** Language switcher labels, each in its own language. */
+export const LANGS: Array<[Lang, string]> = [['ru', 'Русский'], ['he', 'עברית'], ['en', 'English']];
 export const DEFAULT_LANG: Lang = 'ru';
 
 const EN = {
+  'join.guide': "📖 Step-by-step guide with pictures (in Russian)",
+  'login.title': "FlowCat — Log in",
+  'login.hint': "Enter your phone number and teudat zeut.",
+  'login.phone': "Phone",
+  'login.phoneHint': "For example 050-123-4567",
+  'login.tz': "Teudat zeut",
+  'login.submit': "Log in",
+  'login.busy': "Logging in…",
+  'login.mismatch': "Phone number or teudat zeut didn't match.",
+  'login.unavailable': "Service unavailable, try again.",
+  'login.network': "No connection. Check the internet and try again.",
+  'login.failed': "Could not log in. Try again.",
   'nav.checkin': 'Check-in',
   'nav.hours': 'Hours',
   'nav.profile': 'Profile',
@@ -253,6 +268,18 @@ const EN = {
 export type StringKey = keyof typeof EN;
 
 const RU: Record<StringKey, string> = {
+  'join.guide': "📖 Пошаговая инструкция с картинками",
+  'login.title': "FlowCat — вход",
+  'login.hint': "Введите номер телефона и теудат зеут.",
+  'login.phone': "Телефон",
+  'login.phoneHint': "Например, 050-123-4567",
+  'login.tz': "Теудат зеут",
+  'login.submit': "Войти",
+  'login.busy': "Входим…",
+  'login.mismatch': "Телефон или теудат зеут не подходят. Проверьте и попробуйте ещё раз.",
+  'login.unavailable': "Сервис временно недоступен, попробуйте ещё раз.",
+  'login.network': "Нет связи. Проверьте интернет и попробуйте ещё раз.",
+  'login.failed': "Не удалось войти. Попробуйте ещё раз.",
   'nav.checkin': 'Смена',
   'nav.hours': 'Часы',
   'nav.profile': 'Профиль',
@@ -503,6 +530,18 @@ const RU: Record<StringKey, string> = {
 
 // Hebrew is completed progressively — Partial is intentional; t() falls back he → en.
 const HE: Partial<Record<StringKey, string>> = {
+  'join.guide': "📖 מדריך צעד אחר צעד עם תמונות (ברוסית)",
+  'login.title': "FlowCat — כניסה",
+  'login.hint': "הזינו מספר טלפון ותעודת זהות.",
+  'login.phone': "טלפון",
+  'login.phoneHint': "לדוגמה 050-123-4567",
+  'login.tz': "תעודת זהות",
+  'login.submit': "כניסה",
+  'login.busy': "נכנסים…",
+  'login.mismatch': "מספר הטלפון או תעודת הזהות אינם תואמים.",
+  'login.unavailable': "השירות אינו זמין כרגע, נסו שוב.",
+  'login.network': "אין חיבור לאינטרנט. בדקו את החיבור ונסו שוב.",
+  'login.failed': "הכניסה נכשלה. נסו שוב.",
   'nav.checkin': 'משמרת',
   'nav.hours': 'שעות',
   'nav.profile': 'פרופיל',

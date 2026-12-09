@@ -35,6 +35,7 @@ test('every mock worker has a unique phone and a valid Israeli ID', () => {
   const workers = objs('Workers');
   assert.equal(new Set(workers.map((w) => w.phone)).size, workers.length);
   for (const w of workers) {
+    if (w.onboarding === 'invited') continue; // invited, not registered yet: no ID on file
     const sum = [...w.teudat_zeut].reduce((s, ch, i) => {
       const n = Number(ch) * (i % 2 === 0 ? 1 : 2);
       return s + (n > 9 ? n - 9 : n);
