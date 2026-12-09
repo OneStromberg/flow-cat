@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { listTemplates, addTemplate, copyTemplate, deleteTemplate, formatTemplateOffer, parseTemplate, sortTemplatesForDisplay } from './shift-templates.ts';
+import { listTemplates, addTemplate, copyTemplate, deleteTemplate, formatTemplateOffer, parseTemplate, sortTemplatesForDisplay, parseTemplateSort } from './shift-templates.ts';
 import { listRecurring, addRecurring } from './shift-assignments.ts';
 
 const WEEKDAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -216,8 +216,8 @@ test('parseTemplate reads a legacy row without selfie_start/selfie_end columns a
   assert.equal(t.selfieEnd, false);
 });
 
-const tpl = (id: string, location: string, label: string, start = '08:00') =>
-  parseTemplate({ id, location, label, days: 'Mon', start, end: '16:00' });
+const tpl = (id: string, location: string, label: string, start = '08:00', headcount = '1') =>
+  parseTemplate({ id, location, label, days: 'Mon', start, end: '16:00', headcount });
 const order = (ts: { id: string }[]) => ts.map((t) => t.id);
 
 test('sortTemplatesForDisplay sorts by site, then by name', () => {
@@ -225,10 +225,20 @@ test('sortTemplatesForDisplay sorts by site, then by name', () => {
   assert.deepEqual(order(sortTemplatesForDisplay(ts)), ['4', '2', '3', '1']);
 });
 
-test('sortTemplatesForDisplay uses Hebrew collation: Hebrew, then Latin, then Cyrillic, ignoring case', () => {
+test('sortTemplatesForDisplay orders scripts Hebrew, then Russian, then English, ignoring case', () => {
   assert.deepEqual(Intl.Collator.supportedLocalesOf('he'), ['he'], 'Node needs full ICU for Hebrew collation');
-  const ts = [tpl('ru', 'Аптека', 'x'), tpl('en', 'Demo Site', 'Morning'), tpl('he2', 'קניון עזריאלי', 'x'), tpl('he1', 'בית חולים', 'x'), tpl('en-lc', 'Demo Site', 'evening')];
-  assert.deepEqual(order(sortTemplatesForDisplay(ts)), ['he1', 'he2', 'en-lc', 'en', 'ru']);
+  const ts = [tpl('ru2', 'Склад', 'x'), tpl('en', 'Demo Site', 'Morning'), tpl('he2', 'קניון עזריאלי', 'x'), tpl('ru1', 'Аптека', 'x'), tpl('he1', 'בית חולים', 'x'), tpl('en-lc', 'Demo Site', 'evening')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts)), ['he1', 'he2', 'ru1', 'ru2', 'en-lc', 'en']);
+});
+
+test('sortTemplatesForDisplay script order also applies to names inside a site', () => {
+  const ts = [tpl('en', 'Site A', 'Gate'), tpl('ru', 'Site A', 'Обход'), tpl('he', 'Site A', 'שומר')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts)), ['he', 'ru', 'en']);
+});
+
+test('sortTemplatesForDisplay puts names with no letters after English', () => {
+  const ts = [tpl('num', '24/7', 'x'), tpl('en', 'Zulu Park', 'x'), tpl('he', 'אלון', 'x')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts)), ['he', 'en', 'num']);
 });
 
 test('sortTemplatesForDisplay orders numbers by value', () => {
@@ -252,4 +262,36 @@ test('sortTemplatesForDisplay returns a new array and handles empty input', () =
 test('sortTemplatesForDisplay puts a template with no name first within its site', () => {
   const ts = [tpl('named', 'Site A', 'Guard'), tpl('blank', 'Site A', '')];
   assert.deepEqual(order(sortTemplatesForDisplay(ts)), ['blank', 'named']);
+});
+
+test('sortTemplatesForDisplay sorts by site descending: groups reversed, names still ascending', () => {
+  const ts = [tpl('en-b', 'Demo', 'B'), tpl('he', 'אלון', 'x'), tpl('en-a', 'Demo', 'A'), tpl('ru', 'Склад', 'x')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'site', dir: 'desc' })), ['en-a', 'en-b', 'ru', 'he']);
+});
+
+test('sortTemplatesForDisplay sorts by shift name both ways, ties broken by site', () => {
+  const ts = [tpl('b-night', 'B', 'Night'), tpl('a-day', 'A', 'Day'), tpl('b-day', 'B', 'Day'), tpl('a-night', 'A', 'Night')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'shift', dir: 'asc' })), ['a-day', 'b-day', 'a-night', 'b-night']);
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'shift', dir: 'desc' })), ['a-night', 'b-night', 'a-day', 'b-day']);
+});
+
+test('sortTemplatesForDisplay sorts by start time both ways, ties broken by site then name', () => {
+  const ts = [tpl('b-6', 'B', 'x', '06:00'), tpl('a-23', 'A', 'x', '23:00'), tpl('a-6', 'A', 'y', '06:00'), tpl('a-6x', 'A', 'x', '06:00')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'time', dir: 'asc' })), ['a-6x', 'a-6', 'b-6', 'a-23']);
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'time', dir: 'desc' })), ['a-23', 'a-6x', 'a-6', 'b-6']);
+});
+
+test('sortTemplatesForDisplay sorts by staff (headcount) as numbers', () => {
+  const ts = [tpl('ten', 'A', 'x', '08:00', '10'), tpl('two', 'A', 'y', '08:00', '2'), tpl('one', 'B', 'x', '08:00', '1')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'staff', dir: 'asc' })), ['one', 'two', 'ten']);
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'staff', dir: 'desc' })), ['ten', 'two', 'one']);
+});
+
+test('parseTemplateSort reads the URL values and falls back to the default', () => {
+  assert.deepEqual(parseTemplateSort('time', 'desc', 'site'), { key: 'time', dir: 'desc' });
+  assert.deepEqual(parseTemplateSort('staff', undefined, 'site'), { key: 'staff', dir: 'asc' });
+  assert.deepEqual(parseTemplateSort(undefined, undefined, 'shift'), { key: 'shift', dir: 'asc' });
+  assert.deepEqual(parseTemplateSort('days', 'desc', 'site'), { key: 'site', dir: 'asc' });
+  assert.deepEqual(parseTemplateSort('site', 'sideways', 'site'), { key: 'site', dir: 'asc' });
+  assert.deepEqual(parseTemplateSort(['time', 'site'], ['desc'], 'site'), { key: 'site', dir: 'asc' });
 });

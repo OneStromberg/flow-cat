@@ -2,16 +2,23 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireManagerOrAdmin } from '../../../../lib/session';
 import { getRequestGateway } from '../../../../lib/sheets';
-import { listTemplates, sortTemplatesForDisplay } from '@scourage/worklog-core';
+import { listTemplates, sortTemplatesForDisplay, parseTemplateSort } from '@scourage/worklog-core';
+import { TemplateTable } from './template-table';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default async function ShiftTemplatesPage() {
+export default async function ShiftTemplatesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const admin = await requireManagerOrAdmin();
   if (!admin) redirect('/');
   const allTemplates = await listTemplates(getRequestGateway());
-  const templates = sortTemplatesForDisplay(allTemplates.filter((t) => t.active));
+  const sp = await searchParams;
+  const sort = parseTemplateSort(sp.sort, sp.dir, 'site');
+  const templates = sortTemplatesForDisplay(allTemplates.filter((t) => t.active), sort);
 
   return (
     <main className="mx-auto max-w-2xl p-5">
@@ -28,22 +35,9 @@ export default async function ShiftTemplatesPage() {
       {templates.length === 0 ? (
         <p className="mt-6 text-sm text-gray-500">No templates yet.</p>
       ) : (
-        <ul className="mt-6 space-y-2">
-          {templates.map((t) => (
-            <li key={t.id}>
-              <Link
-                href={`/admin/shifts/templates/${t.id}`}
-                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border border-gray-200 px-4 py-3 text-sm hover:bg-gray-50"
-              >
-                <span className="font-medium">{t.location}</span>
-                <span className="text-gray-600">{t.label}</span>
-                <span className="text-gray-500">{t.days.join(',')}</span>
-                <span className="text-gray-500">{t.start}–{t.end}</span>
-                <span className="text-gray-500">×{t.headcount}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <div className="mt-6">
+          <TemplateTable templates={templates} sort={sort} showSite />
+        </div>
       )}
     </main>
   );

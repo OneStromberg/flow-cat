@@ -64,11 +64,51 @@ export function parseTemplate(o: Record<string, string>): ShiftTemplate {
 
 const displayCollator = new Intl.Collator('he', { numeric: true });
 
-/** Display order for template lists: site, then name (Hebrew collation, numbers by value). Stable; never by time. */
-export function sortTemplatesForDisplay<T extends Pick<ShiftTemplate, 'location' | 'label'>>(templates: readonly T[]): T[] {
+export type TemplateSortKey = 'site' | 'shift' | 'time' | 'staff';
+export interface TemplateSort { key: TemplateSortKey; dir: 'asc' | 'desc' }
+const SORT_KEYS: readonly TemplateSortKey[] = ['site', 'shift', 'time', 'staff'];
+
+/** Script of the first letter: Hebrew 0, Russian (Cyrillic) 1, English (Latin) 2, no letters 3; empty text −1. */
+function scriptRank(text: string): number {
+  if (text.trim() === '') return -1;
+  const letter = text.match(/\p{L}/u)?.[0];
+  if (!letter) return 3;
+  if (/\p{Script=Hebrew}/u.test(letter)) return 0;
+  if (/\p{Script=Cyrillic}/u.test(letter)) return 1;
+  if (/\p{Script=Latin}/u.test(letter)) return 2;
+  return 3;
+}
+
+/** Hebrew → Russian → English, then Hebrew collation inside a script (case-insensitive, numbers by value). */
+function compareText(a: string, b: string): number {
+  return scriptRank(a) - scriptRank(b) || displayCollator.compare(a, b);
+}
+
+type Sortable = Pick<ShiftTemplate, 'location' | 'label' | 'start' | 'headcount'>;
+
+const BY_KEY: Record<TemplateSortKey, (a: Sortable, b: Sortable) => number> = {
+  site: (a, b) => compareText(a.location, b.location),
+  shift: (a, b) => compareText(a.label, b.label),
+  time: (a, b) => a.start.localeCompare(b.start),
+  staff: (a, b) => a.headcount - b.headcount,
+};
+
+/**
+ * Display order for template lists. Default: site, then name. `sort` picks the main column and direction;
+ * ties are always broken by site ▲, then name ▲, then stored order (stable).
+ */
+export function sortTemplatesForDisplay<T extends Sortable>(templates: readonly T[], sort: TemplateSort = { key: 'site', dir: 'asc' }): T[] {
+  const sign = sort.dir === 'desc' ? -1 : 1;
   return [...templates].sort(
-    (a, b) => displayCollator.compare(a.location, b.location) || displayCollator.compare(a.label, b.label),
+    (a, b) => sign * BY_KEY[sort.key](a, b) || BY_KEY.site(a, b) || BY_KEY.shift(a, b),
   );
+}
+
+/** Reads `?sort=&dir=` from the URL; anything unknown (or repeated) gives `defaultKey` ascending. */
+export function parseTemplateSort(sort: unknown, dir: unknown, defaultKey: TemplateSortKey): TemplateSort {
+  if (typeof sort !== 'string' || !SORT_KEYS.includes(sort as TemplateSortKey)) return { key: defaultKey, dir: 'asc' };
+  if (dir !== undefined && dir !== 'asc' && dir !== 'desc') return { key: defaultKey, dir: 'asc' };
+  return { key: sort as TemplateSortKey, dir: dir === 'desc' ? 'desc' : 'asc' };
 }
 
 export async function listTemplates(gateway: SheetsGateway): Promise<ShiftTemplate[]> {
