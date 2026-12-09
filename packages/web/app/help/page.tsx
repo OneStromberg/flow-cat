@@ -8,8 +8,8 @@ type Step = { title: string; text: React.ReactNode; img?: string[] };
 
 const STEPS: Step[] = [
   {
-    title: 'Откройте ссылку из SMS',
-    text: <>Менеджер отправит вам SMS с приглашением в FlowCat. Нажмите на ссылку в сообщении — откроется страница регистрации.</>,
+    title: 'Откройте ссылку из сообщения',
+    text: <>Менеджер отправит вам сообщение с приглашением в FlowCat — по SMS или в WhatsApp. Нажмите на ссылку в сообщении — откроется страница регистрации.</>,
   },
   {
     title: 'Введите теудат зеут два раза',
@@ -72,7 +72,7 @@ export default function HelpPage() {
             {s.img && (
               <div className="mt-4 flex gap-3 overflow-x-auto">
                 {s.img.map((src) => (
-                  <img key={src} src={`/help/${src}`} alt={s.title} width={450} height={974} loading="lazy"
+                  <img key={src} src={`/help/${src}`} alt={s.title} width={447} height={974} loading="lazy"
                     className="w-60 shrink-0 rounded-2xl border border-gray-200 shadow-sm" />
                 ))}
               </div>
