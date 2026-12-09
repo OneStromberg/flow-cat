@@ -281,6 +281,11 @@ test('sortTemplatesForDisplay sorts by start time both ways, ties broken by site
   assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'time', dir: 'desc' })), ['a-23', 'a-6x', 'a-6', 'b-6']);
 });
 
+test('sortTemplatesForDisplay sorts unpadded legacy start times by value', () => {
+  const ts = [tpl('16', 'A', 'x', '16:00'), tpl('8', 'A', 'y', '8:00')];
+  assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'time', dir: 'asc' })), ['8', '16']);
+});
+
 test('sortTemplatesForDisplay sorts by staff (headcount) as numbers', () => {
   const ts = [tpl('ten', 'A', 'x', '08:00', '10'), tpl('two', 'A', 'y', '08:00', '2'), tpl('one', 'B', 'x', '08:00', '1')];
   assert.deepEqual(order(sortTemplatesForDisplay(ts, { key: 'staff', dir: 'asc' })), ['one', 'two', 'ten']);

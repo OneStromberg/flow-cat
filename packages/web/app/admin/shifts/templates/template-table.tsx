@@ -32,7 +32,7 @@ export function TemplateTable({ templates, sort, showSite }: { templates: Row[];
                 <th
                   key={c.label}
                   scope="col"
-                  aria-sort={c.sortKey === undefined ? undefined : active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
                   className="whitespace-nowrap font-medium"
                 >
                   {c.sortKey === undefined ? (

@@ -89,7 +89,7 @@ type Sortable = Pick<ShiftTemplate, 'location' | 'label' | 'start' | 'headcount'
 const BY_KEY: Record<TemplateSortKey, (a: Sortable, b: Sortable) => number> = {
   site: (a, b) => compareText(a.location, b.location),
   shift: (a, b) => compareText(a.label, b.label),
-  time: (a, b) => a.start.localeCompare(b.start),
+  time: (a, b) => a.start.padStart(5, '0').localeCompare(b.start.padStart(5, '0')),
   staff: (a, b) => a.headcount - b.headcount,
 };
 
