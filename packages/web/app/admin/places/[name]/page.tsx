@@ -6,6 +6,7 @@ import { getRequestGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import {
   listPlaces,
   listTemplates,
+  sortTemplatesForDisplay,
   listInstances,
   listAssignments,
   wazeUrl,
@@ -47,7 +48,7 @@ export default async function PlaceDetailPage({ params }: { params: Promise<{ na
     listAssignments(gw, {}),
   ]);
 
-  const placeTemplates = templates.filter((t) => t.location === place.name);
+  const placeTemplates = sortTemplatesForDisplay(templates.filter((t) => t.location === place.name));
 
   const instanceIds = new Set(instances.map((i) => i.id));
   const assignedCountMap = new Map<string, number>();

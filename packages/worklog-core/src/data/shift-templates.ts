@@ -62,6 +62,15 @@ export function parseTemplate(o: Record<string, string>): ShiftTemplate {
   };
 }
 
+const displayCollator = new Intl.Collator('he', { numeric: true });
+
+/** Display order for template lists: site, then name (Hebrew collation, numbers by value). Stable; never by time. */
+export function sortTemplatesForDisplay<T extends Pick<ShiftTemplate, 'location' | 'label'>>(templates: readonly T[]): T[] {
+  return [...templates].sort(
+    (a, b) => displayCollator.compare(a.location, b.location) || displayCollator.compare(a.label, b.label),
+  );
+}
+
 export async function listTemplates(gateway: SheetsGateway): Promise<ShiftTemplate[]> {
   const objs = rowsToObjects(await gateway.readTab('ShiftTemplates'));
   return objs.filter((o) => (o.id ?? '').trim() !== '').map(parseTemplate);
