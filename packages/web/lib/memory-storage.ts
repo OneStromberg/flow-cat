@@ -12,11 +12,13 @@ import { createMemoryGateway, type SheetsGateway } from '@scourage/sheets-helper
 /** Demo logins (fake data). Log in with phone + teudat zeut. */
 export const DEMO_ADMIN = { phone: '0500000001', teudatZeut: '000000018', name: 'Demo Admin' };
 export const DEMO_WORKER = { phone: '0500000002', teudatZeut: '000000026', name: 'Demo Guard' };
+/** Invited, not yet registered: open /join/DEMOJOIN to walk the registration flow (used for help-page screenshots). */
+export const DEMO_INVITED = { phone: '0500000003', name: 'Анна Коэн', inviteCode: 'DEMOJOIN' };
 
 const WORKER_HEADERS = [
   'phone', 'name', 'greeting', 'places', 'active', 'teudat_zeut', 'admin', 'role',
   'city', 'age', 'birthdate', 'transportation', 'hebrew_level', 'pay_type', 'pay_amount',
-  'schedule', 'gender', 'lang',
+  'schedule', 'gender', 'lang', 'onboarding', 'invite_code',
 ];
 
 function workerRow(w: { phone: string; teudatZeut: string; name: string }, role: 'admin' | 'worker'): string[] {
@@ -35,7 +37,11 @@ function workerRow(w: { phone: string; teudatZeut: string; name: string }, role:
 
 export function buildMemorySeed(): Record<string, string[][]> {
   return {
-    Workers: [WORKER_HEADERS, workerRow(DEMO_ADMIN, 'admin'), workerRow(DEMO_WORKER, 'worker')],
+    Workers: [
+      WORKER_HEADERS, workerRow(DEMO_ADMIN, 'admin'), workerRow(DEMO_WORKER, 'worker'),
+      WORKER_HEADERS.map((h) => ({ phone: '972' + DEMO_INVITED.phone.slice(1), name: DEMO_INVITED.name, active: 'yes', role: 'worker',
+        lang: 'ru', onboarding: 'invited', invite_code: DEMO_INVITED.inviteCode } as Record<string, string>)[h] ?? ''),
+    ],
     Places: [['place_name', 'active'], ['Demo Site A', 'yes'], ['Demo Site B', 'yes']],
     Questions: [
       ['order', 'key', 'type', 'text', 'options', 'required'],
