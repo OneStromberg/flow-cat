@@ -309,3 +309,29 @@ export async function adminCorrect(
   await gateway.updateRow('Attendance', i + 1, newRow);
   return { ok: true };
 }
+
+/** Closes many records in one read of the tab: sets check-out, recomputes hours, marks corrected. Records already closed or missing are skipped. */
+export async function closeOpenMany(
+  gateway: SheetsGateway,
+  fixes: Array<{ id: string; checkOutAt: string }>,
+): Promise<{ closed: string[]; skipped: string[] }> {
+  const rows = await gateway.readTab('Attendance');
+  const header = (rows[0] ?? []).map((h) => h.trim());
+  const [iId, iIn, iOut, iHours, iStatus] = ['id', 'check_in_at', 'check_out_at', 'hours', 'status'].map((c) => header.indexOf(c));
+  const at = new Map(rows.map((r, idx) => [(r[iId] ?? '').trim(), idx] as const).filter(([, idx]) => idx > 0));
+  const closed: string[] = [];
+  const skipped: string[] = [];
+  const todo: Array<() => Promise<void>> = [];
+  for (const f of fixes) {
+    const i = at.get(f.id);
+    const row = i === undefined ? undefined : [...rows[i]];
+    if (!row || !row[iIn] || row[iOut] || !f.checkOutAt) { skipped.push(f.id); continue; }
+    row[iOut] = f.checkOutAt;
+    row[iHours] = String(hoursBetween(row[iIn], f.checkOutAt));
+    row[iStatus] = 'corrected';
+    todo.push(() => gateway.updateRow('Attendance', i! + 1, row));
+    closed.push(f.id);
+  }
+  for (let k = 0; k < todo.length; k += 25) await Promise.all(todo.slice(k, k + 25).map((t) => t()));
+  return { closed, skipped };
+}

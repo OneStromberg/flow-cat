@@ -1,4 +1,4 @@
-import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, applyTemplateEdit, addLeave, setLeaveStatus, type Place } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, closeOpenMany, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, applyTemplateEdit, addLeave, setLeaveStatus, type Place } from '@scourage/worklog-core';
 import { addDaysISO } from '../data/worker-checkin';
 import { geocode } from '../geocode';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
@@ -21,7 +21,7 @@ import { shiftLine } from '../call-day-off';
  * Actions the Hermes agent proposes. Hermes never changes data itself: it proposes, FlowCat posts ONE card with
  * ✅/❌ to the managers' group (for one or many people), and a manager's tap runs it (api/telegram/webhook).
  */
-export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template', 'mark_absent'] as const;
+export const AGENT_KINDS = ['invite_to_app', 'remind_confirm', 'assign_shift', 'reassign_shift', 'unassign_shift', 'create_template', 'assign_template', 'unassign_template', 'change_sms_template', 'set_language', 'message_worker', 'whatsapp_message', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template', 'mark_absent', 'close_open_shifts'] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
 export interface Target { phone: string; instanceId?: string }
 
@@ -50,6 +50,7 @@ const TITLE: Record<AgentKind, string> = {
   delete_template: '🗑 Удалить постоянный график',
   edit_template: '✏️ Изменить постоянный график',
   mark_absent: '🤒 Отметить отсутствие',
+  close_open_shifts: '🧹 Закрыть незакрытые смены',
 };
 
 /** A place change from the agent. lat/lng win over address; an address alone is looked up on Google. Pay rate is never touched. */
@@ -291,6 +292,52 @@ async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise
   return { header, summary, warning, fields: { ...(inAt ? { checkInAt: inAt } : {}), ...(outAt ? { checkOutAt: outAt } : {}) } };
 }
 
+/** close_open_shifts: every open record (check-in, no check-out) dated from..to; hours = check-out at check-in + N h, none = at the planned shift end. */
+export interface CloseSpec { from: string; to: string; hours?: number }
+const CLOSE_MAX = 400;
+
+/** Computes the check-outs (at proposal and again at ✅, so records closed meanwhile drop out). */
+async function planClose(gw: SheetsGateway, c: CloseSpec | undefined, phones: string[]): Promise<{ header: string; summary: string; fixes: Array<{ id: string; checkOutAt: string }> } | string> {
+  const D = /^\d{4}-\d{2}-\d{2}$/;
+  if (!c || !D.test(c.from ?? '') || !D.test(c.to ?? '') || c.from > c.to) return 'close: {from, to: "YYYY-MM-DD", hours?: number}';
+  if (c.to >= todayISO(COMPANY_TZ)) return 'close.to must be before today — today\'s shifts may still be running';
+  const byHours = c.hours !== undefined && c.hours !== null && String(c.hours) !== '';
+  const hours = Number(c.hours);
+  if (byHours && !(hours >= 1 && hours <= 16)) return 'close.hours: 1..16 hours after check-in (leave it out = the planned shift end)';
+  const want = new Set(phones.map(normalizePhone).filter(Boolean));
+  const open = (await listAttendance(gw, { from: c.from, to: c.to })).filter((r) => r.checkInAt && !r.checkOutAt && (!want.size || want.has(r.employeePhone)));
+  const shifts = byHours ? new Map() : new Map((await listInstances(gw, { from: c.from, to: c.to })).map((i) => [i.id, i]));
+  const fixes: Array<{ id: string; checkOutAt: string }> = [];
+  const per = new Map<string, { n: number; first: string; last: string }>();
+  let noShift = 0;
+  for (const r of open) {
+    let out = '';
+    if (byHours) out = new Date(Date.parse(r.checkInAt) + hours * 3_600_000).toISOString();
+    else {
+      const s = shifts.get(r.instanceId);
+      if (s) out = localWallClockToUTC(s.end <= s.start ? addDaysISO(s.date, 1) : s.date, s.end, IL);
+    }
+    if (!out || Date.parse(out) <= Date.parse(r.checkInAt) || hoursBetween(r.checkInAt, out) > 24 || Date.parse(out) > Date.now()) { noShift++; continue; }
+    fixes.push({ id: r.id, checkOutAt: out });
+    const p = per.get(r.employeePhone) ?? { n: 0, first: r.date, last: r.date };
+    per.set(r.employeePhone, { n: p.n + 1, first: r.date < p.first ? r.date : p.first, last: r.date > p.last ? r.date : p.last });
+  }
+  const rule = byHours ? `уход = приход + ${hours} ч` : 'уход = плановый конец смены';
+  const skippedLine = noShift ? `Не трогаем ${noShift}: ${byHours ? 'время ушло бы в будущее' : 'нет плановой смены — закройте их правилом «приход + N ч»'}.` : '';
+  if (!fixes.length) return `нет незакрытых смен ${c.from} — ${c.to}${want.size ? ' у этих людей' : ''}${skippedLine ? `. ${skippedLine}` : ''}`;
+  if (fixes.length > CLOSE_MAX) return `слишком много: ${fixes.length} смен (максимум ${CLOSE_MAX}) — разбейте период`;
+  const names = new Map((await listWorkers(gw)).map((w) => [w.phone, w.name || w.phone]));
+  const people = [...per].sort((a, b) => b[1].n - a[1].n).map(([ph, p]) => `• ${iso(names.get(ph) ?? ph)} — ${p.n} (${p.first}${p.last !== p.first ? ` … ${p.last}` : ''})`);
+  const header = [
+    `Период: ${c.from} — ${c.to}`, `Правило: ${rule}`, `Всего: ${fixes.length} смен у ${per.size} чел.`,
+    ...people.slice(0, 40), ...(people.length > 40 ? [`…и ещё ${people.length - 40} чел.`] : []),
+    ...(skippedLine ? [skippedLine] : []),
+    'Часы пересчитаются, записи помечаются «исправлено».',
+  ].join('\n');
+  const summary = `🧹 Закрыто ${fixes.length} незакрытых смен (${c.from} — ${c.to}, ${rule}): ${[...per].map(([ph, p]) => `${names.get(ph) ?? ph} ${p.n}`).join(', ')}`;
+  return { header, summary, fixes };
+}
+
 /** Recurring pattern from the agent: days are 0–6 with 0 = Sunday (Israeli week). */
 export interface TemplateSpec { place: string; label?: string; schedule: Array<{ days: number[]; start: string; end: string }>; valid_from: string; valid_to?: string; headcount?: number }
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -389,7 +436,7 @@ export function agentButtons(id: string, n: number) {
 /** One card for all valid targets; invalid ones are returned so the agent can tell the managers why. */
 export async function proposeAction(
   gw: SheetsGateway,
-  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec; schedule?: TemplateSpec['schedule'] },
+  input: { kind: string; targets: Target[]; reason: string; template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec; schedule?: TemplateSpec['schedule']; close?: CloseSpec },
   /** Decided by Volodia instead of a manager's tap (do_action). */
   direct?: DirectDecision,
 ): Promise<{ ok: true; id: string; proposed: number; skipped: string[]; warning?: string; result?: string } | { ok: false; error: string; skipped?: string[] }> {
@@ -402,6 +449,7 @@ export async function proposeAction(
     const miss = times.find((m) => !said(m));
     if (miss) return { ok: false, error: `permission: the manager's words do not contain ${miss[1]}:${miss[2]}; quote the message where they named this time, or use propose_action` };
   }
+  if (direct?.decision === 'approve' && input.kind === 'close_open_shifts') return { ok: false, error: 'close_open_shifts is always a card for a manager\'s ✅ — use propose_action' };
   if (direct?.decision === 'reject' && !direct.note.trim()) return { ok: false, error: 'note: why you reject it' };
   if (!(AGENT_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: `kind must be one of ${AGENT_KINDS.join(', ')}` };
   const kind = input.kind as AgentKind;
@@ -487,6 +535,14 @@ export async function proposeAction(
     payload = JSON.stringify({ attendance: input.attendance });
     input = { ...input, targets: [] };
   }
+  if (kind === 'close_open_shifts') {
+    const phones = input.targets.map((t) => t.phone);
+    const plan = await planClose(gw, input.close, phones);
+    if (typeof plan === 'string') return { ok: false, error: plan };
+    header = plan.header;
+    payload = JSON.stringify({ close: input.close, phones });
+    input = { ...input, targets: [] };
+  }
   const all = await allInstances(gw);
   const ok: Array<{ t: Target; c: Checked }> = [];
   const skipped: string[] = [];
@@ -558,7 +614,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     return { popup: '❌ Отклонено', cardNote: `❌ Отклонено (${by})` };
   }
   const kind = a.kind as AgentKind;
-  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec }; } catch { return {}; } })();
+  const pl = (() => { try { return JSON.parse(a.payload || '{}') as { template?: TemplateSpec; templateId?: string; smsTemplate?: { lang: string; text: string }; lang?: string; message?: string; attendance?: AttendanceFix; place?: PlaceSpec; channel?: string; instanceId?: string; label?: string; leave?: LeaveSpec; close?: CloseSpec; phones?: string[] }; } catch { return {}; } })();
   if (kind === 'change_sms_template') {
     const st = pl.smsTemplate;
     const r = st ? await setSmsTemplate(gw, st.lang, st.text, `hermes/${by}`) : { ok: false as const, error: 'нет текста' };
@@ -603,6 +659,18 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
     await say(`${plan.summary}\n(решение: ${by})`);
     await save('done', plan.summary);
     return { popup: plan.summary.slice(0, 190), cardNote: `✅ Выполнено (${by}): ${plan.summary}` };
+  }
+  if (kind === 'close_open_shifts') {
+    const plan = await planClose(gw, pl.close, pl.phones ?? []);
+    if (typeof plan === 'string') {
+      await save('rejected', plan);
+      return { popup: `Нельзя выполнить: ${plan}`.slice(0, 190), cardNote: `⚠️ Не выполнено: ${plan}` };
+    }
+    const r = await closeOpenMany(gw, plan.fixes);
+    const text = r.skipped.length ? `${plan.summary}\n(не закрыто ${r.skipped.length}: их уже закрыли)` : plan.summary;
+    await say(`${text}\n(решение: ${by})`);
+    await save('done', text);
+    return { popup: text.slice(0, 190), cardNote: `✅ Выполнено (${by}): ${text}` };
   }
   const today = todayISO(COMPANY_TZ);
   let templateId = pl.templateId ?? '';
@@ -703,7 +771,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   return { popup: note, cardNote: note };
 }
 
-const NO_TARGETS: AgentKind[] = ['create_template', 'change_sms_template', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template'];
+const NO_TARGETS: AgentKind[] = ['create_template', 'change_sms_template', 'fix_attendance', 'add_place', 'edit_place', 'delete_place', 'cancel_shift', 'delete_template', 'edit_template', 'close_open_shifts'];
 
 /** Card body for a template change: what workers get now vs. after ✅, and what one SMS will cost. */
 export function smsCardHeader(lang: string, current: string, next: string): string {

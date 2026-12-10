@@ -380,6 +380,64 @@ test('fix_attendance via do_action: the manager naming the time is the permissio
   }
 });
 
+const closeGw = () => createMemoryGateway({
+    Workers: [['phone', 'name', 'active', 'teudat_zeut'], ['972500000001', 'Анна', 'yes', '111111111'], ['972500000002', 'Борис', 'yes', '222222222']],
+    ShiftInstances: [['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status'], ['i1', '', 'Azrieli', '2026-11-17', '08:00', '16:00', '1', 'scheduled']],
+    ShiftAssignments: [['instance_id', 'employee_phone']],
+    Attendance: [
+      ['id', 'instance_id', 'employee_phone', 'date', 'check_in_at', 'check_out_at', 'hours', 'status'],
+      ['a1', 'i1', '972500000001', '2026-11-17', '2026-11-17T06:02:00.000Z', '', '', 'open'],
+      ['a2', 'ix', '972500000002', '2026-11-18', '2026-11-18T16:00:00.000Z', '', '', 'open'],
+      ['a3', 'i1', '972500000001', '2026-11-19', '2026-11-19T06:00:00.000Z', '2026-11-19T10:00:00.000Z', '4', 'closed'],
+      ['a4', 'i1', '972500000001', '2026-12-01', '2026-12-01T06:00:00.000Z', '', '', 'open'],
+    ],
+    Places: [['place_name', 'address', 'active'], ['Azrieli', 'Tel Aviv', 'yes']],
+});
+
+test('close_open_shifts: one card for all open records in the period; ✅ closes them at check-in + N hours', async () => {
+  const g = closeGw();
+  const r = await call(g, 'propose_action', { kind: 'close_open_shifts', reason: 'Рома: закрыть всё до ноября, +8 часов', close: { from: '2026-07-01', to: '2026-11-30', hours: 8 } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  assert.equal(row.kind, 'close_open_shifts');
+  await decideAction(g, row.id, true, 'Рома', 'https://x');
+  const att = rowsToObjects(await g.readTab('Attendance'));
+  const by = (id: string) => att.find((a) => a.id === id)!;
+  assert.equal(by('a1').check_out_at, '2026-11-17T14:02:00.000Z');
+  assert.equal(by('a1').hours, '8');
+  assert.equal(by('a1').status, 'corrected');
+  assert.equal(by('a2').check_out_at, '2026-11-19T00:00:00.000Z', 'night shift ends next day');
+  assert.equal(by('a3').check_out_at, '2026-11-19T10:00:00.000Z', 'closed record untouched');
+  assert.equal(by('a4').check_out_at, '', 'December untouched');
+  assert.match((await pending(g))[0].result, /2/);
+});
+
+test('close_open_shifts: without hours closes at the planned shift end; people filter; no shift → skipped', async () => {
+  const g = closeGw();
+  const r = await call(g, 'propose_action', { kind: 'close_open_shifts', reason: 'x', close: { from: '2026-11-01', to: '2026-11-30' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  await decideAction(g, (await pending(g))[0].id, true, 'Рома', 'https://x');
+  const att = rowsToObjects(await g.readTab('Attendance'));
+  assert.equal(att.find((a) => a.id === 'a1')!.check_out_at, '2026-11-17T14:00:00.000Z');
+  assert.equal(att.find((a) => a.id === 'a2')!.check_out_at, '', 'no planned shift → left open');
+  const g2 = closeGw();
+  await call(g2, 'propose_action', { kind: 'close_open_shifts', reason: 'x', close: { from: '2026-11-01', to: '2026-11-30', hours: 8 }, targets: [{ phone: '972500000002' }] });
+  await decideAction(g2, (await pending(g2))[0].id, true, 'Рома', 'https://x');
+  const att2 = rowsToObjects(await g2.readTab('Attendance'));
+  assert.equal(att2.find((a) => a.id === 'a1')!.check_out_at, '', 'Анна not in the filter');
+  assert.notEqual(att2.find((a) => a.id === 'a2')!.check_out_at, '');
+});
+
+test('close_open_shifts: refused for today/future periods, nothing open, and via do_action (always a card)', async () => {
+  const g = closeGw();
+  assert.ok((await call(g, 'propose_action', { kind: 'close_open_shifts', reason: 'x', close: { from: '2026-11-01', to: '2999-01-01', hours: 8 } })).result.isError);
+  assert.ok((await call(g, 'propose_action', { kind: 'close_open_shifts', reason: 'x', close: { from: '2026-10-01', to: '2026-10-31', hours: 8 } })).result.isError, 'nothing open');
+  assert.ok((await call(g, 'propose_action', { kind: 'close_open_shifts', reason: 'x', close: { from: '2026-11-01', to: '2026-11-30', hours: 30 } })).result.isError, 'hours 1..16');
+  const d = await call(g, 'do_action', { kind: 'close_open_shifts', decision: 'approve', permission: 'закрой всё без карточки', reason: 'x', close: { from: '2026-11-01', to: '2026-11-30', hours: 8 } });
+  assert.ok(d.result.isError);
+  assert.equal(rowsToObjects(await g.readTab('Attendance')).find((a) => a.id === 'a1')!.check_out_at, '');
+});
+
 test('fix_attendance: a time far outside the planned shift is flagged (card still posted); list_places shows switched-off places', async () => {
   const g = attGw();
   const r = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id: 'a1', check_out: '2026-11-17 19:30' } });
