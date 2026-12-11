@@ -19,7 +19,7 @@ export function LoginForm({ lang }: { lang: Lang }) {
       const res = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, teudatZeut }),
+        body: JSON.stringify({ phone, teudatZeut, lang }), // saved for a worker with no language yet
       });
       const data = await res.json();
       if (res.ok && data.ok) {

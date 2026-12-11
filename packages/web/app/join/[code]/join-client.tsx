@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { LANGS, t, tf, type Lang } from '../../../lib/i18n/strings';
+import { t, tf, type Lang } from '../../../lib/i18n/strings';
+import { LangLinks } from '../../components/lang-links';
 import { detectPlatform, type InstallPlatform } from '../../../lib/pwa-install';
 import { subscribe, hasPrompt, getInstalled, getServerSnapshot, triggerInstall } from '../../../lib/pwa-install-store';
 
@@ -14,17 +15,14 @@ const BTN_SOFT = `${BTN} border border-gray-300 bg-white text-gray-900`;
 /** Telegram / Facebook / Instagram / Android WebView in-app browsers can't install a web app. */
 const inAppBrowser = (ua: string) => /Telegram|FBAN|FBAV|Instagram|; wv\)/i.test(ua);
 
-export function JoinClient({ code, lang, initialState, name, managerPhone, dev }: {
-  code: string; lang: Lang; initialState: State; name: string; managerPhone: string; dev: boolean;
+export function JoinClient({ code, initialLang, initialState, name, managerPhone, dev }: {
+  code: string; initialLang: Lang; initialState: State; name: string; managerPhone: string; dev: boolean;
 }) {
   const [state, setState] = useState<State>(initialState);
+  const [lang, setLang] = useState(initialLang);
   return (
-    <div className="space-y-6">
-      <nav className="flex justify-end gap-3 text-sm">
-        {LANGS.map(([l, label]) => (
-          <a key={l} href={`?lang=${l}`} className={l === lang ? 'font-semibold underline' : 'text-gray-500'}>{label}</a>
-        ))}
-      </nav>
+    <div className="space-y-6" dir={lang === 'he' ? 'rtl' : 'ltr'}>
+      <LangLinks lang={lang} onChange={setLang} className="flex justify-end gap-3 text-sm" />
       {state === 'notFound' && <p className="text-lg">{t('join.notFound', lang)}</p>}
       {state === 'done' && (
         <>
