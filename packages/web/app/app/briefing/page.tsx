@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireWorker } from '../../../lib/session';
 import { getRequestGateway } from '../../../lib/sheets';
-import { resolveLang } from '../../../lib/i18n/strings';
+import { requestLang } from '../../../lib/request-lang';
 import { loadWorkerBriefing } from '../../../lib/data/worker-briefing';
 import { briefingPhotoUrl } from '../../../lib/briefing-media';
 import { BriefingClient, type BriefingCard } from './briefing-client';
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 export default async function BriefingPage() {
   const worker = await requireWorker();
   if (!worker || !worker.active) redirect('/login');
-  const lang = resolveLang(worker.lang);
+  const lang = await requestLang(worker);
 
   const sites = await loadWorkerBriefing(getRequestGateway(), worker);
   const cards: BriefingCard[] = await Promise.all(

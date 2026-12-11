@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { requireWorker } from '../../../lib/session';
-import { resolveLang } from '../../../lib/i18n/strings';
+import { requestLang } from '../../../lib/request-lang';
 import { cityOptions, TRANSPORTATION, HEBREW_LEVEL, SCHEDULE } from '@scourage/worklog-core';
 import { ProfileClient } from './profile-client';
 
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export default async function ProfilePage() {
   const worker = await requireWorker();
   if (!worker || !worker.active) redirect('/login');
-  const lang = resolveLang(worker.lang);
+  const lang = await requestLang(worker);
 
   const options = {
     cities: cityOptions(lang),

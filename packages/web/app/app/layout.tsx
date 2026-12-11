@@ -4,7 +4,7 @@ import { SwrProvider } from './swr-provider';
 import { requireWorker } from '../../lib/session';
 import { getGateway, COMPANY_TZ } from '../../lib/sheets';
 import { touchLastSeen, todayISO } from '@scourage/worklog-core';
-import { resolveLang } from '../../lib/i18n/strings';
+import { requestLang } from '../../lib/request-lang';
 import { NotificationsOptin } from '../components/notifications-optin';
 import { LargeUi } from '../components/large-ui';
 import { needsName } from '../../lib/full-name';
@@ -19,7 +19,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (worker && worker.lastSeen !== todayISO(COMPANY_TZ)) {
     await touchLastSeen(getGateway(), worker.phone, todayISO(COMPANY_TZ)).catch((e) => console.error('touchLastSeen failed:', e));
   }
-  const lang = resolveLang(worker?.lang);
+  const lang = await requestLang(worker);
   return (
     <div className="pb-24">
       <LargeUi />
