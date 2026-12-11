@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway, rowsToObjects } from '@scourage/sheets-helper';
-import { generateInstances, listInstances, cancelInstance, updateInstance, applyTemplateEdit, seedTemplateInstances, cancelFutureInstancesForTemplate } from './shift-instances.ts';
+import { generateInstances, sortInstancesByTime, listInstances, cancelInstance, updateInstance, applyTemplateEdit, seedTemplateInstances, cancelFutureInstancesForTemplate } from './shift-instances.ts';
 import { listAssignments } from './shift-assignments.ts';
 
 function seed() {
@@ -388,4 +388,11 @@ test('unassignFromTemplate: stops the pattern, drops future unconfirmed shifts, 
   assert.equal((await listRecurring(g, 'tpl_1'))[0].active, false);
   await generateInstances(g, '2026-07-01', 35);
   assert.equal((await listAssignments(g, { employeePhone: '15551230000' })).length, 2, 'generator does not put them back');
+});
+
+test('sortInstancesByTime orders by date, then start time, without mutating the input', () => {
+  const mk = (id: string, date: string, start: string) => ({ id, templateId: 't', location: 'A', date, start, end: '23:00', headcount: 1, status: '' });
+  const xs = [mk('d2-07', '2026-12-14', '07:00'), mk('d1-15', '2026-12-13', '15:00'), mk('d2-06', '2026-12-14', '06:00'), mk('d1-07', '2026-12-13', '07:00')];
+  assert.deepEqual(sortInstancesByTime(xs).map((i) => i.id), ['d1-07', 'd1-15', 'd2-06', 'd2-07']);
+  assert.equal(xs[0].id, 'd2-07');
 });

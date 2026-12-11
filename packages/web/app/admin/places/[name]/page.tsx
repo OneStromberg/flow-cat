@@ -2,10 +2,14 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { requireManagerOrAdmin } from '../../../../lib/session';
 import { ExportPhotosButton } from './ExportPhotosButton';
+import { TemplateTable } from '../../shifts/templates/template-table';
 import { getRequestGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import {
   listPlaces,
   listTemplates,
+  sortTemplatesForDisplay,
+  parseTemplateSort,
+  sortInstancesByTime,
   listInstances,
   listAssignments,
   wazeUrl,
@@ -17,7 +21,13 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default async function PlaceDetailPage({ params }: { params: Promise<{ name: string }> }) {
+export default async function PlaceDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ name: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const admin = await requireManagerOrAdmin();
   if (!admin) redirect('/');
   const isAdmin = admin.role === 'admin';
@@ -41,13 +51,16 @@ export default async function PlaceDetailPage({ params }: { params: Promise<{ na
   }
 
   const today = todayISO(COMPANY_TZ);
-  const [templates, instances, allAssignments] = await Promise.all([
+  const [templates, allInstances, allAssignments] = await Promise.all([
     listTemplates(gw),
     listInstances(gw, { from: today, to: '2099-12-31', location: place.name }),
     listAssignments(gw, {}),
   ]);
 
-  const placeTemplates = templates.filter((t) => t.location === place.name);
+  const instances = sortInstancesByTime(allInstances.filter((i) => i.status !== 'cancelled'));
+  const sp = await searchParams;
+  const templateSort = parseTemplateSort(sp.sort, sp.dir, 'shift');
+  const placeTemplates = sortTemplatesForDisplay(templates.filter((t) => t.active && t.location === place.name), templateSort);
 
   const instanceIds = new Set(instances.map((i) => i.id));
   const assignedCountMap = new Map<string, number>();
@@ -115,18 +128,7 @@ export default async function PlaceDetailPage({ params }: { params: Promise<{ na
         {placeTemplates.length === 0 ? (
           <p className="text-sm text-gray-500">No templates for this place.</p>
         ) : (
-          <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 text-sm">
-            {placeTemplates.map((t) => (
-              <li key={t.id} className="px-4 py-3">
-                <Link href={`/admin/shifts/templates/${t.id}`} className="text-blue-600 underline hover:text-blue-800">
-                  <span className="font-medium">{t.label || t.id}</span>
-                  <span className="ml-2 text-gray-500">
-                    {t.days.join(', ')} · {t.start}–{t.end} · {t.headcount} hd
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <TemplateTable templates={placeTemplates} sort={templateSort} showSite={false} />
         )}
       </section>
 
