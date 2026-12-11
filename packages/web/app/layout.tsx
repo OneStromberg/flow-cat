@@ -20,7 +20,9 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body className="min-h-screen bg-gray-50 text-gray-900 antialiased">
+      {/* suppressHydrationWarning: browser extensions (e.g. Grammarly) add attributes to <body> before React loads.
+          It only covers this element's own attributes, not its children. */}
+      <body className="min-h-screen bg-gray-50 text-gray-900 antialiased" suppressHydrationWarning>
         {/*
           Race-proof native-popup suppression: this runs before hydration (and
           before any of our own bundles), so Chrome's `beforeinstallprompt` is
