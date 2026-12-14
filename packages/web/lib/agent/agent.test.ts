@@ -795,3 +795,12 @@ test('list_attendance: one row per assigned shift — app record, hand-typed hou
   assert.equal(of('Вера').status, 'no record');
   assert.equal(of('Вера').instance_id, 'i1');
 });
+
+test('fix_attendance: an unknown id (e.g. a shift id or "new") answers with how to create the record instead', async () => {
+  const g = noShowGw();
+  for (const id of ['i1', 'new']) {
+    const r = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'x', attendance: { id, check_in: '2026-11-17 08:00', check_out: '2026-11-17 16:00' } });
+    assert.ok(r.result.isError);
+    assert.match(r.result.content[0].text, /phone, instance_id, check_in, check_out/);
+  }
+});

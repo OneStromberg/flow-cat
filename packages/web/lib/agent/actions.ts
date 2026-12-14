@@ -261,7 +261,7 @@ async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise
   let rec: { id: string; instanceId: string; employeePhone: string; date: string; checkInAt: string; checkOutAt: string; hours: string } | undefined;
   if (f.id) {
     rec = (await listAttendance(gw, {})).find((r) => r.id === f.id);
-    if (!rec) return `запись посещения ${f.id} не найдена`;
+    if (!rec) return `attendance record "${f.id}" not found. id must be an attendance_id from list_attendance. If the worker never checked in (list_attendance recorded = missing), there is no id: call fix_attendance again with attendance = {phone, instance_id, check_in, check_out} and NO id — that creates the record.`;
   } else {
     if (!f.check_in || !f.check_out) return 'new record: give both check_in and check_out';
     const phone = normalizePhone(f.phone!);
