@@ -310,6 +310,25 @@ export async function adminCorrect(
   return { ok: true };
 }
 
+/** A manager-entered visit for a worker who never checked in: both times, status 'corrected'. Refused if the worker already has a record for this shift. */
+export async function createCorrected(
+  gateway: SheetsGateway,
+  params: { instanceId: string; employeePhone: string; date: string; checkInAt: string; checkOutAt: string },
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const existing = rowsToObjects(await gateway.readTab('Attendance')).find(
+    (o) => (o.instance_id ?? '').trim() === params.instanceId && (o.employee_phone ?? '').trim() === params.employeePhone,
+  );
+  if (existing) return { ok: false, error: `already has a record for this shift: ${(existing.id ?? '').trim()}` };
+  const header = await ensureAttHeader(gateway);
+  const id = 'att_' + crypto.randomUUID().slice(0, 8);
+  await gateway.appendRow('Attendance', objectToRow({
+    id, instance_id: params.instanceId, employee_phone: params.employeePhone, date: params.date,
+    check_in_at: params.checkInAt, check_out_at: params.checkOutAt,
+    hours: String(hoursBetween(params.checkInAt, params.checkOutAt)), status: 'corrected',
+  }, header));
+  return { ok: true, id };
+}
+
 /** Closes many records in one read of the tab: sets check-out, recomputes hours, marks corrected. Records already closed or missing are skipped. */
 export async function closeOpenMany(
   gateway: SheetsGateway,

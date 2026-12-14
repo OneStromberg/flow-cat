@@ -1,7 +1,7 @@
 import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
   listWorkers, listInstances, listAssignments, listCalls, listTemplates, listRecurring, listLeave, isOnLeave, instancesOverlap, loadReadiness,
-  normalizePhone, todayISO, CALL_REASON_LABEL, listAttendance, listPlaces, createInvite, updateWorkerCells, type Worker,
+  normalizePhone, todayISO, CALL_REASON_LABEL, listAttendance, listManualEntries, shiftAttendance, listPlaces, createInvite, updateWorkerCells, type Worker,
 } from '@scourage/worklog-core';
 import { tellManagers, iso } from '../tell-managers';
 import { loadCallerContext } from '../caller-context';
@@ -110,7 +110,7 @@ const CARD_PROPS = {
     },
     channel: { type: 'string', enum: ['sms', 'whatsapp'], description: 'for invite_to_app: sms (default) or whatsapp' },
     leave: { type: 'object', description: 'for mark_absent', properties: { type: { type: 'string', enum: ['sick', 'vacation', 'unpaid', 'other'] }, from: { type: 'string' }, to: { type: 'string' } }, required: ['type', 'from', 'to'] },
-    attendance: { type: 'object', description: 'for fix_attendance', properties: { id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } }, required: ['id'] },
+    attendance: { type: 'object', description: 'for fix_attendance: id (correct a record) OR phone + instance_id (new record for a worker who never checked in)', properties: { id: { type: 'string' }, phone: { type: 'string' }, instance_id: { type: 'string' }, check_in: { type: 'string' }, check_out: { type: 'string' } } },
     close: { type: 'object', description: 'for close_open_shifts', properties: { from: { type: 'string' }, to: { type: 'string' }, hours: { type: 'number' } }, required: ['from', 'to'] },
     reason: { type: 'string', description: 'Short reason in Russian, shown on the card' },
 };
@@ -193,22 +193,26 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_attendance',
-    description: 'Check-in/check-out records between two dates (max 31 days), optionally for one worker (phone or part of name). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. shift_time is the PLANNED shift (start–end). late_min = minutes after the planned start (negative = came early), left_early_min = minutes before the planned end (negative = stayed longer); null = no time or no shift. attendance_id is for propose_action fix_attendance.',
+    description: 'Attendance between two dates (max 31 days), optionally for one worker (phone or part of name): ONE ROW PER ASSIGNED SHIFT that has started, plus anything recorded outside the schedule. recorded = app (checked in/out in the app) | manager (entered or corrected by a manager) | manual (hours the worker or a manager typed in by hand, matched to the shift by worker+date+place) | missing (assigned, nothing recorded — status "no record" after the shift ended) | extra (hand-typed hours matching no assigned shift). Times are Israel local "YYYY-MM-DD HH:MM"; check_out "" = never checked out. shift_time is the PLANNED shift (start–end). late_min = minutes after the planned start (negative = came early), left_early_min = minutes before the planned end (negative = stayed longer); null = no time or no shift. attendance_id is for propose_action fix_attendance; a missing row has none — enter it with fix_attendance {phone, instance_id, check_in, check_out}. A manual row already counts as entered: do not enter it again.',
     inputSchema: { type: 'object', properties: { from: DATE, to: DATE, query: { type: 'string' } }, required: ['from', 'to'] },
     run: async (gw, a, tz) => {
       const from = resolveDate(a.from, tz), to = resolveDate(a.to, tz);
       if (!isDate(from) || !isDate(to) || to < from || addDaysISO(from, 31) < to) throw new Error('from/to must be YYYY-MM-DD, at most 31 days apart');
       const ws = await listWorkers(gw);
       const only = str(a.query) ? new Set(findWorkers(ws, str(a.query)).map((w) => w.phone)) : null;
-      const [att, inst] = await Promise.all([listAttendance(gw, { from, to }), listInstances(gw, { from, to })]);
+      const [att, inst, asg, manual] = await Promise.all([listAttendance(gw, { from, to }), listInstances(gw, { from, to }), listAssignments(gw), listManualEntries(gw, { from, to })]);
       const name = new Map(ws.map((w) => [w.phone, w.name]));
       const shift = new Map(inst.map((i) => [i.id, i]));
-      return att.filter((r) => !only || only.has(r.employeePhone)).sort((x, y) => (x.date + x.checkInAt).localeCompare(y.date + y.checkInAt)).map((r) => ({
-        attendance_id: r.id, date: r.date, day: dayOf(r.date, tz), name: name.get(r.employeePhone) || r.employeePhone, phone: r.employeePhone,
-        place: shift.get(r.instanceId)?.location ?? '', shift_time: shift.has(r.instanceId) ? `${shift.get(r.instanceId)!.start}–${shift.get(r.instanceId)!.end}` : '',
-        check_in: localTime(r.checkInAt), check_out: localTime(r.checkOutAt), hours: r.hours, status: r.status,
-        ...vsPlan(shift.get(r.instanceId), r.checkInAt, r.checkOutAt),
-      }));
+      const rows = shiftAttendance({ instances: inst, assignments: asg.filter((x) => shift.has(x.instanceId)), attendance: att, manual, now: Date.now(), tz });
+      return rows.filter((r) => !only || only.has(r.phone)).reverse().map((r) => {
+        const head = { date: r.date, day: dayOf(r.date, tz), name: name.get(r.phone) || r.phone, phone: r.phone, place: r.location, shift_time: r.instanceId ? `${r.start}–${r.end}` : '', instance_id: r.instanceId, recorded: r.source };
+        if (r.attendance) {
+          const a = r.attendance;
+          return { attendance_id: a.id, ...head, check_in: localTime(a.checkInAt), check_out: localTime(a.checkOutAt), hours: a.hours, status: a.status, ...vsPlan(shift.get(a.instanceId), a.checkInAt, a.checkOutAt) };
+        }
+        if (r.manual) return { attendance_id: '', ...head, check_in: `${r.manual.date} ${r.manual.start}`.trim(), check_out: `${r.manual.date} ${r.manual.end}`.trim(), hours: r.manual.hours, status: 'manual' };
+        return { attendance_id: '', ...head, check_in: '', check_out: '', hours: '', status: r.ended ? 'no record' : 'in progress, not checked in' };
+      });
     },
   },
   {
@@ -293,7 +297,7 @@ export const TOOLS: Tool[] = [
         + 'Picking a channel when asked to "write to" someone: check reachable_by — app/telegram → message_worker, whatsapp → whatsapp_message; both → ask the manager which unless they said; none → say so and give the phone to call.',
       '- set_language: sets the language (lang: ru|he|en) of people (targets). It decides the language of their SMS invitation and of FlowCat messages to them (app, Telegram reminders). The worker can still change it in the app. Workers with no language (lang "" in get_worker) get Russian. Propose it when someone clearly reads only Hebrew/English (e.g. writes in it, hebrew level is native).',
       '- change_sms_template: new wording for the SMS invitation (the only SMS FlowCat sends). Give sms_template = {lang: ru|he|en, text}; text MUST contain {link} and may contain {name}; max 500 chars. No targets. The card shows the current and new text with segments and price ($0.2575 per segment; Cyrillic/Hebrew = 70 chars per segment). Short texts are cheaper.',
-      '- fix_attendance: corrects ONE check-in/check-out record (e.g. the worker forgot to check out). Give attendance = {id (attendance_id from list_attendance), check_in and/or check_out as Israel time "YYYY-MM-DD HH:MM" (a night shift\'s check-out is on the next date)}. No targets. Hours are recalculated from the two times. The card shows old → new times and hours; refused if check-out is before check-in, over 24 h or in the future. A time more than 1 h outside the planned shift is allowed but flagged: the result has "warning" — tell the manager. A worker with no record at all (never checked in) cannot be fixed this way — say so.',
+      '- fix_attendance: corrects ONE check-in/check-out record (e.g. the worker forgot to check out). Give attendance = {id (attendance_id from list_attendance), check_in and/or check_out as Israel time "YYYY-MM-DD HH:MM" (a night shift\'s check-out is on the next date)}. No targets. Hours are recalculated from the two times. The card shows old → new times and hours; refused if check-out is before check-in, over 24 h or in the future. A time more than 1 h outside the planned shift is allowed but flagged: the result has "warning" — tell the manager. NEVER CHECKED IN (no record — e.g. the app failed, or the worker forgot): give attendance = {phone, instance_id (from list_shifts), check_in AND check_out} without id — the card creates the record (status corrected) and it counts in hours and payroll. Refused if the worker is not assigned to that shift (propose assign_shift first) or already has a record for it (then fix that record by its id).',
       '- add_place: a new place (object). Give place = {name (as the managers call it; no commas), address (FlowCat finds it on Google Maps and the card shows the found address and a map link) OR lat+lng, optional client, contact, geofence_radius_m (check-in zone, metres), grace_mins, notes}. No targets. If lat+lng are given the address is NOT looked up (use this when the lookup fails). Refused if the name exists (if it exists switched off, the error says so — propose edit_place active:true instead) or the address is not found / the lookup fails (the error explains why; then ask for lat/lng from Google Maps).',
       '- edit_place: change a place. place = {name (exact, from list_places), and only what changes: new_name (renames it EVERYWHERE — shifts, schedules, workers\' place lists, hours), address (looked up again) or lat+lng, client, contact, geofence_radius_m, grace_mins, notes, active (true = switch a switched-off place back on, false = switch off; schedules and shifts stay — to remove them use delete_place)}. Switched-off places are in list_places with active=false. The pay rate cannot be changed here — an admin does it in FlowCat. No targets. The card shows old → new.',
       '- cancel_shift: cancels ONE future shift. Give instance_id (top level, from list_shifts). No targets. The card lists who is on it; FlowCat does NOT tell them — the result lists name + phone for a manager to call. To take one person off a shift and keep the shift, use unassign_shift instead.',
@@ -361,7 +365,7 @@ function cardInput(a: Args): Parameters<typeof proposeAction>[1] {
     place: a.place && typeof a.place === 'object' ? (a.place as unknown as PlaceSpec) : undefined,
     leave: a.leave && typeof a.leave === 'object' ? { type: str((a.leave as Args).type), from: str((a.leave as Args).from), to: str((a.leave as Args).to) } : undefined,
     close: a.close && typeof a.close === 'object' ? { from: str((a.close as Args).from), to: str((a.close as Args).to), hours: (a.close as Args).hours === undefined || (a.close as Args).hours === '' ? undefined : Number((a.close as Args).hours) } : undefined,
-    attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id), check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
+    attendance: a.attendance && typeof a.attendance === 'object' ? { id: str((a.attendance as Args).id) || undefined, phone: str((a.attendance as Args).phone) || undefined, instance_id: str((a.attendance as Args).instance_id) || undefined, check_in: str((a.attendance as Args).check_in) || undefined, check_out: str((a.attendance as Args).check_out) || undefined } : undefined,
   };
 }
 

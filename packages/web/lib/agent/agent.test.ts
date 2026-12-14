@@ -718,3 +718,80 @@ test('edit_template schedule: add Friday in place — template updated, Friday s
   assert.ok(fri.length > 0, 'Friday shifts generated');
   assert.equal(fri[0].start, '07:00');
 });
+
+const noShowGw = () => createMemoryGateway({
+    Workers: [['phone', 'name', 'active', 'teudat_zeut'], ['972500000001', 'Анна', 'yes', '111111111'], ['972500000002', 'Борис', 'yes', ''], ['972500000003', 'Вера', 'yes', '']],
+    ShiftInstances: [['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status'], ['i1', '', 'Azrieli', '2026-11-17', '08:00', '16:00', '2', 'scheduled']],
+    ShiftAssignments: [['instance_id', 'employee_phone', 'source', 'status'], ['i1', '972500000001', 'manual', 'assigned'], ['i1', '972500000002', 'manual', 'assigned']],
+    Attendance: [
+      ['id', 'instance_id', 'employee_phone', 'date', 'check_in_at', 'check_out_at', 'hours', 'status'],
+      ['a1', 'i1', '972500000001', '2026-11-17', '2026-11-17T06:02:00.000Z', '', '', 'open'],
+    ],
+    Places: [['place_name', 'address', 'active'], ['Azrieli', 'Tel Aviv', 'yes']],
+});
+const noShow = (o: Record<string, string>) => ({ kind: 'fix_attendance', reason: 'не отметился', attendance: { instance_id: 'i1', check_in: '2026-11-17 08:00', check_out: '2026-11-17 16:00', ...o } });
+
+test('fix_attendance without id: creates a record for an assigned worker who never checked in', async () => {
+  const g = noShowGw();
+  const r = await call(g, 'propose_action', noShow({ phone: '0500000002' }));
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  const res = await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  assert.match(res.cardNote, /Выполнено.*Борис.*приход 08:00 уход 16:00/);
+  const made = rowsToObjects(await g.readTab('Attendance')).find((a) => a.employee_phone === '972500000002')!;
+  assert.equal(made.instance_id, 'i1');
+  assert.equal(made.date, '2026-11-17');
+  assert.equal(made.check_in_at, '2026-11-17T06:00:00.000Z');
+  assert.equal(made.check_out_at, '2026-11-17T14:00:00.000Z');
+  assert.equal(made.hours, '8');
+  assert.equal(made.status, 'corrected');
+  // A second ✅ path can't double it: the worker now has a record for this shift.
+  const again = await call(g, 'propose_action', noShow({ phone: '0500000002' }));
+  assert.ok(again.result.isError);
+});
+
+test('fix_attendance without id: refusals — not on the shift, already has a record, missing time, future', async () => {
+  const g = noShowGw();
+  const notOn = await call(g, 'propose_action', noShow({ phone: '0500000003' }));
+  assert.ok(notOn.result.isError);
+  assert.match(notOn.result.content[0].text, /assign_shift/);
+  const has = await call(g, 'propose_action', noShow({ phone: '0500000001' }));
+  assert.ok(has.result.isError);
+  assert.match(has.result.content[0].text, /a1/);
+  const noOut = await call(g, 'propose_action', noShow({ phone: '0500000002', check_out: '' }));
+  assert.ok(noOut.result.isError, 'both times are required');
+  const future = await call(g, 'propose_action', noShow({ phone: '0500000002', check_in: '2099-01-01 08:00', check_out: '2099-01-01 16:00' }));
+  assert.ok(future.result.isError);
+  assert.equal((await pending(g)).length, 0);
+});
+
+test('fix_attendance without id via do_action: the manager must name both times', async () => {
+  const g = noShowGw();
+  const env = { ...process.env };
+  process.env.TELEGRAM_BOT_TOKEN = '';
+  try {
+    const half = await call(g, 'do_action', { ...noShow({ phone: '0500000002' }), decision: 'approve', permission: 'Борис ушёл в 16:00' });
+    assert.ok(half.result.isError, 'check-in time not named');
+    const ok = await call(g, 'do_action', { ...noShow({ phone: '0500000002' }), decision: 'approve', permission: 'Борис работал с 8:00 до 16:00, внеси' });
+    assert.ok(!ok.result.isError, ok.result.content[0].text);
+    assert.ok(rowsToObjects(await g.readTab('Attendance')).some((a) => a.employee_phone === '972500000002' && a.status === 'corrected'));
+  } finally {
+    process.env = env;
+  }
+});
+
+test('list_attendance: one row per assigned shift — app record, hand-typed hours, and no record', async () => {
+  const g = noShowGw();
+  await g.writeHeaderRow('WorkLogs', ['logged_at', 'phone', 'name', 'id', 'place', 'date', 'start', 'end', 'hours']);
+  await g.appendRow('WorkLogs', ['', '0500000002', 'Борис', 'w1', 'Azrieli', '2026-11-17', '08:05', '16:00', '7.9']);
+  await g.appendRow('ShiftAssignments', ['i1', '972500000003', 'manual', 'assigned']);
+  const rows = JSON.parse((await call(g, 'list_attendance', { from: '2026-11-17', to: '2026-11-17' })).result.content[0].text) as Record<string, string>[];
+  const of = (n: string) => rows.find((r) => r.name === n)!;
+  assert.equal(of('Анна').recorded, 'app');
+  assert.equal(of('Анна').attendance_id, 'a1');
+  assert.equal(of('Борис').recorded, 'manual');
+  assert.equal(of('Борис').hours, '7.9');
+  assert.equal(of('Вера').recorded, 'missing');
+  assert.equal(of('Вера').status, 'no record');
+  assert.equal(of('Вера').instance_id, 'i1');
+});

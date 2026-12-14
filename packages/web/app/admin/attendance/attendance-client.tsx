@@ -2,12 +2,17 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import type { Attendance } from '@scourage/worklog-core';
+import type { ShiftRow } from '@scourage/worklog-core';
 
-interface AttendanceRow extends Attendance {
-  workerName: string;
-  location: string;
-}
+type Row = ShiftRow & { workerName: string };
+
+const SOURCE: Record<ShiftRow['source'], { label: string; cls: string }> = {
+  app: { label: '📱 App', cls: 'bg-green-50 text-green-800' },
+  manager: { label: '🛠 Manager', cls: 'bg-blue-50 text-blue-800' },
+  manual: { label: '✍️ Manual', cls: 'bg-amber-50 text-amber-800' },
+  extra: { label: '✍️ Off-schedule', cls: 'bg-amber-50 text-amber-800' },
+  missing: { label: '❌ No record', cls: 'bg-red-50 text-red-800' },
+};
 
 // mirror the TZ hardcoded for display formatting — admin always types Jerusalem wall-clock
 const COMPANY_TZ = 'Asia/Jerusalem';
@@ -66,12 +71,34 @@ function localToUtcIso(local: string): string {
   return localWallClockToUTC(date, hm, COMPANY_TZ);
 }
 
-export function AttendanceClient({ rows }: { rows: AttendanceRow[] }) {
+export function AttendanceClient({ rows }: { rows: Row[] }) {
   const router = useRouter();
   const [saving, setSaving] = useState<string | null>(null);
   const [editedHours, setEditedHours] = useState<Record<string, string>>({});
   const [editedIn, setEditedIn] = useState<Record<string, string>>({});
   const [editedOut, setEditedOut] = useState<Record<string, string>>({});
+
+  async function recordPerSchedule(row: Row) {
+    setSaving(row.key);
+    try {
+      const res = await fetch('/api/admin/attendance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'record', instanceId: row.instanceId, phone: row.phone }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert('Error: ' + (data.error || 'Failed to save'));
+        return;
+      }
+      router.refresh();
+    } catch (err) {
+      console.error('record failed:', err);
+      alert('Network error');
+    } finally {
+      setSaving(null);
+    }
+  }
 
   async function saveRow(attendanceId: string) {
     const wasEditedIn = attendanceId in editedIn;
@@ -144,15 +171,21 @@ export function AttendanceClient({ rows }: { rows: AttendanceRow[] }) {
     }
   }
 
+  const missing = rows.filter((r) => r.source === 'missing').length;
+
   return (
     <div className="overflow-x-auto">
-      <p className="mb-2 text-xs text-gray-500">⚠ = outside allowed zone (in / out)</p>
+      <p className="mb-2 text-xs text-gray-500">
+        One row per assigned shift. {missing > 0 && <span className="font-medium text-red-700">❌ No record: {missing}. </span>}⚠ = outside allowed zone (in / out)
+      </p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-gray-500">
             <th className="py-2">Date</th>
             <th>Worker</th>
             <th>Location</th>
+            <th>Shift</th>
+            <th>Recorded</th>
             <th>Check-in Time</th>
             <th>Check-out Time</th>
             <th>Hours</th>
@@ -162,25 +195,60 @@ export function AttendanceClient({ rows }: { rows: AttendanceRow[] }) {
         </thead>
         <tbody>
           {rows.map((row) => {
-            const isEditing = row.id in editedHours || row.id in editedIn || row.id in editedOut;
-            const displayHours = row.id in editedHours ? editedHours[row.id] : row.hours;
-            const isLoading = saving === row.id;
-
-            return (
-              <tr key={row.id} className="border-b">
+            const src = SOURCE[row.source];
+            const lead = (
+              <>
                 <td className="py-2">{row.date}</td>
                 <td>{row.workerName}</td>
-                <td>{row.location}</td>
+                <td>{row.location || '—'}</td>
+                <td className="whitespace-nowrap">{row.instanceId ? `${row.start}–${row.end}` : '—'}</td>
+                <td><span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs ${src.cls}`}>{src.label}</span></td>
+              </>
+            );
+            if (!row.attendance) {
+              return (
+                <tr key={row.key} className={`border-b ${row.source === 'missing' ? 'bg-red-50/40' : ''}`}>
+                  {lead}
+                  {row.manual ? (
+                    <>
+                      <td>{row.manual.date} {row.manual.start || '—'}</td>
+                      <td>{row.manual.end || '—'}</td>
+                      <td>{row.manual.hours || '—'}</td>
+                      <td>—</td>
+                      <td>—</td>
+                    </>
+                  ) : (
+                    <td colSpan={5}>
+                      {row.ended ? (
+                        <button
+                          onClick={() => recordPerSchedule(row)}
+                          disabled={saving === row.key}
+                          className="rounded bg-gray-900 px-2 py-1 text-xs text-white disabled:opacity-50"
+                        >
+                          {saving === row.key ? 'Saving…' : `Record per schedule (${row.start}–${row.end})`}
+                        </button>
+                      ) : (
+                        <span className="text-gray-500">⏳ In progress, not checked in</span>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              );
+            }
+            const att = row.attendance;
+            const id = att.id;
+            const isEditing = id in editedHours || id in editedIn || id in editedOut;
+            const displayHours = id in editedHours ? editedHours[id] : att.hours;
+            const isLoading = saving === id;
+
+            return (
+              <tr key={row.key} className="border-b">
+                {lead}
                 <td>
                   <input
                     type="datetime-local"
-                    value={row.id in editedIn ? editedIn[row.id] : toLocalInput(row.checkInAt)}
-                    onChange={(e) =>
-                      setEditedIn((prev) => ({
-                        ...prev,
-                        [row.id]: e.target.value,
-                      }))
-                    }
+                    value={id in editedIn ? editedIn[id] : toLocalInput(att.checkInAt)}
+                    onChange={(e) => setEditedIn((prev) => ({ ...prev, [id]: e.target.value }))}
                     className="rounded border border-gray-300 px-2 py-1 text-sm"
                     disabled={isLoading}
                   />
@@ -188,13 +256,8 @@ export function AttendanceClient({ rows }: { rows: AttendanceRow[] }) {
                 <td>
                   <input
                     type="datetime-local"
-                    value={row.id in editedOut ? editedOut[row.id] : toLocalInput(row.checkOutAt)}
-                    onChange={(e) =>
-                      setEditedOut((prev) => ({
-                        ...prev,
-                        [row.id]: e.target.value,
-                      }))
-                    }
+                    value={id in editedOut ? editedOut[id] : toLocalInput(att.checkOutAt)}
+                    onChange={(e) => setEditedOut((prev) => ({ ...prev, [id]: e.target.value }))}
                     className="rounded border border-gray-300 px-2 py-1 text-sm"
                     disabled={isLoading}
                   />
@@ -205,18 +268,13 @@ export function AttendanceClient({ rows }: { rows: AttendanceRow[] }) {
                       type="number"
                       step="0.01"
                       value={displayHours}
-                      onChange={(e) =>
-                        setEditedHours((prev) => ({
-                          ...prev,
-                          [row.id]: e.target.value,
-                        }))
-                      }
+                      onChange={(e) => setEditedHours((prev) => ({ ...prev, [id]: e.target.value }))}
                       className="w-16 rounded border border-gray-300 px-2 py-1 text-sm"
                       disabled={isLoading}
                     />
                     {isEditing && (
                       <button
-                        onClick={() => saveRow(row.id)}
+                        onClick={() => saveRow(id)}
                         disabled={isLoading}
                         className="rounded bg-blue-600 px-2 py-1 text-xs text-white disabled:opacity-50"
                       >
@@ -226,31 +284,33 @@ export function AttendanceClient({ rows }: { rows: AttendanceRow[] }) {
                   </div>
                 </td>
                 <td>
-                  <span className="flex gap-1">
-                    <span title={row.checkInInGeofence ? 'Check-in inside the allowed zone' : 'Check-in outside the allowed zone'}>{row.checkInInGeofence ? '✓' : '⚠'}</span>
-                    <span title={row.checkOutInGeofence ? 'Check-out inside the allowed zone' : 'Check-out outside the allowed zone'}>{row.checkOutInGeofence ? '✓' : '⚠'}</span>
-                  </span>
+                  {row.source === 'app' ? (
+                    <span className="flex gap-1">
+                      <span title={att.checkInInGeofence ? 'Check-in inside the allowed zone' : 'Check-in outside the allowed zone'}>{att.checkInInGeofence ? '✓' : '⚠'}</span>
+                      <span title={att.checkOutInGeofence ? 'Check-out inside the allowed zone' : 'Check-out outside the allowed zone'}>{att.checkOutInGeofence ? '✓' : '⚠'}</span>
+                    </span>
+                  ) : '—'}
                 </td>
                 <td className="flex gap-2 text-blue-600">
-                  {row.checkInPhoto && (
-                    <a href={`/api/admin/photo?name=${encodeURIComponent(row.checkInPhoto)}`} target="_blank" rel="noopener noreferrer" className="underline">
+                  {att.checkInPhoto && (
+                    <a href={`/api/admin/photo?name=${encodeURIComponent(att.checkInPhoto)}`} target="_blank" rel="noopener noreferrer" className="underline">
                       In
                     </a>
                   )}
-                  {row.checkOutPhoto && (
-                    <a href={`/api/admin/photo?name=${encodeURIComponent(row.checkOutPhoto)}`} target="_blank" rel="noopener noreferrer" className="underline">
+                  {att.checkOutPhoto && (
+                    <a href={`/api/admin/photo?name=${encodeURIComponent(att.checkOutPhoto)}`} target="_blank" rel="noopener noreferrer" className="underline">
                       Out
                     </a>
                   )}
-                  {!row.checkInPhoto && !row.checkOutPhoto && '—'}
+                  {!att.checkInPhoto && !att.checkOutPhoto && '—'}
                 </td>
               </tr>
             );
           })}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={8} className="py-4 text-center text-gray-500">
-                No attendance records.
+              <td colSpan={10} className="py-4 text-center text-gray-500">
+                No shifts in this period.
               </td>
             </tr>
           )}

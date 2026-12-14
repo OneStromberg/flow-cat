@@ -1,10 +1,10 @@
-import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, closeOpenMany, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, applyTemplateEdit, addLeave, setLeaveStatus, type Place } from '@scourage/worklog-core';
+import { unassignFromTemplate, listRecurring, setWorkerLang, queueWa, WA_DAILY_CAP, listAttendance, adminCorrect, closeOpenMany, createCorrected, hoursBetween, localWallClockToUTC, addPlace, updatePlace, renamePlace, cascadeDeletePlace, cancelInstance, deleteTemplate, updateTemplate, cancelFutureInstancesForTemplate, applyTemplateEdit, addLeave, setLeaveStatus, type Place } from '@scourage/worklog-core';
 import { addDaysISO } from '../data/worker-checkin';
 import { geocode } from '../geocode';
 import { checkSmsTemplate, getSmsTemplates, setSmsTemplate, smsSegments, renderSms, SMS_PRICE_USD, type SmsLang } from '@scourage/worklog-core';
 import { deliverInvites, type InvitePerson } from '../sms-invite';
 import { randomBytes } from 'node:crypto';
-import { rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
+import { queryRows, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import {
   findWorker, listWorkers, listInstances, listAssignments, assignManual, removeAssignment, inviteToApp, instancesOverlap, normalizePhone, toE164,
   addTemplate, addRecurring, listTemplates, listPlaces, generateInstances, seedTemplateInstances, todayISO,
@@ -227,8 +227,8 @@ async function planAdmin(gw: SheetsGateway, kind: (typeof ADMIN_KINDS)[number], 
 /** Roma's own wording for a WhatsApp invitation; {link} = the worker's personal join link. */
 export const WA_INVITE_TEXT = 'Привет, это Рома, чтобы нам было удобнее работать, я сделал приложение {link}, тебе нужно только зарегистрироваться.';
 
-/** Correction of one attendance record; times are Israel wall clock "YYYY-MM-DD HH:MM". */
-export interface AttendanceFix { id: string; check_in?: string; check_out?: string }
+/** Correction of one attendance record (id), or a new one for an assigned worker who never checked in (phone + instance_id + both times). Times are Israel wall clock "YYYY-MM-DD HH:MM". */
+export interface AttendanceFix { id?: string; phone?: string; instance_id?: string; check_in?: string; check_out?: string }
 /** UTC ISO → "YYYY-MM-DD HH:MM" in Israel ('' stays ''). */
 const IL = 'Asia/Jerusalem';
 export const localTime = (isoUtc: string) => (isoUtc ? new Date(isoUtc).toLocaleString('sv-SE', { timeZone: IL }).slice(0, 16) : '');
@@ -255,11 +255,24 @@ function outsideShift(s: { date: string; start: string; end: string }, inAt: str
 }
 
 /** Checks a fix against the current record (at proposal and again at ✅): the card text and the UTC values to write. */
-async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise<{ header: string; summary: string; warning: string; fields: { checkInAt?: string; checkOutAt?: string } } | string> {
-  if (!f?.id) return 'attendance: {id, check_in?, check_out?} — id from list_attendance';
+async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise<{ header: string; summary: string; warning: string; fields: { checkInAt?: string; checkOutAt?: string }; create?: { instanceId: string; phone: string; date: string } } | string> {
+  if (!f?.id && !(f?.phone && f?.instance_id)) return 'attendance: {id, check_in?, check_out?} to correct a record (id from list_attendance), or {phone, instance_id, check_in, check_out} to enter a shift for a worker who never checked in';
   if (!f.check_in && !f.check_out) return 'attendance: give check_in and/or check_out as "YYYY-MM-DD HH:MM" (Israel time)';
-  const rec = (await listAttendance(gw, {})).find((r) => r.id === f.id);
-  if (!rec) return `запись посещения ${f.id} не найдена`;
+  let rec: { id: string; instanceId: string; employeePhone: string; date: string; checkInAt: string; checkOutAt: string; hours: string } | undefined;
+  if (f.id) {
+    rec = (await listAttendance(gw, {})).find((r) => r.id === f.id);
+    if (!rec) return `запись посещения ${f.id} не найдена`;
+  } else {
+    if (!f.check_in || !f.check_out) return 'new record: give both check_in and check_out';
+    const phone = normalizePhone(f.phone!);
+    const date = rowsToObjects(await queryRows(gw, 'ShiftInstances', { col: 'id', in: [f.instance_id!] }))[0]?.date?.trim() ?? '';
+    const inst = date ? (await listInstances(gw, { from: date, to: date })).find((i) => i.id === f.instance_id) : undefined;
+    if (!inst || inst.status === 'cancelled') return `смена ${f.instance_id} не найдена или отменена (instance_id из list_shifts)`;
+    const own = (await listAttendance(gw, { employeePhone: phone })).find((r) => r.instanceId === inst.id);
+    if (own) return `у работника уже есть запись на эту смену: ${own.id} — исправь её через attendance.id`;
+    if (!(await listAssignments(gw, { instanceId: inst.id })).some((a) => a.employeePhone === phone)) return 'работник не назначен на эту смену — сначала предложи assign_shift';
+    rec = { id: '', instanceId: inst.id, employeePhone: phone, date: inst.date, checkInAt: '', checkOutAt: '', hours: '' };
+  }
   const toUtc = (v: string | undefined, what: string) => {
     if (!v) return '';
     const m = LOCAL.exec(v.trim());
@@ -283,13 +296,14 @@ async function planFix(gw: SheetsGateway, f: AttendanceFix | undefined): Promise
   const warning = shift ? outsideShift(shift, inAt, outAt) : '';
   const header = [
     `👤 ${iso(name)} (${toE164(rec.employeePhone)}) · ${rec.date}${shift ? ` · ${iso(shiftLine(shift))}` : ''}`,
+    ...(rec.id ? [] : ['🆕 Новая запись: работник не отмечался в приложении']),
     ...(warning ? [`⚠️ ${warning}`] : []),
     ...(inAt ? [line('Приход', rec.checkInAt, inAt)] : []),
     ...(outAt ? [line('Уход', rec.checkOutAt, outAt)] : []),
     `Часов: ${rec.hours || '—'} → ${newIn && newOut ? hoursBetween(newIn, newOut) : '—'}`,
   ].join('\n');
   const summary = `🕒 ${name}, ${rec.date}:${inAt ? ` приход ${hm(inAt)}` : ''}${outAt ? ` уход ${hm(outAt)}` : ''}, часов: ${newIn && newOut ? hoursBetween(newIn, newOut) : '—'}`;
-  return { header, summary, warning, fields: { ...(inAt ? { checkInAt: inAt } : {}), ...(outAt ? { checkOutAt: outAt } : {}) } };
+  return { header, summary, warning, fields: { ...(inAt ? { checkInAt: inAt } : {}), ...(outAt ? { checkOutAt: outAt } : {}) }, ...(rec.id ? {} : { create: { instanceId: rec.instanceId, phone: rec.employeePhone, date: rec.date } }) };
 }
 
 /** close_open_shifts: every open record (check-in, no check-out) dated from..to; hours = check-out at check-in + N h, none = at the planned shift end. */
@@ -650,7 +664,9 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
   }
   if (kind === 'fix_attendance') {
     const plan = await planFix(gw, pl.attendance);
-    const r = typeof plan === 'string' ? { ok: false as const, error: plan } : await adminCorrect(gw, pl.attendance!.id, plan.fields);
+    const r = typeof plan === 'string' ? { ok: false as const, error: plan }
+      : plan.create ? await createCorrected(gw, { instanceId: plan.create.instanceId, employeePhone: plan.create.phone, date: plan.create.date, checkInAt: plan.fields.checkInAt!, checkOutAt: plan.fields.checkOutAt! })
+      : await adminCorrect(gw, pl.attendance!.id!, plan.fields);
     if (!r.ok || typeof plan === 'string') {
       const why = r.ok ? '' : r.error;
       await save('rejected', why);

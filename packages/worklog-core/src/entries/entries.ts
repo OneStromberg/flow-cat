@@ -47,6 +47,14 @@ export async function listWorkerEntries(gateway: SheetsGateway, phone: string): 
   return entries.filter((e) => normalizePhone(e.phone) === target).reverse();
 }
 
+/** Hand-typed hours (WorkLogs) dated from..to, for the per-shift attendance view. */
+export async function listManualEntries(gateway: SheetsGateway, range: { from: string; to: string }): Promise<import('../data/shift-attendance.ts').ManualEntry[]> {
+  const { entries } = await readEntries(gateway);
+  return entries
+    .map((e) => ({ id: e.id || `row${e.rowNumber}`, phone: normalizePhone(e.phone), date: (e.values.date ?? '').trim(), place: (e.values.place ?? '').trim(), start: (e.values.start ?? '').trim(), end: (e.values.end ?? '').trim(), hours: e.hours.trim() }))
+    .filter((e) => e.phone && e.date >= range.from && e.date <= range.to);
+}
+
 export async function getEntry(gateway: SheetsGateway, id: string): Promise<WorkEntry | null> {
   const t = (id ?? '').trim();
   if (!t) return null;

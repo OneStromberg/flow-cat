@@ -52,3 +52,10 @@ test('updateEntry refuses locked, wrong-owner, and not-found', async () => {
   assert.deepEqual(await updateEntry(g, 'e3', { place: 'Warehouse', date: '2026-06-20', start: '08:00', end: '09:00' }, worker, questions, 'Asia/Jerusalem', now), { ok: false, reason: 'forbidden' });
   assert.deepEqual(await updateEntry(g, 'zzz', {}, worker, questions, 'Asia/Jerusalem', now), { ok: false, reason: 'not_found' });
 });
+
+test('listManualEntries: WorkLogs rows in the date range with place/date/start/end and a normalized phone', async () => {
+  const { createMemoryGateway: mk } = await import('@scourage/sheets-helper');
+  const { listManualEntries } = await import('./entries.ts');
+  const gw = mk({ WorkLogs: [['logged_at', 'phone', 'name', 'id', 'place', 'date', 'start', 'end', 'hours'], ['', '0500000003', 'В', 'w1', 'Azrieli', '2026-11-17', '08:00', '16:00', '8'], ['', '0500000003', 'В', 'w2', 'Azrieli', '2026-10-01', '08:00', '16:00', '8']] });
+  assert.deepEqual(await listManualEntries(gw, { from: '2026-11-01', to: '2026-11-30' }), [{ id: 'w1', phone: '972500000003', date: '2026-11-17', place: 'Azrieli', start: '08:00', end: '16:00', hours: '8' }]);
+});

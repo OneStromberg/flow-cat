@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireManagerOrAdmin } from '../../../lib/session';
-import { getRequestGateway } from '../../../lib/sheets';
-import { listAttendance, listWorkers, listInstances } from '@scourage/worklog-core';
+import { getRequestGateway, COMPANY_TZ } from '../../../lib/sheets';
+import { listAttendance, listWorkers, listInstances, listAssignments, listManualEntries, shiftAttendance } from '@scourage/worklog-core';
 import { AttendanceClient } from './attendance-client';
 
 export const runtime = 'nodejs';
@@ -29,24 +29,20 @@ export default async function AttendancePage({
   const to = typeof params.to === 'string' ? params.to : formatDate(0);
 
   const gw = getRequestGateway();
-  const [attendance, workers, instances] = await Promise.all([
+  const [attendance, workers, instances, assignments, manual] = await Promise.all([
     listAttendance(gw, { from, to }),
     listWorkers(gw),
-    listInstances(gw, { from: '0000-01-01', to: '9999-12-31' }),
+    listInstances(gw, { from, to }),
+    listAssignments(gw),
+    listManualEntries(gw, { from, to }),
   ]);
 
-  // Build phone → name map from workers
+  // One row per assigned shift (with what was recorded), plus records and hand-typed hours outside the schedule.
   const phoneToName = new Map(workers.map((w) => [w.phone, w.name]));
-
-  // Build instanceId → location map from instances
-  const instanceToLocation = new Map(instances.map((i) => [i.id, i.location]));
-
-  // Enrich attendance rows with workerName and location
-  const rows = attendance.map((row) => ({
-    ...row,
-    workerName: phoneToName.get(row.employeePhone) || '—',
-    location: instanceToLocation.get(row.instanceId) || '—',
-  }));
+  const ids = new Set(instances.map((i) => i.id));
+  const rows = shiftAttendance({
+    instances, assignments: assignments.filter((a) => ids.has(a.instanceId)), attendance, manual, now: Date.now(), tz: COMPANY_TZ,
+  }).map((r) => ({ ...r, workerName: phoneToName.get(r.phone) || r.phone }));
 
   return (
     <main className="mx-auto max-w-6xl p-5">
