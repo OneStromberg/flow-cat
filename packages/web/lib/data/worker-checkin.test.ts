@@ -194,3 +194,18 @@ test('loadCheckinData: an old shift still checked in shows as stale, not as a ca
   assert.deepEqual(data.items, []);
   assert.deepEqual(data.stale, [{ instanceId: 'old', date: '2026-06-29', location: 'Site A' }]);
 });
+
+test('loadCheckinData: currentShift is true only while a shift today is still to do or checked in', async () => {
+  const gwWith = (status: string, checkOutAt: string) => createMemoryGateway({
+    ShiftTemplates: [TEMPLATES_HEADER],
+    ShiftInstances: [INSTANCES_HEADER, ['i1', '', 'Site A', TODAY, '00:00', '23:59', '1', 'scheduled', '']],
+    ShiftAssignments: [ASSIGN_HEADER, ['i1', worker.phone, 'manual', 'assigned', '', '', '']],
+    Places: [PLACES_HEADER],
+    Attendance: status ? [ATTENDANCE_HEADER, attendanceRow({ id: 'a1', instanceId: 'i1', phone: worker.phone, date: TODAY, checkInAt: `${TODAY}T00:01:00.000Z`, checkOutAt, hours: '', status })] : [ATTENDANCE_HEADER],
+  });
+  assert.equal((await loadCheckinData(gwWith('', ''), worker)).currentShift, true); // not started yet
+  assert.equal((await loadCheckinData(gwWith('open', ''), worker)).currentShift, true); // checked in
+  assert.equal((await loadCheckinData(gwWith('closed', `${TODAY}T00:02:00.000Z`), worker)).currentShift, false); // done
+  const empty = createMemoryGateway({ ShiftTemplates: [TEMPLATES_HEADER], ShiftInstances: [INSTANCES_HEADER], ShiftAssignments: [ASSIGN_HEADER], Places: [PLACES_HEADER], Attendance: [ATTENDANCE_HEADER] });
+  assert.equal((await loadCheckinData(empty, worker)).currentShift, false);
+});

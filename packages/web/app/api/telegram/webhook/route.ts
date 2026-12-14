@@ -102,7 +102,7 @@ export async function POST(req: Request) {
               for (const p of people.filter((x) => x.status === 'app')) {
                 const w = ws.find((x) => x.phone === p.phone);
                 const time = `${p.shift.start}–${p.shift.end}`;
-                const via = w ? await notifyPhone(gw, w, tf('alert.confirmTomorrow', resolveLang(w.lang), { location: p.shift.location, time }), { url: '/app/checkin', urgent: true }) : 'none';
+                const via = w ? await notifyPhone(gw, w, tf('alert.confirmTomorrow', resolveLang(w.lang), { location: p.shift.location, time }), { url: '/app/checkin?from=tomorrow', urgent: true }) : 'none';
                 if (via !== 'none') sent++;
                 else unreachable.push(`• ${p.name} (${toE164(p.phone)})`);
               }

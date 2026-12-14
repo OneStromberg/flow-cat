@@ -57,6 +57,8 @@ export interface CheckinData {
   /** Number the "Call my manager" button dials (MANAGER_PHONE); '' hides the button. */
   managerPhone: string;
   /** Tomorrow's shifts with the worker's answer to "are you coming?" ('' = not answered). */
+  /** A shift today still to do or checked in: the "tomorrow" card stays hidden (unless opened from the reminder). */
+  currentShift?: boolean;
   tomorrow?: Array<{ instanceId: string; date: string; start: string; end: string; location: string; confirmed: '' | 'yes' | 'no' }>;
 }
 
@@ -131,6 +133,8 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
 
   // Sort: currently-open shift first, then by nearest upcoming start relative to now.
   const now = Date.now();
+  // Done = finished, cancelled, or already over without a check-in.
+  const isDone = (item: InstanceWithAttendance) => (item.attendance ? item.attendance.status !== 'open' : item.instance.status === 'cancelled' || now > Date.parse(item.endAt));
   const withStartMs = items.map((item) => {
     const startMs = Date.parse(localWallClockToUTC(item.instance.date, item.instance.start, COMPANY_TZ));
     return { item, startMs: Number.isFinite(startMs) ? startMs : Number.POSITIVE_INFINITY };
@@ -140,10 +144,8 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
     const bOpen = b.item.attendance?.status === 'open';
     if (aOpen !== bOpen) return aOpen ? -1 : 1;
     // Finished shifts go to the bottom; the one still to do is the big card.
-    // Done = finished, cancelled, or already over without a check-in.
-    const done = (x: typeof a) => (x.item.attendance ? !(x.item.attendance.status === 'open') : x.item.instance.status === 'cancelled' || now > Date.parse(x.item.endAt));
-    const aDone = done(a);
-    const bDone = done(b);
+    const aDone = isDone(a.item);
+    const bDone = isDone(b.item);
     if (aDone !== bDone) return aDone ? 1 : -1;
     return Math.abs(a.startMs - now) - Math.abs(b.startMs - now);
   });
@@ -154,6 +156,7 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
     items,
     today,
     tz: COMPANY_TZ,
+    currentShift: items.some((i) => !isDone(i)),
     stale: await staleOpen(gw, workerAttendance, new Set(items.map((i) => i.instance.id))),
     next: upcoming ? { date: upcoming.date, start: upcoming.start, end: upcoming.end, location: upcoming.location } : null,
     managerPhone: (process.env.MANAGER_PHONE ?? '').replace(/[^\d+]/g, ''),

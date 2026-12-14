@@ -14,9 +14,11 @@ import { useHydrated } from '../../../lib/swr-session-cache';
 interface CheckinClientProps {
   workerName: string;
   lang?: Lang;
+  /** Opened from the "shift tomorrow" reminder: show the tomorrow card even during a shift. */
+  fromReminder?: boolean;
 }
 
-export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClientProps) {
+export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = false }: CheckinClientProps) {
   const { data } = useSWR<CheckinData>('/api/worker/checkin', swrFetcher);
   const hydrated = useHydrated();
   const { mutate } = useSWRConfig();
@@ -308,7 +310,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG }: CheckinClient
         ))}
       </div>
       <div className="mt-6 space-y-3 empty:hidden">
-        {(data.tomorrow ?? []).map((sh) => (
+        {(fromReminder || !data.currentShift ? data.tomorrow ?? [] : []).map((sh) => (
           <TomorrowCard key={sh.instanceId} shift={sh} lang={lang} onAnswered={() => void mutate('/api/worker/checkin')} />
         ))}
       </div>
