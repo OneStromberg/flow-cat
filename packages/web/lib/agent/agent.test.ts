@@ -26,9 +26,19 @@ const gw = () => createMemoryGateway({
   Places: [['place_name', 'address', 'active'], ['Azrieli', 'Tel Aviv', 'yes']],
 });
 
-const call = (g: ReturnType<typeof gw>, name: string, args: Record<string, unknown>) =>
-  handleMcp(g, { id: 1, method: 'tools/call', params: { name, arguments: args } }, 'Asia/Jerusalem') as Promise<{ result: { content: Array<{ text: string }>; isError?: boolean } }>;
+// Refusals come back as normal replies starting "NOT DONE:" (see the protocol test); isError here means "refused".
+const call = async (g: ReturnType<typeof gw>, name: string, args: Record<string, unknown>) => {
+  const r = (await handleMcp(g, { id: 1, method: 'tools/call', params: { name, arguments: args } }, 'Asia/Jerusalem')) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+  return { result: { ...r.result, isError: r.result.content[0].text.startsWith('NOT DONE:') } };
+};
 const pending = async (g: ReturnType<typeof gw>) => rowsToObjects(await g.readTab('AgentActions'));
+
+test('a refused call is a normal reply starting "NOT DONE:", not an MCP error (Hermes pauses a server after 3 errors)', async () => {
+  const r = (await handleMcp(gw(), { id: 1, method: 'tools/call', params: { name: 'list_shifts', arguments: { from: '2026-12-10', to: '2026-12-10factory' } } }, 'UTC')) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+  assert.notEqual(r.result.isError, true);
+  assert.match(r.result.content[0].text, /^NOT DONE: from\/to must be YYYY-MM-DD/);
+  assert.throws(() => JSON.parse(r.result.content[0].text), 'not JSON, so Hermes does not read it as an error payload');
+});
 
 test('MCP handshake, tool list, notifications get no reply', async () => {
   const g = gw();
@@ -266,9 +276,9 @@ test('create_worker: new person becomes an invited worker (no ID), duplicate pho
   assert.equal(w.name, 'Иван Иванов'); assert.equal(w.city, 'Ашдод'); assert.equal(w.onboarding, 'invited');
   assert.equal(w.teudat_zeut, ''); assert.ok(!w.role || w.role === 'worker'); assert.ok(!w.admin);
   const dup = await call(g, 'create_worker', { name: 'X', phone: '0500000001' });
-  assert.deepEqual(JSON.parse(dup.result.content[0].text), { error: 'worker_exists', name: 'Анна' });
-  assert.equal(JSON.parse((await call(g, 'create_worker', { name: 'Y', phone: '12' })).result.content[0].text).error, 'invalid_phone');
-  assert.equal(JSON.parse((await call(g, 'create_worker', { name: '', phone: '0509999999' })).result.content[0].text).error, 'name_required');
+  assert.deepEqual(JSON.parse(dup.result.content[0].text), { refused: 'worker_exists', name: 'Анна' });
+  assert.equal(JSON.parse((await call(g, 'create_worker', { name: 'Y', phone: '12' })).result.content[0].text).refused, 'invalid_phone');
+  assert.equal(JSON.parse((await call(g, 'create_worker', { name: '', phone: '0509999999' })).result.content[0].text).refused, 'name_required');
 });
 
 test('whatsapp_message: shows text and Roma; skips people without WhatsApp; ✅ queues only while sending is on', async () => {

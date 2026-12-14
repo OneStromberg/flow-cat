@@ -253,7 +253,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'create_worker',
     description: 'Add a new worker (guard) to FlowCat right away, no card. They start as "invited": no ID number or password yet — they set those themselves from the invite link. '
-      + 'Always a plain worker (managers/admins only via the admin panel). Returns {status:"created", id:<phone>} or {error:"worker_exists", name} / {error:"invalid_phone"} / {error:"name_required"}. '
+      + 'Always a plain worker (managers/admins only via the admin panel). Returns {status:"created", id:<phone>} or {refused:"worker_exists", name} / {refused:"invalid_phone"} / {refused:"name_required"}. '
       + 'Next step: propose_action invite_to_app for them, so they get the link by SMS.',
     inputSchema: { type: 'object', properties: {
       name: { type: 'string', description: 'First and last name' },
@@ -264,11 +264,11 @@ export const TOOLS: Tool[] = [
     run: async (gw, a) => {
       const name = str(a.name);
       const phone = normalizePhone(str(a.phone));
-      if (!name) return { error: 'name_required' };
+      if (!name) return { refused: 'name_required' };
       const existing = (await listWorkers(gw)).find((w) => w.phone === phone);
-      if (existing) return { error: 'worker_exists', name: existing.name };
+      if (existing) return { refused: 'worker_exists', name: existing.name };
       const r = await createInvite(gw, { phone, name });
-      if (!r.ok) return { error: r.reason === 'already_worker' ? 'worker_exists' : r.reason, ...(r.reason === 'already_worker' ? { name } : {}) };
+      if (!r.ok) return { refused: r.reason === 'already_worker' ? 'worker_exists' : r.reason, ...(r.reason === 'already_worker' ? { name } : {}) };
       const city = str(a.city);
       if (city) await updateWorkerCells(gw, phone, { city });
       // No approval card for this write, so the group always sees it.
@@ -393,7 +393,9 @@ export async function handleMcp(gw: SheetsGateway, msg: { id?: unknown; method?:
         const out = await tool.run(gw, (msg.params?.arguments ?? {}) as Args, tz);
         return reply({ content: [{ type: 'text', text: JSON.stringify(out) }] });
       } catch (e) {
-        return reply({ content: [{ type: 'text', text: (e as Error).message }], isError: true });
+        // A refusal is an answer for Volodia to act on, not a broken server: Hermes pauses a server after 3 error replies,
+        // so send it as plain text (not JSON with "error", not isError).
+        return reply({ content: [{ type: 'text', text: `NOT DONE: ${(e as Error).message}` }] });
       }
     }
     default:
