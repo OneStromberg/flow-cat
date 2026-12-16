@@ -814,3 +814,15 @@ test('fix_attendance: an unknown id (e.g. a shift id or "new") answers with how 
     assert.match(r.result.content[0].text, /phone, instance_id, check_in, check_out/);
   }
 });
+
+test('fix_attendance with id "" and phone/instance_id in targets: read as the new-record form', async () => {
+  const g = noShowGw();
+  const r = await call(g, 'propose_action', { kind: 'fix_attendance', reason: 'задним числом', targets: [{ phone: '972500000002', instance_id: 'i1' }], attendance: { id: '', check_in: '2026-11-17 08:00', check_out: '2026-11-17 16:00' } });
+  assert.ok(!r.result.isError, r.result.content[0].text);
+  const [row] = await pending(g);
+  const res = await decideAction(g, row.id, true, 'Алекс', 'https://x');
+  assert.match(res.cardNote, /Выполнено.*Борис/);
+  const made = rowsToObjects(await g.readTab('Attendance')).find((a) => a.employee_phone === '972500000002')!;
+  assert.equal(made.instance_id, 'i1');
+  assert.equal(made.status, 'corrected');
+});

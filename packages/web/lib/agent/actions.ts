@@ -542,6 +542,10 @@ export async function proposeAction(
     payload = JSON.stringify({ leave: input.leave });
   }
   if (kind === 'fix_attendance') {
+    // The model often sends id "" and puts phone/instance_id in targets: read that as the "new record" form.
+    const t0 = input.targets[0];
+    const { id, ...rest } = input.attendance ?? {};
+    input = { ...input, attendance: { ...rest, ...(id?.trim() ? { id: id.trim() } : {}), phone: rest.phone || t0?.phone || undefined, instance_id: rest.instance_id || t0?.instanceId || undefined } };
     const plan = await planFix(gw, input.attendance);
     if (typeof plan === 'string') return { ok: false, error: plan };
     header = plan.header;
@@ -721,7 +725,7 @@ export async function decideAction(gw: SheetsGateway, id: string, approve: boole
       else links.push({ phone: c.worker.phone, name, lang: c.worker.lang, link: appUrl(`/join/${inv.code}`) || `${origin}/join/${inv.code}` });
     } else if (kind === 'remind_confirm') {
       const s = c.shift!;
-      const via = await notifyPhone(gw, c.worker, tf('alert.confirmTomorrow', resolveLang(c.worker.lang), { location: s.location, time: `${s.start}–${s.end}` }), { url: '/app/checkin', urgent: true });
+      const via = await notifyPhone(gw, c.worker, tf('alert.confirmTomorrow', resolveLang(c.worker.lang), { location: s.location, time: `${s.start}–${s.end}` }), { url: '/app/checkin?from=tomorrow', urgent: true, confirm: s.id });
       if (via === 'none') failed.push(`${name}: нет уведомлений — позвоните ${toE164(c.worker.phone)}`);
       else done.push(name);
     } else if (kind === 'create_template' || kind === 'assign_template') {
