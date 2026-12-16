@@ -41,10 +41,21 @@ serwist.addEventListeners();
 // precache/runtime-caching/offline-fallback machinery; it does not touch
 // 'push' or 'notificationclick', so these listeners are registered
 // independently and do not interfere with the Serwist setup.
+interface Confirm { instanceId: string; yes: string; no: string; doneYes: string; doneNo: string }
 interface PushPayload {
   title?: string;
   body?: string;
   url?: string;
+  /** Tomorrow-shift reminder: Yes/No buttons (Android/desktop; iOS shows none and a tap opens the app). */
+  confirm?: Confirm;
+}
+
+async function openUrl(url: string) {
+  const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const c of all) {
+    if (c.url.includes(url) && 'focus' in c) return c.focus();
+  }
+  if (self.clients.openWindow) await self.clients.openWindow(url);
 }
 
 self.addEventListener('push', (event: PushEvent) => {
@@ -57,28 +68,48 @@ self.addEventListener('push', (event: PushEvent) => {
   const title = payload.title ?? 'FlowCat';
   const body = payload.body ?? 'You have a new notification';
   const url = payload.url ?? '/';
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      data: { url },
-    }),
-  );
+  const c = payload.confirm;
+  const options: NotificationOptions & { actions?: { action: string; title: string }[] } = {
+    body,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    data: { url, confirm: c },
+  };
+  if (c) {
+    options.actions = [{ action: 'yes', title: c.yes }, { action: 'no', title: c.no }];
+    options.tag = `confirm-${c.instanceId}`;
+    options.requireInteraction = true;
+  }
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event: NotificationEvent) => {
   event.notification.close();
-  const url = (event.notification.data && (event.notification.data as { url?: string }).url) || '/';
+  const data = (event.notification.data ?? {}) as { url?: string; confirm?: Confirm };
+  const url = data.url || '/';
+  const c = data.confirm;
+  const answer = event.action === 'yes' || event.action === 'no' ? event.action : null;
+  if (!c || !answer) {
+    event.waitUntil(openUrl(url));
+    return;
+  }
+  // Yes/No pressed: send the answer without opening the app; if that fails (logged out, offline), open the tomorrow card.
   event.waitUntil(
     (async () => {
-      const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const c of all) {
-        if (c.url.includes(url) && 'focus' in c) return c.focus();
-      }
-      if (self.clients.openWindow) {
-        await self.clients.openWindow(url);
-      }
+      const res = await fetch('/api/shift/confirm', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instanceId: c.instanceId, answer }),
+      }).catch(() => null);
+      if (!res?.ok) return openUrl(url);
+      await self.registration.showNotification(event.notification.title, {
+        body: answer === 'yes' ? c.doneYes : c.doneNo,
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: `confirm-${c.instanceId}`,
+        data: { url },
+      });
     })(),
   );
 });

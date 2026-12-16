@@ -376,3 +376,46 @@ test('notifyPhone urgent: push accepted by the push service still also goes to l
     assert.equal(await notifyPhone(g, worker, 'shift offer', undefined, ok), 'push');
   });
 });
+
+// --- notifyPhone: tomorrow-shift Yes/No buttons ---
+
+test('notifyPhone confirm: push carries Yes/No labels in the worker language', async () => {
+  await withVapidEnv(async () => {
+    const g = gw();
+    await savePushSubscription(g, '0501234567', makeSub('https://push.example/dev1'));
+    let data = '';
+    const channel = await notifyPhone(g, makeWorker({ lang: 'ru' }), 'Завтра смена', { url: '/app/checkin?from=tomorrow', confirm: 'tpl_1_20261216_0800' }, {
+      send: async (_sub, d) => { data = d; return { statusCode: 201 }; },
+    });
+    assert.equal(channel, 'push');
+    const p = JSON.parse(data);
+    assert.equal(p.confirm.instanceId, 'tpl_1_20261216_0800');
+    assert.equal(p.confirm.yes, '✅ Приду');
+    assert.equal(p.confirm.no, '❌ Не смогу');
+    assert.match(p.confirm.doneYes, /подтвердили/);
+  });
+});
+
+test('notifyPhone without confirm: push has no buttons', async () => {
+  await withVapidEnv(async () => {
+    const g = gw();
+    await savePushSubscription(g, '0501234567', makeSub('https://push.example/dev1'));
+    let data = '';
+    await notifyPhone(g, makeWorker({}), 'hi', { url: '/app' }, { send: async (_sub, d) => { data = d; return { statusCode: 201 }; } });
+    assert.equal(JSON.parse(data).confirm, undefined);
+  });
+});
+
+test('notifyPhone confirm: Telegram gets cf_yes/cf_no buttons', async () => {
+  const logs: string[] = [];
+  const orig = console.log;
+  console.log = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  try {
+    const channel = await notifyPhone(gw(), makeWorker({ phone: '0507777777', telegramChatId: '555', lang: 'he' }), 'מחר משמרת', { confirm: 'tpl_1_20261216_0800' });
+    assert.equal(channel, 'telegram');
+  } finally { console.log = orig; }
+  const sent = logs.find((l) => l.includes('send+buttons')) ?? '';
+  assert.match(sent, /cf_yes:tpl_1_20261216_0800/);
+  assert.match(sent, /cf_no:tpl_1_20261216_0800/);
+  assert.match(sent, /אגיע/);
+});

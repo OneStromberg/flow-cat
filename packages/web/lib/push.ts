@@ -7,13 +7,30 @@ import {
   type PushSub,
   type Worker,
 } from '@scourage/worklog-core';
-import { sendTelegramWithLink } from './telegram';
-import { resolveLang, type Lang } from './i18n/strings';
+import { sendTelegramWithLink, sendWithMarkup, appUrl } from './telegram';
+import { resolveLang, t, type Lang } from './i18n/strings';
 
 export interface PushPayload {
   title: string;
   body: string;
   url?: string;
+  /** Yes/No buttons on the notification (tomorrow-shift reminder). The service worker posts the answer. */
+  confirm?: { instanceId: string; yes: string; no: string; doneYes: string; doneNo: string };
+}
+
+/** Telegram button data is capped at 64 bytes. */
+const fitsCallback = (instanceId: string) => Buffer.byteLength(`cf_yes:${instanceId}`) <= 64;
+
+/** Telegram message to a worker: Yes/No buttons when it asks to confirm a shift, else the "open FlowCat" link. */
+async function telegramTo(chatId: string, message: string, lang: Lang, opts?: { url?: string; confirm?: string }): Promise<void> {
+  if (!opts?.confirm || !fitsCallback(opts.confirm)) return sendTelegramWithLink(chatId, message, opts?.url);
+  const rows: unknown[][] = [[
+    { text: t('checkin.yesComing', lang), callback_data: `cf_yes:${opts.confirm}` },
+    { text: t('checkin.noComing', lang), callback_data: `cf_no:${opts.confirm}` },
+  ]];
+  const url = opts.url ? appUrl(opts.url) : '';
+  if (url) rows.push([{ text: '📱 Открыть FlowCat', url }]);
+  await sendWithMarkup(chatId, message, { inline_keyboard: rows });
 }
 
 interface VapidDetails {
@@ -159,10 +176,11 @@ export async function notifyPhone(
   worker: Worker,
   message: string,
   /** urgent: also send to Telegram even when push was accepted — an accepted push may land on an old phone. */
-  opts?: { url?: string; title?: string; urgent?: boolean },
+  opts?: { url?: string; title?: string; urgent?: boolean; /** shift instance id: add Yes/No "coming?" buttons */ confirm?: string },
   deps?: Parameters<typeof sendPushToPhone>[3],
 ): Promise<'push' | 'telegram' | 'push+telegram' | 'none'> {
   try {
+    const lang = resolveLang(worker.lang);
     const hasPush = await hasPushSubscription(gw, worker.phone);
     const channel = chooseChannel({
       hasPush,
@@ -177,21 +195,26 @@ export async function notifyPhone(
           title: opts?.title ?? 'FlowCat',
           body: message,
           url: opts?.url,
+          ...(opts?.confirm ? { confirm: {
+            instanceId: opts.confirm,
+            yes: t('checkin.yesComing', lang), no: t('checkin.noComing', lang),
+            doneYes: t('checkin.confirmedYes', lang), doneNo: t('checkin.confirmedNo', lang),
+          } } : {}),
         },
         deps,
       );
       const telegramChatId = (worker.telegramChatId ?? '').trim();
       if (sent === 0 && telegramChatId) {
-        await sendTelegramWithLink(telegramChatId, message, opts?.url);
+        await telegramTo(telegramChatId, message, lang, opts);
         return 'telegram';
       }
       if (opts?.urgent && telegramChatId) {
-        await sendTelegramWithLink(telegramChatId, message, opts?.url);
+        await telegramTo(telegramChatId, message, lang, opts);
         return 'push+telegram';
       }
       return 'push';
     } else if (channel === 'telegram') {
-      await sendTelegramWithLink((worker.telegramChatId ?? '').trim(), message, opts?.url);
+      await telegramTo((worker.telegramChatId ?? '').trim(), message, lang, opts);
     }
     return channel;
   } catch (err) {

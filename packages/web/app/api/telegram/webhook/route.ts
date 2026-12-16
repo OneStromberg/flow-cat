@@ -4,7 +4,8 @@ import { getSigningKey } from '../../../../lib/session';
 import { verifyLinkToken } from '../../../../lib/telegram-link';
 import { sendTelegram, answerCallbackQuery, finishCard } from '../../../../lib/telegram';
 import { notifyRecipients, notifyPhone } from '../../../../lib/push';
-import { tf, resolveLang } from '../../../../lib/i18n/strings';
+import { t, tf, resolveLang } from '../../../../lib/i18n/strings';
+import { confirmShift } from '../../../../lib/shift-confirm';
 import { isManagerTap } from '../../../../lib/manager-tap';
 import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite, loadReadiness, inviteToApp } from '@scourage/worklog-core';
 import { decideAction } from '../../../../lib/agent/actions';
@@ -102,7 +103,7 @@ export async function POST(req: Request) {
               for (const p of people.filter((x) => x.status === 'app')) {
                 const w = ws.find((x) => x.phone === p.phone);
                 const time = `${p.shift.start}–${p.shift.end}`;
-                const via = w ? await notifyPhone(gw, w, tf('alert.confirmTomorrow', resolveLang(w.lang), { location: p.shift.location, time }), { url: '/app/checkin?from=tomorrow', urgent: true }) : 'none';
+                const via = w ? await notifyPhone(gw, w, tf('alert.confirmTomorrow', resolveLang(w.lang), { location: p.shift.location, time }), { url: '/app/checkin?from=tomorrow', urgent: true, confirm: p.shift.instanceId }) : 'none';
                 if (via !== 'none') sent++;
                 else unreachable.push(`• ${p.name} (${toE164(p.phone)})`);
               }
@@ -110,6 +111,18 @@ export async function POST(req: Request) {
               if (unreachable.length) await tellManagers(gw, `📞 Не удалось напомнить (нет уведомлений) — позвоните:\n${unreachable.join('\n')}`);
               await answerCallbackQuery(cq.id, `🔔 Напомнили: ${sent}${unreachable.length ? ` · позвонить: ${unreachable.length}` : ''}`);
             }
+          }
+        } else if (data.startsWith('cf_yes:') || data.startsWith('cf_no:')) {
+          // Worker's own "coming tomorrow?" buttons under the reminder.
+          const answer = data.startsWith('cf_yes:') ? 'yes' : 'no';
+          const lang = resolveLang(worker?.lang);
+          const r = worker?.active ? await confirmShift(gw, worker, data.slice(data.indexOf(':') + 1), answer) : 'not_found';
+          if (r === 'ok') {
+            const said = t(answer === 'yes' ? 'checkin.confirmedYes' : 'checkin.confirmedNo', lang);
+            await answerCallbackQuery(cq.id, said);
+            if (cq.message?.message_id) await finishCard(String(cq.message.chat.id), cq.message.message_id, `${cq.message.text ?? ''}\n\n${said}`);
+          } else {
+            await answerCallbackQuery(cq.id, t('checkin.confirmGone', lang), true);
           }
         } else if (data.startsWith('agent_ok:') || data.startsWith('agent_no:')) {
           // Hermes proposal card: runs only on a manager's tap.
