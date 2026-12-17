@@ -8,6 +8,7 @@ import { TomorrowCard } from './tomorrow-card';
 import { DebugGeoPanel } from './debug-geo-panel';
 import { t, tf, fmtHours, DEFAULT_LANG, type Lang } from '../../../lib/i18n/strings';
 import { compressImage } from '../../../lib/image-compress';
+import { minusMinutes } from '../../../lib/format-time';
 import { swrFetcher } from '../../../lib/swr-fetcher';
 import { useHydrated } from '../../../lib/swr-session-cache';
 
@@ -222,11 +223,32 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
     }
   }
 
-  const callButton = data?.managerPhone ? (
-    <a href={`tel:${data.managerPhone}`} className="block w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-center text-base font-medium text-gray-900">
-      📞 {t('checkin.callManager', lang)}
-    </a>
-  ) : null;
+  // Who the buttons name and dial: the contact of the place the problem is about (its name and phone are
+  // set per place in Admin → Places). Without one they keep the generic wording and the company manager number.
+  function contactOf(instanceId?: string | null): { name: string; phone: string } {
+    const item = items.find((it) => it.instance.id === instanceId);
+    if (item) return { name: item.contactName, phone: item.contactPhone };
+    const stale = (data?.stale ?? []).find((st) => st.instanceId === instanceId);
+    return { name: stale?.contactName ?? '', phone: stale?.contactPhone ?? '' };
+  }
+  const tellLabel = (instanceId?: string | null) => {
+    const { name } = contactOf(instanceId);
+    return name ? tf('checkin.tellNamed', lang, { name }) : t('checkin.tellManager', lang);
+  };
+  const callButton = (instanceId?: string | null) => {
+    const c = contactOf(instanceId);
+    const tel = (c.phone || data?.managerPhone || '').replace(/[^\d+]/g, '');
+    if (!tel) return null;
+    // The label only names the contact when their own number is the one dialled.
+    const label = c.phone && c.name ? tf('checkin.callNamed', lang, { name: c.name }) : t('checkin.callManager', lang);
+    return (
+      <a href={`tel:${tel}`} className="block w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-center text-base font-medium text-gray-900">
+        📞 {label}
+      </a>
+    );
+  };
+  // The shift a general help button is about: where the last problem happened, else the open shift, else the first card.
+  const focusInstanceId = outside?.instanceId ?? lastInstanceId ?? items.find(({ attendance }) => attendance?.status === 'open')?.instance.id ?? items[0]?.instance.id ?? null;
 
   async function report(instanceId: string, problem: string) {
     setReported((r) => ({ ...r, [instanceId]: 'sending' }));
@@ -245,11 +267,11 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
       ) : (
         <button type="button" onClick={() => report(instanceId, problem)} disabled={reported[instanceId] === 'sending'}
           className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
-          {reported[instanceId] === 'sending' ? t('checkin.saving', lang) : t('checkin.tellManager', lang)}
+          {reported[instanceId] === 'sending' ? t('checkin.saving', lang) : tellLabel(instanceId)}
         </button>
       )}
       {reported[instanceId] === 'failed' && <p className="text-sm text-red-700">{t('checkin.network', lang)}</p>}
-      {callButton}
+      {callButton(instanceId)}
     </>
   );
 
@@ -261,11 +283,11 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
       ) : (
         <button type="button" onClick={tellManager} disabled={helpState === 'sending'}
           className="w-full rounded-lg bg-gray-900 px-4 py-3 text-base font-medium text-white disabled:opacity-50">
-          {helpState === 'sending' ? t('checkin.saving', lang) : t('checkin.tellManager', lang)}
+          {helpState === 'sending' ? t('checkin.saving', lang) : tellLabel(focusInstanceId)}
         </button>
       )}
       {helpState === 'failed' && <p className="text-sm text-red-700">{t('checkin.network', lang)}</p>}
-      {callButton}
+      {callButton(focusInstanceId)}
     </>
   );
 
@@ -388,7 +410,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
                     {busy ? t('checkin.saving', lang) : t('checkin.retry', lang)}
                   </button>
                 )}
-                {outside.kind === 'offline' ? callButton : helpButtons}
+                {outside.kind === 'offline' ? callButton(outside.instanceId) : helpButtons}
               </div>
             )}
 
@@ -400,7 +422,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
             <input ref={fileRef} type="file" accept="image/*" capture="user" className="hidden" />
 
             <ul className="space-y-3">
-              {items.map(({ instance, attendance, role, instructions, address, contact, wazeUrl: navUrl, mapsUrl, startAt, endAt, graceMins, selfieStart, selfieEnd }, index) => {
+              {items.map(({ instance, attendance, role, instructions, address, contactName, contactPhone, arriveEarlyMins, wazeUrl: navUrl, mapsUrl, startAt, endAt, graceMins, selfieStart, selfieEnd }, index) => {
                 const isOpen = attendance?.status === 'open';
                 const isClosed = attendance?.status === 'closed' || attendance?.status === 'corrected';
                 const isCancelled = instance.status === 'cancelled' && !attendance;
@@ -423,6 +445,9 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
                       </div>
                     </div>
                     {role && <div className="mt-1 font-medium text-gray-800">{role}</div>}
+                    {arriveEarlyMins > 0 && !attendance && !isCancelled && !isMissed && (
+                      <div className="mt-1 font-medium text-sky-800">⏰ {tf('checkin.arriveEarly', lang, { mins: arriveEarlyMins, time: minusMinutes(instance.start, arriveEarlyMins) })}</div>
+                    )}
                     {((!attendance && selfieStart) || (isOpen && selfieEnd)) && (
                       <div className="mt-1 text-gray-600">📷 {t(isOpen ? 'checkin.selfieEndHint' : 'checkin.selfieStartHint', lang)}</div>
                     )}
@@ -445,13 +470,18 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
                         {formatTime(attendance.checkInAt, data.tz)}–{formatTime(attendance.checkOutAt, data.tz)}{attendance.hours ? ` · ${fmtHours(attendance.hours, lang)}` : ''}
                       </div>
                     )}
-                    {(instructions || address || contact) && (
+                    {(instructions || address || contactName || contactPhone) && (
                       <details className="mt-3 text-gray-700">
                         <summary className="cursor-pointer font-medium">{t('checkin.details', lang)}</summary>
                         <div className="mt-2 space-y-2">
                           {instructions && <div className="whitespace-pre-wrap"><span className="font-medium">{t('checkin.instructions', lang)}: </span>{instructions}</div>}
                           {address && <div><span className="font-medium">{t('checkin.address', lang)}: </span>{address}</div>}
-                          {contact && <div><span className="font-medium">{t('checkin.contact', lang)}: </span>{contact}</div>}
+                          {(contactName || contactPhone) && (
+                            <div>
+                              <span className="font-medium">{t('checkin.contact', lang)}: </span>{contactName}{contactName && contactPhone ? ' · ' : ''}
+                              {contactPhone && <a href={`tel:${contactPhone.replace(/[^\d+]/g, '')}`} className="text-blue-700 underline" dir="ltr">{contactPhone}</a>}
+                            </div>
+                          )}
                           <div className="flex gap-4">
                             {navUrl && <a href={navUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">{t('checkin.waze', lang)}</a>}
                             {mapsUrl && <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">{t('checkin.maps', lang)}</a>}
