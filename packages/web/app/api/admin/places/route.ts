@@ -1,8 +1,25 @@
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { requireManagerOrAdmin } from '../../../../lib/session';
-import { addPlace, updatePlace, cascadeDeletePlace, listPlaces, todayISO, type AddPlaceInput } from '@scourage/worklog-core';
+import { addPlace, updatePlace, renamePlace, cascadeDeletePlace, listPlaces, todayISO, type AddPlaceInput } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
+
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+/** Place fields from a request body. Contact name/phone are only passed on when the caller sent them. */
+function placeInput(b: Record<string, unknown>): AddPlaceInput {
+  const input: AddPlaceInput = {
+    name: str(b.name), lat: str(b.lat), lng: str(b.lng), placeId: str(b.placeId), address: str(b.address),
+    client: str(b.client), geofenceRadiusM: str(b.geofenceRadiusM), contact: str(b.contact), baseRate: str(b.baseRate), requiredAttributes: str(b.requiredAttributes), notes: str(b.notes),
+    graceMins: str(b.graceMins ?? b.grace_mins),
+  };
+  if ('contactName' in b || 'contactPhone' in b) {
+    input.contactName = str(b.contactName);
+    input.contactPhone = str(b.contactPhone);
+  }
+  if ('arriveEarlyMins' in b) input.arriveEarlyMins = str(b.arriveEarlyMins);
+  return input;
+}
 
 export async function POST(req: Request) {
   const admin = await requireManagerOrAdmin();
@@ -16,12 +33,7 @@ export async function POST(req: Request) {
     return Response.json({ error: 'bad json' }, { status: 400 });
   }
   const b = (body ?? {}) as Record<string, unknown>;
-  const str = (v: unknown) => (typeof v === 'string' ? v : '');
-  const input: AddPlaceInput = {
-    name: str(b.name), lat: str(b.lat), lng: str(b.lng), placeId: str(b.placeId), address: str(b.address),
-    client: str(b.client), geofenceRadiusM: str(b.geofenceRadiusM), contact: str(b.contact), baseRate: str(b.baseRate), requiredAttributes: str(b.requiredAttributes), notes: str(b.notes),
-    graceMins: str(b.graceMins ?? b.grace_mins),
-  };
+  const input = placeInput(b);
   if (!isAdmin) input.baseRate = '';
 
   try {
@@ -70,24 +82,34 @@ export async function PUT(req: Request) {
     return Response.json({ error: 'bad json' }, { status: 400 });
   }
   const b = (body ?? {}) as Record<string, unknown>;
-  const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const existingName = str(b.existingName);
   if (!existingName) return Response.json({ error: 'existingName required' }, { status: 400 });
 
-  const input: AddPlaceInput = {
-    name: str(b.name), lat: str(b.lat), lng: str(b.lng), placeId: str(b.placeId), address: str(b.address),
-    client: str(b.client), geofenceRadiusM: str(b.geofenceRadiusM), contact: str(b.contact), baseRate: str(b.baseRate), requiredAttributes: str(b.requiredAttributes), notes: str(b.notes),
-    graceMins: str(b.graceMins ?? b.grace_mins),
-  };
+  const input = placeInput(b);
   if (!isAdmin) {
     const existing = (await listPlaces(getGateway())).find((p) => p.name === existingName);
     input.baseRate = existing?.baseRate ?? '';
   }
 
   try {
+    // Check the new name first, save the fields (which validates them), and only then rename everywhere
+    // (shifts, schedules, work logs, workers' place lists) — so a refused name or a bad field changes nothing.
+    const newName = input.name.trim();
+    const renaming = newName !== '' && newName !== existingName;
+    if (renaming) {
+      if (newName.includes(',')) return Response.json({ error: 'name cannot contain a comma' }, { status: 409 });
+      const all = await listPlaces(getGateway());
+      if (!all.some((p) => p.name === existingName)) return Response.json({ error: 'Not found' }, { status: 404 });
+      if (all.some((p) => p.name !== existingName && p.name.toLowerCase() === newName.toLowerCase())) {
+        return Response.json({ error: 'A place with this name already exists' }, { status: 409 });
+      }
+    }
     const r = await updatePlace(getGateway(), existingName, input);
-    if (!r.ok) return Response.json({ error: r.error }, { status: 404 });
-    return Response.json({ ok: true });
+    if (!r.ok) return Response.json({ error: r.error }, { status: r.error === 'Not found' ? 404 : 400 });
+    if (!renaming) return Response.json({ ok: true, name: existingName });
+    const rn = await renamePlace(getGateway(), existingName, newName);
+    if (!rn.ok) return Response.json({ error: rn.error }, { status: 409 });
+    return Response.json({ ok: true, name: newName, renamed: rn.counts });
   } catch (err) {
     console.error('update place failed:', err);
     return Response.json({ error: 'save failed' }, { status: 503 });

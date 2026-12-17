@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace } from './places.ts';
+import { listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace, parseLegacyContact, formatContact } from './places.ts';
 import { listTemplates } from './shift-templates.ts';
 
 test('wazeUrl builds a navigate link', () => {
@@ -32,7 +32,7 @@ test('listPlaces parses rows including coordless legacy places', async () => {
   });
   const ps = await listPlaces(g);
   assert.equal(ps.length, 2);
-  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
+  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', contactName: '', contactPhone: '', arriveEarlyMins: '', baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
   assert.equal(ps[1].active, false);
   assert.equal(ps[1].lat, '');
 });
@@ -228,4 +228,89 @@ test('renamePlace refuses: unknown place, empty or taken name (any case)', async
   assert.equal((await renamePlace(g, 'Nope', 'X')).ok, false);
   assert.equal((await renamePlace(g, 'Azrieli', ' ')).ok, false);
   assert.equal((await renamePlace(g, 'Azrieli', 'ayalon')).ok, false);
+});
+
+const emptyInput = { name: 'Site', lat: '32', lng: '34', placeId: '', address: '', client: '', geofenceRadiusM: '', contact: '', baseRate: '', requiredAttributes: '', notes: '', graceMins: '' };
+
+test('parseLegacyContact: pulls a phone number out of the old free-text contact', () => {
+  assert.deepEqual(parseLegacyContact('משה, 050-0000101'), { name: 'משה', phone: '050-0000101' });
+  assert.deepEqual(parseLegacyContact('Dana 050 000 0102'), { name: 'Dana', phone: '050 000 0102' });
+  assert.deepEqual(parseLegacyContact('+972 50-123-4567'), { name: '', phone: '+972 50-123-4567' });
+  assert.deepEqual(parseLegacyContact('Front desk'), { name: 'Front desk', phone: '' });
+  assert.deepEqual(parseLegacyContact(''), { name: '', phone: '' });
+});
+
+test('formatContact joins name and phone, skipping blanks', () => {
+  assert.equal(formatContact('Dana', '050-1'), 'Dana, 050-1');
+  assert.equal(formatContact('Dana', ''), 'Dana');
+  assert.equal(formatContact('', '050-1'), '050-1');
+  assert.equal(formatContact('', ''), '');
+});
+
+test('listPlaces: old single-field contact is split on read; the new columns win when filled', async () => {
+  const g = createMemoryGateway({
+    Places: [
+      ['place_name', 'active', 'contact', 'contact_name', 'contact_phone'],
+      ['Legacy', 'yes', 'משה, 050-0000101', '', ''],
+      ['Fresh', 'yes', 'old text', 'Dana', '052-1112233'],
+      ['None', 'yes', '', '', ''],
+    ],
+  });
+  const [legacy, fresh, none] = await listPlaces(g);
+  assert.deepEqual([legacy.contactName, legacy.contactPhone, legacy.contact], ['משה', '050-0000101', 'משה, 050-0000101']);
+  assert.deepEqual([fresh.contactName, fresh.contactPhone, fresh.contact], ['Dana', '052-1112233', 'Dana, 052-1112233']);
+  assert.deepEqual([none.contactName, none.contactPhone, none.contact], ['', '', '']);
+});
+
+test('addPlace stores contact name, phone and arrive-early; keeps `contact` as a readable mirror', async () => {
+  const g = createMemoryGateway({ Places: [['place_name', 'active']] });
+  const r = await addPlace(g, { ...emptyInput, contactName: ' Dana ', contactPhone: '050-123-4567', arriveEarlyMins: '15' });
+  assert.deepEqual(r, { ok: true });
+  const [h, row] = g.dump().Places;
+  const get = (c: string) => row[h.indexOf(c)];
+  assert.equal(get('contact_name'), 'Dana');
+  assert.equal(get('contact_phone'), '050-123-4567');
+  assert.equal(get('contact'), 'Dana, 050-123-4567');
+  assert.equal(get('arrive_early_mins'), '15');
+  const [p] = await listPlaces(g);
+  assert.equal(p.arriveEarlyMins, '15');
+});
+
+test('addPlace rejects a bad contact phone and a bad arrive-early value', async () => {
+  const g = createMemoryGateway({ Places: [['place_name', 'active']] });
+  const r = await addPlace(g, { ...emptyInput, contactPhone: 'call me', arriveEarlyMins: '-5' });
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.equal(r.errors.contactPhone, 'Enter a valid phone number');
+    assert.equal(r.errors.arriveEarlyMins, 'Must be a whole number of minutes (0–240)');
+  }
+  assert.equal((await addPlace(g, { ...emptyInput, arriveEarlyMins: '241' })).ok, false);
+  assert.equal((await addPlace(g, { ...emptyInput, arriveEarlyMins: '1.5' })).ok, false);
+  assert.equal((await addPlace(g, { ...emptyInput, arriveEarlyMins: '0', contactPhone: '+972 50 123 4567' })).ok, true);
+});
+
+test('addPlace: a caller that still sends only the old `contact` text gets it split into name and phone', async () => {
+  const g = createMemoryGateway({ Places: [['place_name', 'active']] });
+  await addPlace(g, { ...emptyInput, contact: 'Dana, 050-123-4567' });
+  const [p] = await listPlaces(g);
+  assert.deepEqual([p.contactName, p.contactPhone], ['Dana', '050-123-4567']);
+});
+
+test('updatePlace on a sheet without the new columns adds them and saves the values', async () => {
+  const g = createMemoryGateway({
+    Places: [['place_name', 'active', 'lat', 'lng', 'contact'], ['Site', 'yes', '32', '34', 'Old, 050-111-2222']],
+  });
+  const r = await updatePlace(g, 'Site', { ...emptyInput, contactName: 'Dana', contactPhone: '052-333-4444', arriveEarlyMins: '20' });
+  assert.deepEqual(r, { ok: true });
+  const [p] = await listPlaces(g);
+  assert.deepEqual([p.contactName, p.contactPhone, p.arriveEarlyMins, p.contact], ['Dana', '052-333-4444', '20', 'Dana, 052-333-4444']);
+});
+
+test('updatePlace clears the contact when both fields are emptied (the old text does not come back)', async () => {
+  const g = createMemoryGateway({
+    Places: [['place_name', 'active', 'lat', 'lng', 'contact'], ['Site', 'yes', '32', '34', 'Old, 050-111-2222']],
+  });
+  await updatePlace(g, 'Site', { ...emptyInput, contactName: '', contactPhone: '' });
+  const [p] = await listPlaces(g);
+  assert.deepEqual([p.contactName, p.contactPhone, p.contact], ['', '', '']);
 });
