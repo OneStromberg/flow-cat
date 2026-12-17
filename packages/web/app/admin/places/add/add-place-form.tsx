@@ -2,12 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { EMPTY_EXTRA, FieldError, INPUT_CLASS, PlaceExtraFields, type PlaceExtra } from '../place-fields';
 
 const KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
-
-type Mode = 'search' | 'pin';
-type Selected = { name: string; lat: string; lng: string; placeId: string; address: string };
-type Extra = { client: string; contact: string; baseRate: string; geofenceRadiusM: string; requiredAttributes: string; notes: string; graceMins: string };
 
 declare global {
   interface Window { google?: any }
@@ -39,231 +36,172 @@ function loadMaps(key: string): Promise<void> {
   });
 }
 
-function ExtraFields({ extra, setExtra, isAdmin }: { extra: Extra; setExtra: (e: Extra) => void; isAdmin: boolean }) {
-  return (
-    <div className="space-y-3">
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Client</label>
-        <input
-          type="text"
-          value={extra.client}
-          onChange={(e) => setExtra({ ...extra, client: e.target.value })}
-          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-          placeholder="Client name"
-        />
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Contact</label>
-        <input
-          type="text"
-          value={extra.contact}
-          onChange={(e) => setExtra({ ...extra, contact: e.target.value })}
-          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-          placeholder="Contact info"
-        />
-      </div>
-      {isAdmin && (
-        <div>
-          <label className="block text-sm font-medium text-gray-700">Billing rate</label>
-          <input
-            type="text"
-            value={extra.baseRate}
-            onChange={(e) => setExtra({ ...extra, baseRate: e.target.value })}
-            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-            placeholder="Billing rate"
-          />
-        </div>
-      )}
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Geofence radius (m)</label>
-        <input
-          type="text"
-          value={extra.geofenceRadiusM}
-          onChange={(e) => setExtra({ ...extra, geofenceRadiusM: e.target.value })}
-          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-          placeholder="100"
-        />
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Grace minutes (missed-checkin alert)</label>
-        <input
-          type="number"
-          value={extra.graceMins}
-          onChange={(e) => setExtra({ ...extra, graceMins: e.target.value })}
-          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-          placeholder="Default: 10"
-          min="0"
-        />
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-gray-700">Required attributes</label>
-        <input
-          type="text"
-          value={extra.requiredAttributes}
-          onChange={(e) => setExtra({ ...extra, requiredAttributes: e.target.value })}
-          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-          placeholder="Comma-separated attributes"
-        />
-      </div>
-    </div>
-  );
-}
+const ISRAEL_CENTER = { lat: 31.5, lng: 34.8 };
 
+/**
+ * One form for adding a place: search an address, or click the map / drag the pin, or type the
+ * coordinates — all of them fill the same name, address and coordinates, which stay editable.
+ */
 export function AddPlaceForm({ isAdmin }: { isAdmin: boolean }) {
   const router = useRouter();
-  const [mode, setMode] = useState<Mode>('search');
-  const boxRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
   const markerRef = useRef<any>(null);
   const mapInstanceRef = useRef<any>(null);
+  const nameTouched = useRef(false);
   const [mapsReady, setMapsReady] = useState(false);
-  const [sel, setSel] = useState<Selected | null>(null);
-  const [pinName, setPinName] = useState('');
-  const [pinLat, setPinLat] = useState('');
-  const [pinLng, setPinLng] = useState('');
-  const [extra, setExtra] = useState<Extra>({ client: '', contact: '', baseRate: '', geofenceRadiusM: '100', requiredAttributes: '', notes: '', graceMins: '' });
+  const [mapsError, setMapsError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [address, setAddress] = useState('');
+  const [placeId, setPlaceId] = useState('');
+  const [lat, setLat] = useState('');
+  const [lng, setLng] = useState('');
+  const [extra, setExtra] = useState<PlaceExtra>(EMPTY_EXTRA);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const coordsRef = useRef({ lat: '', lng: '' });
+  coordsRef.current = { lat, lng };
 
-  // Load Maps API once on mount (for both modes)
+  // Moves the pin (and optionally the map) to a coordinate; does nothing before the map exists.
+  function movePin(la: number, ln: number, zoom?: number) {
+    const marker = markerRef.current;
+    const map = mapInstanceRef.current;
+    if (!marker || !map) return;
+    marker.setPosition({ lat: la, lng: ln });
+    marker.setVisible(true);
+    map.panTo({ lat: la, lng: ln });
+    if (zoom) map.setZoom(zoom);
+  }
+
+  // A pin placed by hand no longer belongs to the searched Google place.
+  function setCoordsByHand(la: number, ln: number) {
+    setLat(String(la));
+    setLng(String(ln));
+    setPlaceId('');
+  }
+
   useEffect(() => {
-    if (!KEY) { setErr('Maps key not configured (NEXT_PUBLIC_GOOGLE_MAPS_API_KEY).'); return; }
+    if (!KEY) return;
     loadMaps(KEY)
       .then(() => setMapsReady(true))
       .catch((e: any) => {
         console.error('Maps init failed:', e);
-        setErr('Could not load Google Maps: ' + (e?.message ?? String(e)));
+        setMapsError('Could not load Google Maps: ' + (e?.message ?? String(e)));
       });
   }, []);
 
-  // Search mode: mount PlaceAutocompleteElement
+  // Address search box.
   useEffect(() => {
-    if (mode !== 'search' || !mapsReady || !boxRef.current) return;
+    if (!mapsReady || !searchRef.current) return;
     let cancelled = false;
     (async () => {
-      if (cancelled || !boxRef.current) return;
       const { PlaceAutocompleteElement } = await window.google.maps.importLibrary('places');
+      if (cancelled || !searchRef.current) return;
       const el = new PlaceAutocompleteElement();
       el.style.width = '100%';
-      boxRef.current.innerHTML = '';
-      boxRef.current.appendChild(el);
+      searchRef.current.innerHTML = '';
+      searchRef.current.appendChild(el);
       el.addEventListener('gmp-select', async (e: any) => {
         const place = e.placePrediction.toPlace();
         await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'id'] });
-        setSel({
-          name: place.displayName ?? '',
-          address: place.formattedAddress ?? '',
-          lat: place.location ? String(place.location.lat()) : '',
-          lng: place.location ? String(place.location.lng()) : '',
-          placeId: place.id ?? '',
-        });
+        if (!nameTouched.current) setName(place.displayName ?? '');
+        setAddress(place.formattedAddress ?? '');
+        setPlaceId(place.id ?? '');
+        if (place.location) {
+          const la = place.location.lat();
+          const ln = place.location.lng();
+          setLat(String(la));
+          setLng(String(ln));
+          movePin(la, ln, 17);
+        }
       });
     })();
     return () => { cancelled = true; };
-  }, [mode, mapsReady]);
+  }, [mapsReady]);
 
-  // Pin mode: mount Google Map
+  // Map with a draggable pin.
   useEffect(() => {
-    if (mode !== 'pin' || !mapsReady || !mapRef.current) return;
+    if (!mapsReady || !mapRef.current) return;
     let cancelled = false;
     (async () => {
-      if (cancelled || !mapRef.current) return;
       try {
         const { Map } = await window.google.maps.importLibrary('maps');
+        if (cancelled || !mapRef.current) return;
 
-        // Try geolocation for initial center
-        let center = { lat: 31.5, lng: 34.8 };
+        let center = ISRAEL_CENTER;
         if (navigator.geolocation) {
           await new Promise<void>((res) => {
             navigator.geolocation.getCurrentPosition(
               (pos) => { center = { lat: pos.coords.latitude, lng: pos.coords.longitude }; res(); },
               () => res(),
-              { timeout: 2000 }
+              { timeout: 2000 },
             );
           });
         }
+        if (cancelled || !mapRef.current) return;
 
         const map = new Map(mapRef.current, { center, zoom: 7, disableDefaultUI: false });
         mapInstanceRef.current = map;
-
-        // Create a plain draggable marker (no mapId needed)
         const marker = new window.google.maps.Marker({ map, draggable: true, visible: false });
         markerRef.current = marker;
 
-        function updateCoords(lat: number, lng: number) {
-          const latStr = String(lat);
-          const lngStr = String(lng);
-          setPinLat(latStr);
-          setPinLng(lngStr);
-          marker.setPosition({ lat, lng });
+        // Coordinates typed or searched before the map finished loading still get their pin.
+        const la0 = parseFloat(coordsRef.current.lat);
+        const ln0 = parseFloat(coordsRef.current.lng);
+        if (!Number.isNaN(la0) && !Number.isNaN(ln0)) {
+          marker.setPosition({ lat: la0, lng: ln0 });
           marker.setVisible(true);
+          map.setCenter({ lat: la0, lng: ln0 });
+          map.setZoom(15);
         }
 
         map.addListener('click', (e: any) => {
-          const lat = e.latLng.lat();
-          const lng = e.latLng.lng();
-          updateCoords(lat, lng);
+          const la = e.latLng.lat();
+          const ln = e.latLng.lng();
+          marker.setPosition({ lat: la, lng: ln });
+          marker.setVisible(true);
+          setCoordsByHand(la, ln);
         });
-
-        marker.addListener('dragend', (e: any) => {
-          const lat = e.latLng.lat();
-          const lng = e.latLng.lng();
-          setPinLat(String(lat));
-          setPinLng(String(lng));
-        });
-      } catch (e: any) {
+        marker.addListener('dragend', (e: any) => setCoordsByHand(e.latLng.lat(), e.latLng.lng()));
+      } catch (e) {
         console.error('Map init failed:', e);
       }
     })();
-
     return () => {
       cancelled = true;
       if (markerRef.current) { markerRef.current.setMap(null); markerRef.current = null; }
       mapInstanceRef.current = null;
     };
-  }, [mode, mapsReady]);
+  }, [mapsReady]);
 
-  // Sync lat/lng inputs → marker position
-  function handleLatChange(val: string) {
-    setPinLat(val);
-    const lat = parseFloat(val);
-    const lng = parseFloat(pinLng);
-    if (!isNaN(lat) && !isNaN(lng) && markerRef.current && mapInstanceRef.current) {
-      markerRef.current.setPosition({ lat, lng });
-      markerRef.current.setVisible(true);
-      mapInstanceRef.current.panTo({ lat, lng });
-    }
-  }
-
-  function handleLngChange(val: string) {
-    setPinLng(val);
-    const lat = parseFloat(pinLat);
-    const lng = parseFloat(val);
-    if (!isNaN(lat) && !isNaN(lng) && markerRef.current && mapInstanceRef.current) {
-      markerRef.current.setPosition({ lat, lng });
-      markerRef.current.setVisible(true);
-      mapInstanceRef.current.panTo({ lat, lng });
-    }
+  function onCoordInput(nextLat: string, nextLng: string) {
+    setLat(nextLat);
+    setLng(nextLng);
+    setPlaceId('');
+    const la = parseFloat(nextLat);
+    const ln = parseFloat(nextLng);
+    if (!Number.isNaN(la) && !Number.isNaN(ln)) movePin(la, ln);
   }
 
   async function save() {
-    const payload = mode === 'pin'
-      ? { name: pinName, lat: pinLat, lng: pinLng, placeId: '', address: '', ...extra }
-      : { ...sel!, ...extra };
     setBusy(true);
     setErr(null);
+    setErrors({});
     try {
+      const { baseRate, ...rest } = extra;
       const res = await fetch('/api/admin/places', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ name: name.trim(), lat, lng, placeId, address, ...rest, ...(isAdmin ? { baseRate } : {}) }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
         router.replace('/admin/places');
         router.refresh();
       } else if (res.status === 400 && data.errors) {
-        setErr(Object.values(data.errors)[0] as string);
+        setErrors(data.errors as Record<string, string>);
+        setErr('Please fix the highlighted fields.');
         setBusy(false);
       } else {
         setErr('Could not save. Please try again.');
@@ -275,125 +213,60 @@ export function AddPlaceForm({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
-  const pinReady = Boolean(pinName && pinLat && pinLng);
-  const saveDisabled = mode === 'search' ? (!sel || busy) : (!pinReady || busy);
+  const saveDisabled = busy || !name.trim() || !lat.trim() || !lng.trim();
 
   return (
     <div className="mt-6 space-y-4">
-      {/* Mode toggle */}
-      <div className="flex rounded-lg border border-gray-300 overflow-hidden text-sm font-medium">
-        <button
-          type="button"
-          onClick={() => { setMode('search'); setErr(null); }}
-          className={`flex-1 px-4 py-2 ${mode === 'search' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700'}`}
-        >
-          Search address
-        </button>
-        <button
-          type="button"
-          onClick={() => { setMode('pin'); setErr(null); }}
-          className={`flex-1 px-4 py-2 ${mode === 'pin' ? 'bg-gray-900 text-white' : 'bg-white text-gray-700'}`}
-        >
-          Drop a pin
-        </button>
-      </div>
-
-      {/* Search mode */}
-      {mode === 'search' && (
-        <>
+      {KEY ? (
+        <div>
           <label className="block text-sm font-medium text-gray-700">Search address or place</label>
-          {!KEY && <p className="text-sm text-red-600">Maps key not configured (NEXT_PUBLIC_GOOGLE_MAPS_API_KEY).</p>}
-          <div ref={boxRef} />
-          {sel && (
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
-              <div className="font-medium">{sel.name}</div>
-              <div className="text-gray-600">{sel.address}</div>
-              <div className="text-gray-400">{sel.lat}, {sel.lng}</div>
-            </div>
-          )}
-          {sel && (
-            <div className="space-y-3">
-              <ExtraFields extra={extra} setExtra={setExtra} isAdmin={isAdmin} />
-              <div>
-                <label className="block text-sm font-medium text-gray-700">Notes</label>
-                <input
-                  type="text"
-                  value={extra.notes}
-                  onChange={(e) => setExtra({ ...extra, notes: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-                  placeholder="Additional notes"
-                />
-              </div>
-            </div>
-          )}
-        </>
+          <div ref={searchRef} className="mt-1" />
+          {mapsError && <p className="mt-1 text-sm text-red-600">{mapsError}</p>}
+        </div>
+      ) : (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Address search and the map need a Google Maps key (NEXT_PUBLIC_GOOGLE_MAPS_API_KEY). You can still type the place name and coordinates below.
+        </p>
       )}
 
-      {/* Pin mode */}
-      {mode === 'pin' && (
-        <div className="space-y-3">
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Place name</label>
-            <input
-              type="text"
-              value={pinName}
-              onChange={(e) => setPinName(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-              placeholder="Name this place"
-            />
-          </div>
-
-          {/* Map (only shown when Maps is ready) */}
-          {KEY && (
-            <div
-              ref={mapRef}
-              className="w-full rounded-lg border border-gray-300 overflow-hidden"
-              style={{ height: 300 }}
-            />
-          )}
-          {KEY && mapsReady && (
-            <p className="text-xs text-gray-500">Tap the map to place a pin, or enter coordinates below.</p>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Latitude</label>
-              <input
-                type="number"
-                value={pinLat}
-                onChange={(e) => handleLatChange(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-                placeholder="31.5"
-                step="any"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Longitude</label>
-              <input
-                type="number"
-                value={pinLng}
-                onChange={(e) => handleLngChange(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-                placeholder="34.8"
-                step="any"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Description</label>
-            <textarea
-              value={extra.notes}
-              onChange={(e) => setExtra({ ...extra, notes: e.target.value })}
-              rows={3}
-              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400"
-              placeholder="Describe this place…"
-            />
-          </div>
-
-          <ExtraFields extra={extra} setExtra={setExtra} isAdmin={isAdmin} />
+      {KEY && (
+        <div>
+          <div ref={mapRef} className="w-full overflow-hidden rounded-lg border border-gray-300" style={{ height: 300 }} />
+          {mapsReady && <p className="mt-1 text-xs text-gray-500">Tap the map or drag the pin to set the exact spot.</p>}
         </div>
       )}
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700">Place name *</label>
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => { nameTouched.current = true; setName(e.target.value); }}
+          className={INPUT_CLASS}
+          placeholder="Name this place"
+        />
+        <FieldError message={errors.name} />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700">Address</label>
+        <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className={INPUT_CLASS} placeholder="Address" />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-sm font-medium text-gray-700">Latitude *</label>
+          <input type="number" value={lat} onChange={(e) => onCoordInput(e.target.value, lng)} className={INPUT_CLASS} placeholder="31.5" step="any" />
+          <FieldError message={errors.lat} />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700">Longitude *</label>
+          <input type="number" value={lng} onChange={(e) => onCoordInput(lat, e.target.value)} className={INPUT_CLASS} placeholder="34.8" step="any" />
+          <FieldError message={errors.lng} />
+        </div>
+      </div>
+
+      <PlaceExtraFields extra={extra} setExtra={setExtra} isAdmin={isAdmin} errors={errors} />
 
       {err && <p className="text-sm text-red-600">{err}</p>}
       <button
