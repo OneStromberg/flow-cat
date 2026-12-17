@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { requireAdmin } from '../../../../lib/session';
-import { getGateway } from '../../../../lib/sheets';
+import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
+import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook } from '../../../../lib/report-xlsx';
 import {
   listAttendance,
   listWorkers,
@@ -16,9 +17,9 @@ import {
   attendanceExceptions,
   writeReportTab,
   filterAttendanceForReport,
-  reportByObject,
-  reportByPerson,
   reportSummary,
+  buildReportShifts,
+  listRestWindows,
   type WorkedItem,
   type ReportSheet,
 } from '@scourage/worklog-core';
@@ -32,9 +33,20 @@ const VALID_TYPES = [
   'exceptions',
   'report_by_object',
   'report_by_person',
+  'report_pivot',
   'report_summary',
 ] as const;
 type ReportType = (typeof VALID_TYPES)[number];
+
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+async function fileResponse(wb: ExcelJS.Workbook, filename: string): Promise<Response> {
+  const buf = await wb.xlsx.writeBuffer();
+  return new Response(buf, {
+    status: 200,
+    headers: { 'Content-Type': XLSX_TYPE, 'Content-Disposition': `attachment; filename="${filename}"` },
+  });
+}
 
 async function workbookResponse(sheets: ReportSheet[], from: string, to: string): Promise<Response> {
   const wb = new ExcelJS.Workbook();
@@ -105,17 +117,27 @@ export async function POST(req: Request) {
 
     const filteredAtt = filterAttendanceForReport(att, instLocById, { location: locations, employeePhone: employeePhones });
 
-    if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_summary') {
+    if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_pivot') {
+      // The three spreadsheets in the company layout: same effective hours (rounding, Shabbat/holiday split) in each.
+      const [places, restWindows] = await Promise.all([listPlaces(gw), listRestWindows(gw)]);
+      const shifts = buildReportShifts({
+        attendance: filteredAtt, instancesById: instById, places, workers, restWindows, range: { from, to }, tz: COMPANY_TZ,
+      });
+      const period = { from, to };
+      if (type === 'report_by_object') {
+        return fileResponse(siteReportWorkbook(shifts, period, locations), `report by-site ${from}..${to}.xlsx`);
+      }
+      if (type === 'report_by_person') {
+        const chosen = workers.filter((w) => employeePhones.includes(w.phone)).map((w) => ({ phone: w.phone, name: w.name }));
+        return fileResponse(workerReportWorkbook(shifts, period, chosen), `report by-worker ${from}..${to}.xlsx`);
+      }
+      return fileResponse(pivotReportWorkbook(shifts, period), `report pivot ${from}..${to}.xlsx`);
+    }
+
+    if (type === 'report_summary') {
       const places = await listPlaces(gw);
       const rateByLocation = new Map(places.map((p) => [p.name, p.baseRate]));
-
-      if (type === 'report_by_object') {
-        return workbookResponse(reportByObject(filteredAtt, instById, nameByPhone, { from, to }), from, to);
-      } else if (type === 'report_by_person') {
-        return workbookResponse(reportByPerson(filteredAtt, instById, nameByPhone, { from, to }), from, to);
-      } else {
-        return workbookResponse([reportSummary(filteredAtt, instById, rateByLocation, { from, to })], from, to);
-      }
+      return workbookResponse([reportSummary(filteredAtt, instById, rateByLocation, { from, to })], from, to);
     }
 
     let header: string[];
@@ -208,6 +230,12 @@ export async function POST(req: Request) {
           ];
         })
       );
+    }
+
+    // The simple table reports can be downloaded as a real spreadsheet (no CSV encoding problems).
+    if (b.format === 'xlsx') {
+      const title = `${type.replace(/_/g, ' ')} ${from}..${to}`;
+      return fileResponse(tableWorkbook(type.replace(/_/g, ' '), title, header, rows), `report ${type} ${from}..${to}.xlsx`);
     }
 
     const tab = `Report ${type} ${from}..${to}`.slice(0, 90);

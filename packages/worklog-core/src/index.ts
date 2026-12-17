@@ -9,6 +9,7 @@ export {
   resolveRounding, effectiveWorkedTimes, splitPremiumHours, NO_ROUNDING,
   type RoundingRule, type WorkedTimes, type HoursSplit,
 } from './data/effective-hours.ts';
+export { buildReportShifts, dayBlockHeight, monthDays, type ReportShift } from './data/hours-report.ts';
 export {
   listRestWindows, saveRestWindow, deleteRestWindow, effectiveRestWindows, expandRestWindows,
   parseWeeklyTime, parseLocalDateTime, DEFAULT_WEEKLY, WEEKLY_ID,
