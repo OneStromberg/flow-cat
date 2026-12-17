@@ -5,6 +5,7 @@ import type { Attendance } from './attendance.ts';
 import type { ShiftInstance } from './shift-instances.ts';
 import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
+import { EMPTY_BRIEFING } from './site-briefing.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
 
 const TZ = 'Asia/Jerusalem';
@@ -12,7 +13,7 @@ const at = (date: string, hhmm: string) => localWallClockToUTC(date, hhmm, TZ);
 
 const place = (name: string, extra: Partial<Place> = {}): Place => ({
   name, active: true, lat: '', lng: '', placeId: '', address: '', client: '', geofenceRadiusM: '100', contact: '', contactName: '',
-  contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', baseRate: '', requiredAttributes: [], notes: '', graceMins: '', ...extra,
+  contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', briefing: EMPTY_BRIEFING, baseRate: '', requiredAttributes: [], notes: '', graceMins: '', ...extra,
 });
 const worker = (phone: string, name: string, extra: Partial<Worker> = {}): Worker => ({ phone, name, greeting: '', places: [], active: true, teudatZeut: '', ...extra });
 const inst = (id: string, location: string, date: string, start: string, end: string): ShiftInstance =>

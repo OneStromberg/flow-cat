@@ -32,7 +32,7 @@ test('listPlaces parses rows including coordless legacy places', async () => {
   });
   const ps = await listPlaces(g);
   assert.equal(ps.length, 2);
-  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', contactName: '', contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
+  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', contactName: '', contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', briefing: { howToGetIn: '', qrPoints: '', patrol: '', other: '', videoUrl: '', photos: [] }, baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
   assert.equal(ps[1].active, false);
   assert.equal(ps[1].lat, '');
 });

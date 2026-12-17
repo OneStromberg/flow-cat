@@ -51,6 +51,26 @@ export async function storeCheckinPhoto(
   }
 }
 
+/** True when the photo bucket and its credentials are set up. */
+export function photoStorageConfigured(): boolean {
+  return Boolean(process.env.CHECKIN_PHOTOS_BUCKET && process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+}
+
+/** Saves an object into the photo bucket. false when storage is not configured or the write fails. */
+export async function storeObject(name: string, buffer: Buffer, contentType: string): Promise<boolean> {
+  const bucket = process.env.CHECKIN_PHOTOS_BUCKET;
+  if (!bucket) return false;
+  try {
+    const storage = client();
+    if (!storage) return false;
+    await storage.bucket(bucket).file(name).save(buffer, { contentType, resumable: false });
+    return true;
+  } catch (err) {
+    console.error('[gcs] storeObject failed:', err);
+    return false;
+  }
+}
+
 // ── Signed read URL (private bucket; time-limited). Best-effort → '' on failure.
 export async function signedReadUrl(objectName: string): Promise<string> {
   const bucket = process.env.CHECKIN_PHOTOS_BUCKET;

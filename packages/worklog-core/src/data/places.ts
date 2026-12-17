@@ -1,6 +1,7 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { deleteTemplate, listTemplates } from './shift-templates.ts';
 import { cancelFutureInstancesForTemplate } from './shift-instances.ts';
+import { parseBriefing, serializeBriefing, type SiteBriefing } from './site-briefing.ts';
 
 export async function loadActivePlaces(gateway: SheetsGateway): Promise<string[]> {
   const objs = rowsToObjects(await gateway.readTab('Places'));
@@ -32,6 +33,8 @@ export interface Place {
   /** Reports count a start/end within roundMaxMins of the schedule as on schedule (see effective-hours). */
   roundShiftTimes: boolean;
   roundMaxMins: string;
+  /** What a worker needs to know on site: text, photos, a video link. */
+  briefing: SiteBriefing;
   baseRate: string;
   requiredAttributes: string[];
   notes: string;
@@ -53,13 +56,15 @@ export interface AddPlaceInput {
   arriveEarlyMins?: string;
   roundShiftTimes?: boolean;
   roundMaxMins?: string;
+  /** undefined = leave the stored briefing as it is (on update). */
+  briefing?: SiteBriefing;
   baseRate: string;
   requiredAttributes: string;
   notes: string;
   graceMins: string;
 }
 
-const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins'];
+const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins', 'briefing_json'];
 
 // ── Contact (name + phone) ────────────────────────────────────────────────────
 
@@ -162,6 +167,7 @@ export async function listPlaces(gateway: SheetsGateway): Promise<Place[]> {
       arriveEarlyMins: (o.arrive_early_mins ?? '').trim(),
       roundShiftTimes: (o.round_shift_times ?? '').trim().toLowerCase() === 'yes',
       roundMaxMins: (o.round_max_mins ?? '').trim(),
+      briefing: parseBriefing(o.briefing_json),
       baseRate: (o.base_rate ?? '').trim(),
       requiredAttributes: (o.required_attributes ?? '').split(',').map((s) => s.trim()).filter(Boolean),
       notes: (o.notes ?? '').trim(),
@@ -216,11 +222,30 @@ export async function updatePlace(
     grace_mins: input.graceMins.trim(),
   });
   if (input.arriveEarlyMins !== undefined) record.arrive_early_mins = input.arriveEarlyMins.trim();
+  if (input.briefing !== undefined) record.briefing_json = serializeBriefing(input.briefing);
   if (input.roundShiftTimes !== undefined) {
     record.round_shift_times = input.roundShiftTimes ? 'yes' : '';
     record.round_max_mins = input.roundShiftTimes ? (input.roundMaxMins ?? '').trim() : (input.roundMaxMins ?? record.round_max_mins ?? '').trim();
   }
 
+  await gateway.updateRow('Places', i + 1, objectToRow(record, header));
+  return { ok: true };
+}
+
+/** Saves only the site briefing of a place (the admin briefing form). */
+export async function setPlaceBriefing(
+  gateway: SheetsGateway,
+  name: string,
+  briefing: SiteBriefing,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const rows = await gateway.readTab('Places');
+  if (rows.length === 0) return { ok: false, error: 'Not found' };
+  const nameIdx = rows[0].map((h) => h.trim()).indexOf('place_name');
+  const i = rows.findIndex((r, idx) => idx > 0 && (r[nameIdx] ?? '').trim() === name);
+  if (i < 0) return { ok: false, error: 'Not found' };
+  const header = await ensurePlacesHeader(gateway, rows);
+  const record: Record<string, string> = Object.fromEntries(header.map((h, k) => [h, rows[i][k] ?? '']));
+  record.briefing_json = serializeBriefing(briefing);
   await gateway.updateRow('Places', i + 1, objectToRow(record, header));
   return { ok: true };
 }
@@ -310,6 +335,7 @@ export async function addPlace(
     arrive_early_mins: (input.arriveEarlyMins ?? '').trim(),
     round_shift_times: input.roundShiftTimes ? 'yes' : '',
     round_max_mins: (input.roundMaxMins ?? '').trim(),
+    briefing_json: input.briefing ? serializeBriefing(input.briefing) : '',
     base_rate: input.baseRate.trim(),
     required_attributes: input.requiredAttributes.trim(),
     notes: input.notes.trim(),
