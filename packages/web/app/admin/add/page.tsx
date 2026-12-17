@@ -22,7 +22,7 @@ export default async function AddWorkerPage({ searchParams }: { searchParams: Pr
       </div>
       <AddWorkerForm
         places={places}
-        cities={CITIES}
+        cities={CITIES.map((c) => ({ value: c.value, label: c.label, search: c.en }))}
         enums={{ transportation: TRANSPORTATION, hebrewLevel: HEBREW_LEVEL, payType: PAY_TYPE, schedule: SCHEDULE, gender: GENDER, payStructure: PAY_STRUCTURE }}
         isAdmin={isAdmin}
         initial={{ phone, name }}

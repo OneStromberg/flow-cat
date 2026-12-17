@@ -3,8 +3,9 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { splitFullName } from '../../../lib/full-name';
+import { SearchableSelect } from '../../components/searchable-select';
 
-type EnumOpt = readonly { value: string; label: string }[];
+type EnumOpt = readonly { value: string; label: string; search?: string }[];
 type Props = { places: string[]; cities: EnumOpt; enums: { transportation: EnumOpt; hebrewLevel: EnumOpt; payType: EnumOpt; schedule: EnumOpt; gender: EnumOpt; payStructure: EnumOpt }; isAdmin: boolean; initial?: { phone?: string; name?: string } };
 
 const FIELDS0 = {
@@ -87,7 +88,13 @@ export function AddWorkerForm({ places, cities, enums, isAdmin, initial }: Props
           ))}
         </div>
       </div>
-      {select('city', 'City', cities)}
+      <div>
+        <label className="block text-sm font-medium text-gray-700">City</label>
+        <div className="mt-1">
+          <SearchableSelect value={v.city} options={cities} onChange={(val) => set('city', val)} placeholder="Choose…" className="text-base" />
+        </div>
+        {errors.city && <p className="mt-1 text-sm text-red-600">{errors.city}</p>}
+      </div>
       {input('birthdate', 'Date of birth', 'date')}
       {select('transportation', 'Transportation', enums.transportation)}
       {select('gender', 'Gender', enums.gender)}

@@ -3,10 +3,11 @@
 import { useEffect, useState } from 'react';
 import { useSWRConfig } from 'swr';
 import { MultiSelectDropdown } from '../../components/multi-select-dropdown';
+import { SearchableSelect } from '../../components/searchable-select';
 import { t, tValidation, type Lang, type StringKey } from '../../../lib/i18n/strings';
 import type { ProfileData } from '../../../lib/data/worker-profile';
 
-type Opt = { value: string; label: string };
+type Opt = { value: string; label: string; search?: string };
 export type ProfileOptions = { cities: Opt[]; transportation: string[]; hebrewLevel: string[]; schedule: string[] };
 type Answers = ProfileData['answers'];
 
@@ -71,12 +72,14 @@ export function ProfileForm({ initial, options, lang, submitLabel, onSaved }: {
   return (
     <form onSubmit={submit} className={`space-y-4 ${!submitLabel && (dirty || status === 'saved') ? 'pb-20' : ''}`}>
       <h2 className="text-base font-semibold">{t('profile.about', lang)}</h2>
-      {field('city', 'profile.city', select('city', options.cities))}
+      {field('city', 'profile.city',
+        <SearchableSelect id="pf-city" value={v.city} options={options.cities} onChange={(val) => set('city', val)}
+          placeholder={t('common.choose', lang)} searchPlaceholder={t('common.search', lang)} noMatchesLabel={t('common.noMatches', lang)} className="text-base" />)}
       {field('contactPhone', 'profile.contactPhone',
         <input id="pf-contactPhone" type="tel" inputMode="tel" autoComplete="tel" className={cls} value={v.contactPhone} onChange={(e) => set('contactPhone', e.target.value)} />)}
       {field('transportation', 'profile.transportation', select('transportation', enumOpts('transportation', options.transportation)))}
       {field('workCities', 'profile.workCities', <>
-        <MultiSelectDropdown label={t('common.choose', lang)} options={options.cities} selected={v.workCities} onChange={(next) => set('workCities', next)} />
+        <MultiSelectDropdown label={t('common.choose', lang)} options={options.cities} selected={v.workCities} onChange={(next) => set('workCities', next)} searchPlaceholder={t('common.search', lang)} noMatchesLabel={t('common.noMatches', lang)} />
         {v.workCities.length > 0 && (
           <p className="mt-1.5 text-sm text-gray-600">{v.workCities.map((c) => cityLabel.get(c) ?? c).join(' · ')}</p>
         )}

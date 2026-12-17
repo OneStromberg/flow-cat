@@ -5,6 +5,7 @@ import {
   listWorkers,
   loadActivePlaces,
   loadCities,
+  CITIES,
   listInstances,
   listTemplates,
   todayISO,
@@ -34,6 +35,13 @@ export default async function BroadcastPage() {
 
   const places = [...new Set([...activePlaces, ...workers.flatMap((w) => w.places)])].sort();
 
+  // The full city list, plus cities that exist only in the data (typed by hand before the list had them).
+  const known = new Set<string>(CITIES.map((c) => c.value));
+  const cityOptions = [
+    ...CITIES.map((c) => ({ value: c.value, label: c.label, search: c.en })),
+    ...cities.filter((c) => !known.has(c)).map((c) => ({ value: c, label: c })),
+  ];
+
   const shifts = rawInstances
     .filter((i) => i.status !== 'cancelled')
     .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start))
@@ -49,7 +57,7 @@ export default async function BroadcastPage() {
       <h1 className="text-xl font-semibold">📣 Broadcast</h1>
       <BroadcastClient
         workers={workers}
-        cities={cities}
+        cities={cityOptions}
         places={places}
         shifts={shifts}
         templates={templates}

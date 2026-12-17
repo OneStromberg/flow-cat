@@ -21,7 +21,7 @@ export default async function OnboardingPage() {
   const lang = resolveLang(worker.lang);
   const profile = await loadProfileData(getRequestGateway(), worker);
   const options = {
-    cities: CITIES.map((c) => ({ value: c.value, label: c.label })),
+    cities: CITIES.map((c) => ({ value: c.value, label: c.label, search: c.en })),
     transportation: TRANSPORTATION.map((o) => o.value),
     hebrewLevel: HEBREW_LEVEL.map((o) => o.value),
     schedule: SCHEDULE.map((o) => o.value),

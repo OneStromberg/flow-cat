@@ -34,7 +34,7 @@ export default async function AdminPage() {
       <BrokenWorkerFix workers={brokenWorkers} />
       <WorkersFilter
         workers={workers}
-        cities={CITIES}
+        cities={CITIES.map((c) => ({ value: c.value, label: c.label, search: c.en }))}
         places={places}
         enums={{ transportation: TRANSPORTATION, hebrewLevel: HEBREW_LEVEL, payType: PAY_TYPE, schedule: SCHEDULE, gender: GENDER }}
       />

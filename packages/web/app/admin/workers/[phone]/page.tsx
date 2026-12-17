@@ -25,7 +25,7 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
 
   const [places, allCalls] = await Promise.all([loadActivePlaces(gw), listCalls(gw)]);
   const calls = allCalls.filter((c) => c.workerPhone === worker.phone);
-  const cities = CITIES.map((c) => c.value);
+  const cities = CITIES.map((c) => ({ value: c.value, label: c.label, search: c.en }));
 
   return (
     <main className="mx-auto max-w-lg px-4 py-8">
