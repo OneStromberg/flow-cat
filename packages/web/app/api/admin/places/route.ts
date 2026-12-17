@@ -38,7 +38,12 @@ export async function POST(req: Request) {
   }
   const b = (body ?? {}) as Record<string, unknown>;
   const input = placeInput(b);
-  if (!isAdmin) input.baseRate = '';
+  if (!isAdmin) {
+    input.baseRate = '';
+    // Rounding changes the hours in reports, so like the rate it is an admin setting.
+    delete input.roundShiftTimes;
+    delete input.roundMaxMins;
+  }
 
   try {
     const r = await addPlace(getGateway(), input);
@@ -93,6 +98,8 @@ export async function PUT(req: Request) {
   if (!isAdmin) {
     const existing = (await listPlaces(getGateway())).find((p) => p.name === existingName);
     input.baseRate = existing?.baseRate ?? '';
+    delete input.roundShiftTimes;
+    delete input.roundMaxMins;
   }
 
   try {

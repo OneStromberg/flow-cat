@@ -50,5 +50,6 @@ test('saveRestWindow validates times, order, label and multiplier', async () => 
   if (!backwards.ok) assert.equal(backwards.errors.end, 'The end must be after the start');
   assert.equal((await saveRestWindow(g, { kind: 'weekly', label: '', start: 'Fri 16:00', end: 'Fri 16:00' })).ok, false);
   assert.equal((await saveRestWindow(g, { kind: 'nope', label: '', start: '', end: '' })).ok, false);
+  assert.equal((await saveRestWindow(g, { id: 'weekly', kind: 'holiday', label: 'X', start: '2026-12-25 10:00', end: '2026-12-25 18:00' })).ok, false, 'a holiday cannot take the weekly row');
   assert.deepEqual(await listRestWindows(g), []);
 });

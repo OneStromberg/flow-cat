@@ -109,6 +109,7 @@ export async function saveRestWindow(
     const e = parseLocalDateTime(end);
     if (s && e && `${e.date} ${e.hhmm}` <= `${s.date} ${s.hhmm}`) errors.end = 'The end must be after the start';
   }
+  if (kind === 'holiday' && input.id?.trim() === WEEKLY_ID) return { ok: false, errors: { id: 'Invalid' } };
   const mult = (input.multiplier ?? '1.5').trim() || '1.5';
   if (!Number.isFinite(Number(mult)) || Number(mult) < 1 || Number(mult) > 5) errors.multiplier = 'Enter a number from 1 to 5';
   if (Object.keys(errors).length) return { ok: false, errors };

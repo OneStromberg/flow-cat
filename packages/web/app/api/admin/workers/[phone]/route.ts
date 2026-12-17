@@ -55,7 +55,7 @@ export async function POST(req: Request, context: { params: Promise<{ phone: str
     workCities: Array.isArray(b.workCities) ? (b.workCities as unknown[]).map(str).map((c) => c.trim()).filter(Boolean) : [],
   };
   // Only a caller that sends the rounding fields changes them.
-  if ('roundMode' in b) {
+  if ('roundMode' in b && admin.role === 'admin') {
     input.roundMode = str(b.roundMode);
     input.roundMaxMins = str(b.roundMaxMins);
   }
