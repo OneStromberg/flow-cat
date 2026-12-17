@@ -37,6 +37,8 @@ export function WorkerCard({ worker, places, cities, enums, isAdmin }: Props) {
     payStructure: worker.payStructure ?? '',
     payRate: worker.payRate ?? '',
     contactPhone: worker.contactPhone ?? '',
+    roundMode: worker.roundMode ?? '',
+    roundMaxMins: worker.roundMaxMins ?? '',
   });
   const [selPlaces, setSelPlaces] = useState<string[]>(worker.places ?? []);
   const [workCities, setWorkCities] = useState<string[]>(worker.workCities ?? []);
@@ -148,6 +150,33 @@ export function WorkerCard({ worker, places, cities, enums, isAdmin }: Props) {
       {v.payType === 'amount' && input('payAmount', 'Amount', 'number')}
       {input('payRate', 'Pay rate', 'number')}
       {select('schedule', 'Shift preference', enums.schedule)}
+
+      <div className="rounded-lg border border-gray-200 p-3">
+        <label className="block text-sm font-medium text-gray-700">Round shift start and end in reports</label>
+        <select
+          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base"
+          value={v.roundMode}
+          onChange={(e) => set('roundMode', e.target.value)}
+        >
+          <option value="">Follow the place setting</option>
+          <option value="on">Always round for this worker</option>
+          <option value="off">Never round for this worker</option>
+        </select>
+        {errors.roundMode && <p className="mt-1 text-sm text-red-600">{errors.roundMode}</p>}
+        {v.roundMode === 'on' && (
+          <div className="mt-2">
+            <label className="block text-sm font-medium text-gray-700">Maximum rounding (minutes)</label>
+            <input
+              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base"
+              type="number" inputMode="numeric" min="1" max="120" step="1"
+              placeholder="Empty = use the place's value"
+              value={v.roundMaxMins}
+              onChange={(e) => set('roundMaxMins', e.target.value)}
+            />
+            {errors.roundMaxMins && <p className="mt-1 text-sm text-red-600">{errors.roundMaxMins}</p>}
+          </div>
+        )}
+      </div>
 
       <div className="flex items-center gap-6 pt-2">
         <label className="flex items-center gap-2 text-sm font-medium text-gray-700">

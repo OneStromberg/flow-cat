@@ -40,6 +40,10 @@ export interface Worker {
   waListen?: boolean;
   /** Roma's note: what we expect from this person on WhatsApp. */
   waNote?: string;
+  /** Rounding of shift times in reports: '' = follow the place, 'on' / 'off' = this worker's own choice. */
+  roundMode?: '' | 'on' | 'off';
+  /** Max minutes to round when roundMode is 'on' ('' = use the place's). */
+  roundMaxMins?: string;
 }
 
 /** Pure: build a Worker from a sheet row, filtering places against a pre-loaded master list. */
@@ -86,6 +90,8 @@ export function parseWorker(row: Record<string, string>, master: string[]): Work
     waMatched: (row.wa_matched ?? '').trim(),
     waListen: (row.wa_listen ?? '').trim() === 'yes',
     waNote: (row.wa_note ?? '').trim(),
+    roundMode: (['on', 'off'].includes((row.round_shift_times ?? '').trim()) ? (row.round_shift_times ?? '').trim() : '') as Worker['roundMode'],
+    roundMaxMins: (row.round_max_mins ?? '').trim(),
     workCities: (row.work_cities ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   };
 }

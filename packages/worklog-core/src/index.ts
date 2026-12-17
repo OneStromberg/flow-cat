@@ -5,6 +5,15 @@ export { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, CITIES } from
 export { generateToken } from './data/tokens.ts';
 export { loadActivePlaces, listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace, renamePlace, parseLegacyContact, formatContact } from './data/places.ts';
 export type { Place, AddPlaceInput } from './data/places.ts';
+export {
+  resolveRounding, effectiveWorkedTimes, splitPremiumHours, NO_ROUNDING,
+  type RoundingRule, type WorkedTimes, type HoursSplit,
+} from './data/effective-hours.ts';
+export {
+  listRestWindows, saveRestWindow, deleteRestWindow, effectiveRestWindows, expandRestWindows,
+  parseWeeklyTime, parseLocalDateTime, DEFAULT_WEEKLY, WEEKLY_ID,
+  type RestWindow, type RestWindowInput, type RestWindowKind, type Interval,
+} from './data/rest-windows.ts';
 export { loadCities } from './data/cities.ts';
 export { appendWorkLog } from './data/worklogs.ts';
 export { normalizePhone, toE164 } from './data/phone.ts';

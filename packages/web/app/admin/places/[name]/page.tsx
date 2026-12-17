@@ -118,6 +118,7 @@ export default async function PlaceDetailPage({
         {place.contactName && <Row label="Contact" value={place.contactName} />}
         {place.contactPhone && <Row label="Contact phone" value={place.contactPhone} />}
         {Number(place.arriveEarlyMins) > 0 && <Row label="Arrive early" value={`${place.arriveEarlyMins} min before shift start`} />}
+        <Row label="Round shift times" value={place.roundShiftTimes && place.roundMaxMins ? `Yes, up to ${place.roundMaxMins} min` : 'No'} />
         {isAdmin && place.baseRate && <Row label="Billing rate" value={place.baseRate} />}
         <Row label="Geofence radius" value={place.geofenceRadiusM ? `${place.geofenceRadiusM} m` : '100 m'} />
         <Row label="Grace period" value={graceMinsDisplay} />

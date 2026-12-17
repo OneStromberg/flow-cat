@@ -18,6 +18,10 @@ function placeInput(b: Record<string, unknown>): AddPlaceInput {
     input.contactPhone = str(b.contactPhone);
   }
   if ('arriveEarlyMins' in b) input.arriveEarlyMins = str(b.arriveEarlyMins);
+  if ('roundShiftTimes' in b) {
+    input.roundShiftTimes = b.roundShiftTimes === true;
+    input.roundMaxMins = str(b.roundMaxMins);
+  }
   return input;
 }
 

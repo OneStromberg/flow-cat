@@ -11,13 +11,15 @@ export type PlaceExtra = {
   geofenceRadiusM: string;
   graceMins: string;
   arriveEarlyMins: string;
+  roundShiftTimes: boolean;
+  roundMaxMins: string;
   requiredAttributes: string;
   notes: string;
 };
 
 export const EMPTY_EXTRA: PlaceExtra = {
   client: '', contactName: '', contactPhone: '', baseRate: '', geofenceRadiusM: '100',
-  graceMins: '', arriveEarlyMins: '', requiredAttributes: '', notes: '',
+  graceMins: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', requiredAttributes: '', notes: '',
 };
 
 export const INPUT_CLASS = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm placeholder-gray-400';
@@ -32,7 +34,8 @@ export function PlaceExtraFields({ extra, setExtra, isAdmin, errors = {} }: {
   isAdmin: boolean;
   errors?: Record<string, string>;
 }) {
-  const on = (k: keyof PlaceExtra) => (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setExtra({ ...extra, [k]: e.target.value });
+  const on = (k: 'client' | 'contactName' | 'contactPhone' | 'baseRate' | 'geofenceRadiusM' | 'graceMins' | 'arriveEarlyMins' | 'roundMaxMins' | 'requiredAttributes' | 'notes') =>
+    (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setExtra({ ...extra, [k]: e.target.value });
   return (
     <div className="space-y-3">
       <div>
@@ -71,6 +74,24 @@ export function PlaceExtraFields({ extra, setExtra, isAdmin, errors = {} }: {
         <input type="number" inputMode="numeric" value={extra.arriveEarlyMins} onChange={on('arriveEarlyMins')} className={INPUT_CLASS} placeholder="Empty = no requirement" min="0" max="240" step="1" />
         <p className="mt-1 text-xs text-gray-500">Shown to the worker with the shift. It is not a reminder.</p>
         <FieldError message={errors.arriveEarlyMins} />
+      </div>
+      <div className="rounded-lg border border-gray-200 p-3">
+        <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+          <input
+            type="checkbox"
+            checked={extra.roundShiftTimes}
+            onChange={(e) => setExtra({ ...extra, roundShiftTimes: e.target.checked })}
+          />
+          Round shift start and end in reports
+        </label>
+        {extra.roundShiftTimes && (
+          <div className="mt-2">
+            <label className="block text-sm font-medium text-gray-700">Maximum rounding (minutes)</label>
+            <input type="number" inputMode="numeric" value={extra.roundMaxMins} onChange={on('roundMaxMins')} className={INPUT_CLASS} placeholder="e.g. 10" min="1" max="120" step="1" />
+            <p className="mt-1 text-xs text-gray-500">A check-in or check-out within this many minutes of the schedule counts as on schedule. Individual workers can override this.</p>
+            <FieldError message={errors.roundMaxMins} />
+          </div>
+        )}
       </div>
       <div>
         <label className="block text-sm font-medium text-gray-700">Required attributes</label>

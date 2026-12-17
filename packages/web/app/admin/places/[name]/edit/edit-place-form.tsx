@@ -19,6 +19,8 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
     geofenceRadiusM: place.geofenceRadiusM,
     graceMins: place.graceMins,
     arriveEarlyMins: place.arriveEarlyMins,
+    roundShiftTimes: place.roundShiftTimes,
+    roundMaxMins: place.roundMaxMins,
     requiredAttributes: place.requiredAttributes.join(', '),
     notes: place.notes,
   });

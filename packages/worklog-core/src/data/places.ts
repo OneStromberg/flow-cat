@@ -29,6 +29,9 @@ export interface Place {
   contactPhone: string;
   /** Minutes before the shift start the worker should be at the place ('' = no requirement). */
   arriveEarlyMins: string;
+  /** Reports count a start/end within roundMaxMins of the schedule as on schedule (see effective-hours). */
+  roundShiftTimes: boolean;
+  roundMaxMins: string;
   baseRate: string;
   requiredAttributes: string[];
   notes: string;
@@ -48,13 +51,15 @@ export interface AddPlaceInput {
   contactName?: string;
   contactPhone?: string;
   arriveEarlyMins?: string;
+  roundShiftTimes?: boolean;
+  roundMaxMins?: string;
   baseRate: string;
   requiredAttributes: string;
   notes: string;
   graceMins: string;
 }
 
-const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins'];
+const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins'];
 
 // ── Contact (name + phone) ────────────────────────────────────────────────────
 
@@ -101,6 +106,11 @@ function validPhone(s: string): boolean {
   return digits >= 7 && digits <= 15;
 }
 
+function validRoundMins(s: string): boolean {
+  const t = s.trim();
+  return /^\d{1,3}$/.test(t) && Number(t) >= 1 && Number(t) <= 120;
+}
+
 function validArriveEarly(s: string): boolean {
   const t = s.trim();
   return t === '' || (/^\d{1,3}$/.test(t) && Number(t) <= 240);
@@ -111,6 +121,7 @@ function contactAndArrivalErrors(input: AddPlaceInput): Record<string, string> {
   const errors: Record<string, string> = {};
   if (input.contactPhone !== undefined && !validPhone(input.contactPhone)) errors.contactPhone = 'Enter a valid phone number';
   if (input.arriveEarlyMins !== undefined && !validArriveEarly(input.arriveEarlyMins)) errors.arriveEarlyMins = 'Must be a whole number of minutes (0–240)';
+  if (input.roundShiftTimes && !validRoundMins(input.roundMaxMins ?? '')) errors.roundMaxMins = 'Enter the maximum rounding in minutes (1–120)';
   return errors;
 }
 
@@ -149,6 +160,8 @@ export async function listPlaces(gateway: SheetsGateway): Promise<Place[]> {
       geofenceRadiusM: (o.geofence_radius_m ?? '').trim() || '100',
       ...contactFromRow(o),
       arriveEarlyMins: (o.arrive_early_mins ?? '').trim(),
+      roundShiftTimes: (o.round_shift_times ?? '').trim().toLowerCase() === 'yes',
+      roundMaxMins: (o.round_max_mins ?? '').trim(),
       baseRate: (o.base_rate ?? '').trim(),
       requiredAttributes: (o.required_attributes ?? '').split(',').map((s) => s.trim()).filter(Boolean),
       notes: (o.notes ?? '').trim(),
@@ -203,6 +216,10 @@ export async function updatePlace(
     grace_mins: input.graceMins.trim(),
   });
   if (input.arriveEarlyMins !== undefined) record.arrive_early_mins = input.arriveEarlyMins.trim();
+  if (input.roundShiftTimes !== undefined) {
+    record.round_shift_times = input.roundShiftTimes ? 'yes' : '';
+    record.round_max_mins = input.roundShiftTimes ? (input.roundMaxMins ?? '').trim() : (input.roundMaxMins ?? record.round_max_mins ?? '').trim();
+  }
 
   await gateway.updateRow('Places', i + 1, objectToRow(record, header));
   return { ok: true };
@@ -291,6 +308,8 @@ export async function addPlace(
     contact_name: contact.name,
     contact_phone: contact.phone,
     arrive_early_mins: (input.arriveEarlyMins ?? '').trim(),
+    round_shift_times: input.roundShiftTimes ? 'yes' : '',
+    round_max_mins: (input.roundMaxMins ?? '').trim(),
     base_rate: input.baseRate.trim(),
     required_attributes: input.requiredAttributes.trim(),
     notes: input.notes.trim(),

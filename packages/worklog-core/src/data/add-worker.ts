@@ -39,6 +39,7 @@ const WORKERS_COLUMNS = [
   'pay_structure', 'pay_rate', 'telegram_chat_id', 'lang', 'role', 'contact_phone', 'work_cities', 'hours_approved_until',
   'onboarding', 'invite_code', 'last_seen',
   'wa_listen', 'wa_matched', 'wa_listen_by', 'wa_listen_at', 'wa_note',
+  'round_shift_times', 'round_max_mins',
 ];
 
 function inEnum(val: string, list: readonly { value: string }[]): boolean {
@@ -134,6 +135,9 @@ export interface UpdateWorkerInput {
   role: string;
   contactPhone?: string;
   workCities?: string[];
+  /** Rounding of this worker's shift times in reports: '' = follow the place, 'on', 'off'. undefined = not edited. */
+  roundMode?: string;
+  roundMaxMins?: string;
 }
 
 export async function setWorkerPhone(
@@ -220,6 +224,11 @@ export async function updateWorker(
     errors.payAmount = 'Enter an amount';
   }
   if (input.role && !['worker', 'manager', 'admin'].includes(input.role)) errors.role = 'Invalid';
+  if (input.roundMode !== undefined && !['', 'on', 'off'].includes(input.roundMode)) errors.roundMode = 'Invalid';
+  const roundMins = (input.roundMaxMins ?? '').trim();
+  if (input.roundMode === 'on' && roundMins !== '' && !(/^\d{1,3}$/.test(roundMins) && Number(roundMins) >= 1 && Number(roundMins) <= 120)) {
+    errors.roundMaxMins = 'Enter minutes from 1 to 120, or leave empty to use the place setting';
+  }
 
   if (Object.keys(errors).length) return { ok: false, errors };
 
@@ -273,6 +282,8 @@ export async function updateWorker(
     // undefined = caller doesn't edit these; keep what the worker entered
     contact_phone: input.contactPhone === undefined ? get('contact_phone') : normalizePhone(input.contactPhone),
     work_cities: input.workCities === undefined ? get('work_cities') : input.workCities.join(', '),
+    round_shift_times: input.roundMode === undefined ? get('round_shift_times') : input.roundMode,
+    round_max_mins: input.roundMode === undefined ? get('round_max_mins') : (input.roundMode === 'on' ? roundMins : ''),
   };
 
   await gateway.updateRow('Workers', i + 1, objectToRow(record, fullHeader));

@@ -32,7 +32,7 @@ test('listPlaces parses rows including coordless legacy places', async () => {
   });
   const ps = await listPlaces(g);
   assert.equal(ps.length, 2);
-  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', contactName: '', contactPhone: '', arriveEarlyMins: '', baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
+  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', contactName: '', contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
   assert.equal(ps[1].active, false);
   assert.equal(ps[1].lat, '');
 });
@@ -313,4 +313,20 @@ test('updatePlace clears the contact when both fields are emptied (the old text 
   await updatePlace(g, 'Site', { ...emptyInput, contactName: '', contactPhone: '' });
   const [p] = await listPlaces(g);
   assert.deepEqual([p.contactName, p.contactPhone, p.contact], ['', '', '']);
+});
+
+test('places: rounding setting is stored, read back, and needs a threshold when switched on', async () => {
+  const g = createMemoryGateway({ Places: [['place_name', 'active']] });
+  const noMins = await addPlace(g, { ...emptyInput, roundShiftTimes: true, roundMaxMins: '' });
+  assert.equal(noMins.ok, false);
+  if (!noMins.ok) assert.equal(noMins.errors.roundMaxMins, 'Enter the maximum rounding in minutes (1–120)');
+  assert.equal((await addPlace(g, { ...emptyInput, roundShiftTimes: true, roundMaxMins: '121' })).ok, false);
+  assert.equal((await addPlace(g, { ...emptyInput, roundShiftTimes: true, roundMaxMins: '10' })).ok, true);
+  const [p] = await listPlaces(g);
+  assert.deepEqual([p.roundShiftTimes, p.roundMaxMins], [true, '10']);
+  // Update: leaving the setting out keeps it; switching it off clears the flag.
+  await updatePlace(g, 'Site', { ...emptyInput, notes: 'x' });
+  assert.deepEqual((await listPlaces(g)).map((q) => [q.roundShiftTimes, q.roundMaxMins]), [[true, '10']]);
+  await updatePlace(g, 'Site', { ...emptyInput, roundShiftTimes: false, roundMaxMins: '10' });
+  assert.deepEqual((await listPlaces(g)).map((q) => [q.roundShiftTimes, q.roundMaxMins]), [[false, '10']]);
 });
