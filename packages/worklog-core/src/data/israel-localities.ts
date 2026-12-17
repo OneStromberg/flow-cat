@@ -1,14 +1,17 @@
+import { OFFICIAL_LOCALITIES } from './israel-localities-official.ts';
+
 export interface Locality {
   /** Hebrew name: the canonical stored value (matches existing place/worker city data). */
   value: string;
-  /** "Русский — עברית", the bilingual label shown in pickers. */
+  /** "Русский — עברית" for the main cities, "English — עברית" for the rest (just the Hebrew name when there is no English one). */
   label: string;
-  /** English name, used when searching. */
+  /** English name, used when searching. Empty when the official list gives none. */
   en: string;
 }
 
 // [Hebrew, Russian, English]. The first entries are the largest cities, in the order the old short list had them.
-// This is a curated list of the main cities and towns, not yet the full official list of localities.
+// These are the main cities and towns, with Russian names. Every other locality of the official list follows them
+// (see israel-localities-official.ts); the tests check that each of these is in the official list.
 const ROWS: ReadonlyArray<readonly [string, string, string]> = [
   ['ירושלים', 'Иерусалим', 'Jerusalem'],
   ['תל אביב-יפו', 'Тель-Авив', 'Tel Aviv-Yafo'],
@@ -68,7 +71,7 @@ const ROWS: ReadonlyArray<readonly [string, string, string]> = [
   ['נשר', 'Нешер', 'Nesher'],
   ['טירת כרמל', 'Тират-Кармель', 'Tirat Carmel'],
   ['עתלית', 'Атлит', 'Atlit'],
-  ['דלית אל-כרמל', 'Далият-эль-Кармель', 'Daliyat al-Karmel'],
+  ['דאלית אל-כרמל', 'Далият-эль-Кармель', 'Daliyat al-Karmel'],
   ['באקה אל-גרבייה', 'Бака-эль-Гарбия', 'Baqa al-Gharbiyye'],
   ['אום אל-פחם', 'Умм-эль-Фахм', 'Umm al-Fahm'],
   ['טייבה', 'Тайбе', 'Tayibe'],
@@ -119,4 +122,35 @@ const ROWS: ReadonlyArray<readonly [string, string, string]> = [
   ['מיתר', 'Митар', 'Meitar'],
 ];
 
-export const CITIES: readonly Locality[] = ROWS.map(([he, ru, en]) => ({ value: he, label: `${ru} — ${he}`, en }));
+/**
+ * What two spellings of the same locality share: quotes dropped, spaces and hyphens read alike, and a doubled yod
+ * read as one (קריית גת and קרית גת are the same place). Used to avoid listing a locality twice.
+ */
+export function localityKey(he: string): string {
+  return he
+    .replace(/["'׳״`’]/g, '')
+    .split(/[\s\-–]+/)
+    .filter(Boolean)
+    .map((w) => w.replace(/יי/g, 'י'))
+    .join(' ');
+}
+
+/** "QIRYAT MAL'AKHI" → "Qiryat Mal'akhi". */
+function titleCase(en: string): string {
+  return en.toLowerCase().replace(/(^|[\s\-.(])([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}
+
+const curated: Locality[] = ROWS.map(([he, ru, en]) => ({ value: he, label: `${ru} — ${he}`, en }));
+
+// The rest of the official list, in its own alphabetical order, skipping what the main list already has.
+const known = new Set(ROWS.map(([he]) => localityKey(he)));
+const others: Locality[] = [];
+for (const [he, official] of OFFICIAL_LOCALITIES) {
+  const key = localityKey(he);
+  if (known.has(key)) continue;
+  known.add(key);
+  const en = official ? titleCase(official) : '';
+  others.push({ value: he, label: en ? `${en} — ${he}` : he, en });
+}
+
+export const CITIES: readonly Locality[] = [...curated, ...others];
