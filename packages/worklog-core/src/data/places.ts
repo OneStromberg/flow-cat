@@ -2,6 +2,7 @@ import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets
 import { deleteTemplate, listTemplates } from './shift-templates.ts';
 import { cancelFutureInstancesForTemplate } from './shift-instances.ts';
 import { parseBriefing, serializeBriefing, type SiteBriefing } from './site-briefing.ts';
+import { parseRest, serializeRest, type PlaceRest } from './place-rest.ts';
 
 export async function loadActivePlaces(gateway: SheetsGateway): Promise<string[]> {
   const objs = rowsToObjects(await gateway.readTab('Places'));
@@ -33,6 +34,8 @@ export interface Place {
   /** Reports count a start/end within roundMaxMins of the schedule as on schedule (see effective-hours). */
   roundShiftTimes: boolean;
   roundMaxMins: string;
+  /** Shabbat / holiday hours of this place: off until its box is ticked, then its own hours and coefficient. */
+  rest: PlaceRest;
   /** What a worker needs to know on site: text, photos, a video link. */
   briefing: SiteBriefing;
   baseRate: string;
@@ -56,6 +59,8 @@ export interface AddPlaceInput {
   arriveEarlyMins?: string;
   roundShiftTimes?: boolean;
   roundMaxMins?: string;
+  /** Already validated (see validateRest). undefined = leave the stored setting as it is (on update). */
+  rest?: PlaceRest;
   /** undefined = leave the stored briefing as it is (on update). */
   briefing?: SiteBriefing;
   baseRate: string;
@@ -64,7 +69,7 @@ export interface AddPlaceInput {
   graceMins: string;
 }
 
-const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins', 'briefing_json'];
+const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins', 'briefing_json', 'rest_json'];
 
 // ── Contact (name + phone) ────────────────────────────────────────────────────
 
@@ -167,6 +172,7 @@ export async function listPlaces(gateway: SheetsGateway): Promise<Place[]> {
       arriveEarlyMins: (o.arrive_early_mins ?? '').trim(),
       roundShiftTimes: (o.round_shift_times ?? '').trim().toLowerCase() === 'yes',
       roundMaxMins: (o.round_max_mins ?? '').trim(),
+      rest: parseRest(o.rest_json),
       briefing: parseBriefing(o.briefing_json),
       baseRate: (o.base_rate ?? '').trim(),
       requiredAttributes: (o.required_attributes ?? '').split(',').map((s) => s.trim()).filter(Boolean),
@@ -223,6 +229,7 @@ export async function updatePlace(
   });
   if (input.arriveEarlyMins !== undefined) record.arrive_early_mins = input.arriveEarlyMins.trim();
   if (input.briefing !== undefined) record.briefing_json = serializeBriefing(input.briefing);
+  if (input.rest !== undefined) record.rest_json = serializeRest(input.rest);
   if (input.roundShiftTimes !== undefined) {
     record.round_shift_times = input.roundShiftTimes ? 'yes' : '';
     record.round_max_mins = input.roundShiftTimes ? (input.roundMaxMins ?? '').trim() : (input.roundMaxMins ?? record.round_max_mins ?? '').trim();
@@ -336,6 +343,7 @@ export async function addPlace(
     round_shift_times: input.roundShiftTimes ? 'yes' : '',
     round_max_mins: (input.roundMaxMins ?? '').trim(),
     briefing_json: input.briefing ? serializeBriefing(input.briefing) : '',
+    rest_json: input.rest ? serializeRest(input.rest) : '',
     base_rate: input.baseRate.trim(),
     required_attributes: input.requiredAttributes.trim(),
     notes: input.notes.trim(),

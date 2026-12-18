@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Place } from '@scourage/worklog-core';
 import { INPUT_CLASS, PlaceExtraFields, type PlaceExtra } from '../../place-fields';
+import { RestFields } from '../../rest-fields';
+import { restToForm, formToRest, type RestForm } from '../../../../../lib/rest-form';
 
 export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boolean }) {
   const router = useRouter();
@@ -24,6 +26,8 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
     requiredAttributes: place.requiredAttributes.join(', '),
     notes: place.notes,
   });
+  const [restForm, setRestForm] = useState<RestForm>(restToForm(place.rest));
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -32,6 +36,7 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
   async function save() {
     setBusy(true);
     setErr(null);
+    setErrors({});
     try {
       const { baseRate, ...rest } = extra;
       const res = await fetch('/api/admin/places', {
@@ -45,7 +50,7 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
           placeId: place.placeId,
           address,
           ...rest,
-          ...(isAdmin ? { baseRate } : {}),
+          ...(isAdmin ? { baseRate, rest: formToRest(restForm) } : {}),
         }),
       });
       const data = await res.json();
@@ -57,6 +62,7 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
         router.replace(`/admin/places/${target}${note}`);
         router.refresh();
       } else {
+        if (data.errors) setErrors(data.errors as Record<string, string>);
         setErr((data.error as string | undefined) ?? 'Could not save. Please try again.');
         setBusy(false);
       }
@@ -95,6 +101,9 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
       </div>
 
       <PlaceExtraFields extra={extra} setExtra={setExtra} isAdmin={isAdmin} />
+
+      {/* Shabbat and holiday hours change what is paid, so like the rate and rounding they are an admin setting. */}
+      {isAdmin && <RestFields rest={restForm} setRest={setRestForm} errors={errors} />}
 
       {err && <p className="text-sm text-red-600">{err}</p>}
       <button

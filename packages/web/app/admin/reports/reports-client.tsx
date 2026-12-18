@@ -299,10 +299,10 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
         </div>
       )}
 
-      {TABLE_REPORTS.includes(type) && (
+      {(type === 'hours_employee' || type === 'hours_location' || type === 'payroll') && (
         <p className="text-xs text-gray-500">
-          This table adds up the hours as recorded at check-out. The spreadsheet reports (by site, by worker, pivot) apply
-          shift-time rounding and split Shabbat and holiday hours, so their totals can differ.
+          Hours are counted the same way as in the spreadsheet reports: each place&apos;s shift-time rounding and its Shabbat and holiday hours.
+          {type === 'payroll' && ' Payroll pays the Shabbat and holiday hours at the place’s coefficient.'}
         </p>
       )}
 

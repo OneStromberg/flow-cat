@@ -2,7 +2,7 @@ import type { Attendance } from './attendance.ts';
 import type { ShiftInstance } from './shift-instances.ts';
 import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
-import { effectiveRestWindows, expandRestWindows, type RestWindow } from './rest-windows.ts';
+import { placeRestIntervals, type Interval } from './place-rest.ts';
 import { effectiveWorkedTimes, resolveRounding, splitPremiumHours } from './effective-hours.ts';
 import { normalizePhone } from './phone.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
@@ -20,9 +20,13 @@ export interface ReportShift {
   premiumHours: number;
   shabbatHours: number;
   holidayHours: number;
+  /** Hours the visit pays: regular hours plus premium hours times their coefficient. */
+  paidHours: number;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+/** A corrected visit whose stored hours differ from its check-in to check-out by more than this (in hours) was typed by hand. */
+const MANUAL_HOURS_TOLERANCE = 0.02;
 /** How a worker is identified across the report: phones typed differently (050… / 9725…) are the same worker. */
 export const reportPhoneKey = (p: string): string => (/^\d+$/.test(p) ? normalizePhone(p) : p);
 const njoin = reportPhoneKey;
@@ -64,36 +68,42 @@ export function dayBlockHeight(shifts: Array<{ date: string }>): number {
 }
 
 /**
- * The finished visits of a period with the hours each counts for: effective start/end (after the place's or
- * worker's rounding) and the split into regular and Shabbat/holiday hours. Every report layout reads this, so
- * they all show the same numbers.
+ * The one calculation behind every report and the payroll: for a finished visit, the effective start/end (after the
+ * place's or worker's rounding) and the split into regular and Shabbat/holiday hours of the visit's own place.
+ * Returns null for a visit that is not finished or is outside the period.
  */
-export function buildReportShifts(args: {
-  attendance: Attendance[];
+export function createShiftCalculator(args: {
   instancesById: Map<string, ShiftInstance>;
   places: Place[];
   workers: Worker[];
-  /** Saved Shabbat/holiday windows (the default weekly one is added when none is saved). */
-  restWindows: RestWindow[];
   range: { from: string; to: string };
   tz: string;
-}): ReportShift[] {
+}): (a: Attendance) => ReportShift | null {
   const { tz } = args;
   const placeByName = new Map(args.places.map((p) => [p.name, p]));
   const workerByPhone = new Map(args.workers.map((w) => [njoin(w.phone), w]));
-  const windows = effectiveRestWindows(args.restWindows);
   const rangeStartMs = Date.parse(localWallClockToUTC(addDays(args.range.from, -1), '00:00', tz));
   const rangeEndMs = Date.parse(localWallClockToUTC(addDays(args.range.to, 2), '00:00', tz));
-  const intervals = expandRestWindows(windows, rangeStartMs, rangeEndMs, tz);
+  // Each place has its own Shabbat/holiday setting; work it out once per place.
+  const intervalsByPlace = new Map<string, Interval[]>();
+  const intervalsFor = (place: Place | undefined): Interval[] => {
+    if (!place) return [];
+    let list = intervalsByPlace.get(place.name);
+    if (!list) {
+      list = placeRestIntervals(place.rest, rangeStartMs, rangeEndMs, tz);
+      intervalsByPlace.set(place.name, list);
+    }
+    return list;
+  };
 
-  const rows: ReportShift[] = [];
-  for (const a of args.attendance) {
-    if ((a.status !== 'closed' && a.status !== 'corrected') || a.date < args.range.from || a.date > args.range.to) continue;
+  return (a) => {
+    if ((a.status !== 'closed' && a.status !== 'corrected') || a.date < args.range.from || a.date > args.range.to) return null;
     const inst = args.instancesById.get(a.instanceId);
     const site = inst?.location ?? '—';
+    const place = placeByName.get(site);
     const phone = njoin(a.employeePhone);
     const w = workerByPhone.get(phone);
-    const rounding = resolveRounding(placeByName.get(site), w);
+    const rounding = resolveRounding(place, w);
 
     let scheduledStart = '';
     let scheduledEnd = '';
@@ -105,14 +115,17 @@ export function buildReportShifts(args: {
     const worked = effectiveWorkedTimes({ scheduledStart, scheduledEnd, checkIn: a.checkInAt, checkOut: a.checkOutAt, rounding });
     const base = { date: a.date, site, workerPhone: phone, workerName: w?.name ?? a.employeePhone };
 
-    if (!worked.start) {
-      // An old record without usable check-in/out times: all we have is the stored hours.
+    // Hours an admin typed in by hand on a correction (not worked out from the times) are the admin's word.
+    const span = (Date.parse(a.checkOutAt) - Date.parse(a.checkInAt)) / 3600000;
+    const typedByHand = a.status === 'corrected' && Number.isFinite(span) && Math.abs((Number(a.hours) || 0) - span) > MANUAL_HOURS_TOLERANCE;
+
+    if (!worked.start || typedByHand) {
+      // An old record without usable check-in/out times, or hours set by hand: all we have is the stored hours.
       const hours = r2(Number(a.hours) || 0);
-      rows.push({ ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0 });
-      continue;
+      return { ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours };
     }
-    const split = splitPremiumHours(worked.start, worked.end, intervals);
-    rows.push({
+    const split = splitPremiumHours(worked.start, worked.end, intervalsFor(place));
+    return {
       ...base,
       start: hmInTz(Date.parse(worked.start), tz),
       end: hmInTz(Date.parse(worked.end), tz),
@@ -121,7 +134,28 @@ export function buildReportShifts(args: {
       premiumHours: split.premiumHours,
       shabbatHours: split.shabbatHours,
       holidayHours: split.holidayHours,
-    });
+      paidHours: split.paidHours,
+    };
+  };
+}
+
+/**
+ * The finished visits of a period with the hours each counts for. Every report layout reads this, so they all
+ * show the same numbers.
+ */
+export function buildReportShifts(args: {
+  attendance: Attendance[];
+  instancesById: Map<string, ShiftInstance>;
+  places: Place[];
+  workers: Worker[];
+  range: { from: string; to: string };
+  tz: string;
+}): ReportShift[] {
+  const calc = createShiftCalculator(args);
+  const rows: ReportShift[] = [];
+  for (const a of args.attendance) {
+    const row = calc(a);
+    if (row) rows.push(row);
   }
   return rows.sort((x, y) => x.date.localeCompare(y.date) || x.start.localeCompare(y.start) || x.workerName.localeCompare(y.workerName));
 }

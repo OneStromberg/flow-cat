@@ -1,6 +1,6 @@
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { requireManagerOrAdmin } from '../../../../lib/session';
-import { addPlace, updatePlace, renamePlace, cascadeDeletePlace, listPlaces, todayISO, type AddPlaceInput } from '@scourage/worklog-core';
+import { addPlace, updatePlace, renamePlace, cascadeDeletePlace, listPlaces, todayISO, validateRest, type AddPlaceInput } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 
@@ -25,6 +25,16 @@ function placeInput(b: Record<string, unknown>): AddPlaceInput {
   return input;
 }
 
+/**
+ * The Shabbat / holiday setting of a request. Only an admin may set it (it changes what is paid); it is left
+ * alone when the caller did not send it. A refused value comes back as the field errors.
+ */
+function restInput(b: Record<string, unknown>, isAdmin: boolean): { ok: true; rest?: AddPlaceInput['rest'] } | { ok: false; errors: Record<string, string> } {
+  if (!isAdmin || !('rest' in b)) return { ok: true };
+  const r = validateRest(b.rest);
+  return r.ok ? { ok: true, rest: r.value } : { ok: false, errors: r.errors };
+}
+
 export async function POST(req: Request) {
   const admin = await requireManagerOrAdmin();
   if (!admin) return Response.json({ error: 'unauthorized' }, { status: 401 });
@@ -44,6 +54,9 @@ export async function POST(req: Request) {
     delete input.roundShiftTimes;
     delete input.roundMaxMins;
   }
+  const rest = restInput(b, isAdmin);
+  if (!rest.ok) return Response.json({ errors: rest.errors }, { status: 400 });
+  if (rest.rest) input.rest = rest.rest;
 
   try {
     const r = await addPlace(getGateway(), input);
@@ -101,6 +114,9 @@ export async function PUT(req: Request) {
     delete input.roundShiftTimes;
     delete input.roundMaxMins;
   }
+  const rest = restInput(b, isAdmin);
+  if (!rest.ok) return Response.json({ error: Object.values(rest.errors)[0], errors: rest.errors }, { status: 400 });
+  if (rest.rest) input.rest = rest.rest;
 
   try {
     // Check the new name first, save the fields (which validates them), and only then rename everywhere

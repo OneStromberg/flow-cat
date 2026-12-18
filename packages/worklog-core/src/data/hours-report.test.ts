@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReportShifts, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, MAX_REPORT_DAYS } from './hours-report.ts';
+import { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, MAX_REPORT_DAYS } from './hours-report.ts';
+import { DEFAULT_REST, type PlaceRest } from './place-rest.ts';
 import type { Attendance } from './attendance.ts';
 import type { ShiftInstance } from './shift-instances.ts';
 import type { Place } from './places.ts';
@@ -13,8 +14,10 @@ const at = (date: string, hhmm: string) => localWallClockToUTC(date, hhmm, TZ);
 
 const place = (name: string, extra: Partial<Place> = {}): Place => ({
   name, active: true, lat: '', lng: '', placeId: '', address: '', client: '', geofenceRadiusM: '100', contact: '', contactName: '',
-  contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', briefing: EMPTY_BRIEFING, baseRate: '', requiredAttributes: [], notes: '', graceMins: '', ...extra,
+  contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', rest: { ...DEFAULT_REST, days: [] }, briefing: EMPTY_BRIEFING, baseRate: '', requiredAttributes: [], notes: '', graceMins: '', ...extra,
 });
+/** A place that counts Shabbat hours (Fri 16:00 – Sun 04:00 at 150% unless said otherwise). */
+const shabbatPlace = (name: string, over: Partial<PlaceRest> = {}): Place => place(name, { rest: { ...DEFAULT_REST, enabled: true, days: [], ...over } });
 const worker = (phone: string, name: string, extra: Partial<Worker> = {}): Worker => ({ phone, name, greeting: '', places: [], active: true, teudatZeut: '', ...extra });
 const inst = (id: string, location: string, date: string, start: string, end: string): ShiftInstance =>
   ({ id, templateId: '', location, date, start, end, headcount: 1, status: 'scheduled' });
@@ -29,7 +32,6 @@ const base = {
     ['i2', inst('i2', 'Site A', '2026-12-19', '22:00', '06:00')],
   ]),
   workers: [worker('972501', 'Dana'), worker('972502', 'Moshe', { roundMode: 'off' })],
-  restWindows: [],
   range: { from: '2026-12-01', to: '2026-12-31' },
   tz: TZ,
 };
@@ -37,16 +39,53 @@ const base = {
 test('buildReportShifts: effective times in company wall-clock, hours and the Shabbat split', () => {
   const rows = buildReportShifts({
     ...base,
-    places: [place('Site A')],
+    places: [shabbatPlace('Site A')],
     attendance: [
       att('a1', 'i1', '972501', '2026-12-16', at('2026-12-16', '15:04'), at('2026-12-16', '22:06')),
-      // Saturday night shift 22:00-06:00: Shabbat until Sunday 04:00 (default weekly window)
+      // Saturday night shift 22:00-06:00: Shabbat until Sunday 04:00 at this place
       att('a2', 'i2', '972501', '2026-12-19', at('2026-12-19', '22:00'), at('2026-12-20', '06:00')),
     ],
   });
   assert.equal(rows.length, 2);
   assert.deepEqual([rows[0].date, rows[0].site, rows[0].workerName, rows[0].start, rows[0].end, rows[0].hours], ['2026-12-16', 'Site A', 'Dana', '15:04', '22:06', 7.03]);
-  assert.deepEqual([rows[1].start, rows[1].end, rows[1].hours, rows[1].regularHours, rows[1].premiumHours], ['22:00', '06:00', 8, 2, 6]);
+  assert.deepEqual([rows[1].start, rows[1].end, rows[1].hours, rows[1].regularHours, rows[1].premiumHours, rows[1].paidHours], ['22:00', '06:00', 8, 2, 6, 11]);
+});
+
+test('buildReportShifts: Shabbat hours are not counted until the place turns them on, and each place has its own', () => {
+  const instancesById = new Map([
+    ['i2', inst('i2', 'Site A', '2026-12-19', '22:00', '06:00')],
+    ['i3', inst('i3', 'Site B', '2026-12-19', '22:00', '06:00')],
+    ['i4', inst('i4', 'Site C', '2026-12-19', '22:00', '06:00')],
+  ]);
+  const checkIn = at('2026-12-19', '22:00');
+  const checkOut = at('2026-12-20', '06:00');
+  const rows = buildReportShifts({
+    ...base,
+    instancesById,
+    places: [
+      place('Site A'), // box off (the starting state of every place)
+      shabbatPlace('Site B', { multiplier: 2 }),
+      shabbatPlace('Site C', { weeklyStart: 'Sat 23:00', weeklyEnd: 'Sun 01:00' }),
+    ],
+    attendance: [
+      att('a2', 'i2', '972501', '2026-12-19', checkIn, checkOut),
+      att('a3', 'i3', '972501', '2026-12-19', checkIn, checkOut),
+      att('a4', 'i4', '972501', '2026-12-19', checkIn, checkOut),
+    ],
+  });
+  const bySite = Object.fromEntries(rows.map((r) => [r.site, [r.hours, r.regularHours, r.premiumHours, r.paidHours]]));
+  assert.deepEqual(bySite['Site A'], [8, 8, 0, 8], 'not counted: all regular');
+  assert.deepEqual(bySite['Site B'], [8, 2, 6, 14], 'own coefficient: 2 h + 6 h at 200%');
+  assert.deepEqual(bySite['Site C'], [8, 6, 2, 9], 'own hours: only 23:00-01:00 is premium');
+});
+
+test('createShiftCalculator gives the same rows as buildReportShifts, one visit at a time', () => {
+  const places = [shabbatPlace('Site A')];
+  const a2 = att('a2', 'i2', '972501', '2026-12-19', at('2026-12-19', '22:00'), at('2026-12-20', '06:00'));
+  const calc = createShiftCalculator({ ...base, places });
+  assert.deepEqual(calc(a2), buildReportShifts({ ...base, places, attendance: [a2] })[0]);
+  assert.equal(calc(att('a3', 'i1', '972502', '2026-12-16', at('2026-12-16', '15:00'), '', 'open')), null, 'an open visit is not a row');
+  assert.equal(calc({ ...a2, date: '2027-02-01' }), null, 'outside the period');
 });
 
 test('buildReportShifts: hours are always the difference of the Start and End a row shows, seconds or not', () => {
@@ -96,6 +135,18 @@ test('buildReportShifts: an old row without usable times keeps its stored hours 
   old.hours = '7.5';
   const [row] = buildReportShifts({ ...base, places: [place('Site A')], attendance: [old] });
   assert.deepEqual([row.start, row.end, row.hours, row.regularHours, row.premiumHours], ['', '', 7.5, 7.5, 0]);
+});
+
+test('buildReportShifts: hours an admin typed in on a correction are kept as typed, not worked out again from the times', () => {
+  const typed = att('a1', 'i1', '972501', '2026-12-16', at('2026-12-16', '15:00'), at('2026-12-16', '22:00'), 'corrected');
+  typed.hours = '6.5'; // the admin's own number; the times alone would give 7
+  const fromTimes = att('a2', 'i1', '972502', '2026-12-16', at('2026-12-16', '15:00'), at('2026-12-16', '22:00'), 'corrected');
+  fromTimes.hours = '7'; // a correction of the times: worked out as usual
+  const rows = buildReportShifts({ ...base, places: [shabbatPlace('Site A')], attendance: [typed, fromTimes] });
+  const dana = rows.find((r) => r.workerName === 'Dana')!;
+  const moshe = rows.find((r) => r.workerName === 'Moshe')!;
+  assert.deepEqual([dana.start, dana.end, dana.hours, dana.regularHours, dana.paidHours], ['', '', 6.5, 6.5, 6.5]);
+  assert.deepEqual([moshe.start, moshe.end, moshe.hours], ['15:00', '22:00', 7]);
 });
 
 test('dayBlockHeight: every day gets the height of the busiest day (at least 1)', () => {

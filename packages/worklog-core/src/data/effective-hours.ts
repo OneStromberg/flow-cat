@@ -1,8 +1,9 @@
-import type { Interval } from './rest-windows.ts';
+import type { Interval } from './place-rest.ts';
 
 /**
- * The hours a shift counts for in reports: the worked times after optional rounding, split into regular hours
- * and hours inside a premium window (Shabbat / holiday). One calculation, so every report agrees.
+ * The hours a shift counts for in reports and payroll: the worked times after optional rounding, split into
+ * regular hours and hours inside a premium window (Shabbat / holiday) of the shift's place. One calculation, so
+ * every report and the payroll agree.
  */
 
 export interface RoundingRule { enabled: boolean; maxMins: number }
@@ -66,37 +67,60 @@ export function effectiveWorkedTimes(args: {
   return { start: new Date(start).toISOString(), end: new Date(Math.max(start, end)).toISOString(), hours };
 }
 
-function merge(list: Array<[number, number]>): Array<[number, number]> {
-  const sorted = [...list].sort((a, b) => a[0] - b[0]);
-  const out: Array<[number, number]> = [];
-  for (const [s, e] of sorted) {
-    const last = out[out.length - 1];
-    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
-    else out.push([s, e]);
-  }
-  return out;
+export interface HoursSplit {
+  totalHours: number;
+  regularHours: number;
+  premiumHours: number;
+  shabbatHours: number;
+  holidayHours: number;
+  /**
+   * What the shift pays in hours: regular hours as they are, premium hours times their coefficient
+   * (2 h inside a 150% window count as 3). Payroll multiplies this by the hourly rate.
+   */
+  paidHours: number;
 }
 
-function overlapMs(start: number, end: number, merged: Array<[number, number]>): number {
-  let total = 0;
-  for (const [s, e] of merged) total += Math.max(0, Math.min(end, e) - Math.max(start, s));
-  return total;
-}
-
-export interface HoursSplit { totalHours: number; regularHours: number; premiumHours: number; shabbatHours: number; holidayHours: number }
-
-/** Splits [start, end] into regular hours and hours inside the windows (a holiday inside Shabbat counts as holiday). */
+/**
+ * Splits [start, end] into regular hours and hours inside the windows. Where windows overlap, the higher
+ * coefficient applies, and the time counts as holiday when any of them is a holiday (a holiday inside Shabbat).
+ * The parts always add up: regular + premium = total, and shabbat + holiday = premium.
+ */
 export function splitPremiumHours(startIso: string, endIso: string, windows: Interval[]): HoursSplit {
   const start = Date.parse(startIso);
   const end = Date.parse(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-    return { totalHours: 0, regularHours: 0, premiumHours: 0, shabbatHours: 0, holidayHours: 0 };
+    return { totalHours: 0, regularHours: 0, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: 0 };
   }
-  const total = end - start;
-  const all = overlapMs(start, end, merge(windows.map((w) => [w.start, w.end])));
-  const holiday = overlapMs(start, end, merge(windows.filter((w) => w.kind === 'holiday').map((w) => [w.start, w.end])));
+  const cuts = new Set<number>([start, end]);
+  for (const w of windows) {
+    if (w.end > start && w.start < end) {
+      cuts.add(Math.max(w.start, start));
+      cuts.add(Math.min(w.end, end));
+    }
+  }
+  const points = [...cuts].sort((a, b) => a - b);
+  let shabbat = 0;
+  let holiday = 0;
+  let paid = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const covering = windows.filter((w) => w.start <= a && w.end >= b);
+    if (covering.length === 0) { paid += b - a; continue; }
+    if (covering.some((w) => w.kind === 'holiday')) holiday += b - a;
+    else shabbat += b - a;
+    paid += (b - a) * Math.max(...covering.map((w) => w.multiplier));
+  }
   const h = (ms: number) => r2(ms / 3600000);
+  const totalHours = h(end - start);
+  const premiumHours = h(shabbat + holiday);
+  const holidayHours = h(holiday);
   return {
-    totalHours: h(total), regularHours: h(total - all), premiumHours: h(all), shabbatHours: h(all - holiday), holidayHours: h(holiday),
+    totalHours,
+    regularHours: r2(totalHours - premiumHours),
+    premiumHours,
+    shabbatHours: r2(premiumHours - holidayHours),
+    holidayHours,
+    paidHours: h(paid),
   };
 }

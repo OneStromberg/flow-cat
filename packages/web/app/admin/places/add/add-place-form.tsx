@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { EMPTY_EXTRA, FieldError, INPUT_CLASS, PlaceExtraFields, type PlaceExtra } from '../place-fields';
+import { RestFields } from '../rest-fields';
+import { EMPTY_REST, formToRest, type RestForm } from '../../../../lib/rest-form';
 
 const KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
 
@@ -57,6 +59,7 @@ export function AddPlaceForm({ isAdmin }: { isAdmin: boolean }) {
   const [lat, setLat] = useState('');
   const [lng, setLng] = useState('');
   const [extra, setExtra] = useState<PlaceExtra>(EMPTY_EXTRA);
+  const [restForm, setRestForm] = useState<RestForm>(EMPTY_REST);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -193,7 +196,7 @@ export function AddPlaceForm({ isAdmin }: { isAdmin: boolean }) {
       const res = await fetch('/api/admin/places', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), lat, lng, placeId, address, ...rest, ...(isAdmin ? { baseRate } : {}) }),
+        body: JSON.stringify({ name: name.trim(), lat, lng, placeId, address, ...rest, ...(isAdmin ? { baseRate, rest: formToRest(restForm) } : {}) }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
@@ -267,6 +270,9 @@ export function AddPlaceForm({ isAdmin }: { isAdmin: boolean }) {
       </div>
 
       <PlaceExtraFields extra={extra} setExtra={setExtra} isAdmin={isAdmin} errors={errors} />
+
+      {/* Shabbat and holiday hours change what is paid, so like the rate and rounding they are an admin setting. */}
+      {isAdmin && <RestFields rest={restForm} setRest={setRestForm} errors={errors} />}
 
       {err && <p className="text-sm text-red-600">{err}</p>}
       <button

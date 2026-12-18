@@ -13,14 +13,13 @@ export {
   parseBriefing, serializeBriefing, validateBriefing, isBriefingEmpty, EMPTY_BRIEFING, MAX_BRIEFING_PHOTOS, MAX_BRIEFING_TEXT, BRIEFING_PHOTO_NAME,
   type SiteBriefing, type BriefingPhoto,
 } from './data/site-briefing.ts';
-export { buildReportShifts, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
+export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
 export {
-  listRestWindows, saveRestWindow, deleteRestWindow, effectiveRestWindows, expandRestWindows,
-  parseWeeklyTime, parseLocalDateTime, DEFAULT_WEEKLY, WEEKLY_ID,
-  type RestWindow, type RestWindowInput, type RestWindowKind, type Interval,
-} from './data/rest-windows.ts';
-export { loadCities } from './data/cities.ts';
-export { appendWorkLog } from './data/worklogs.ts';
+  parseRest, serializeRest, validateRest, placeRestIntervals, parseWeeklyTime, parseLocalDateTime,
+  DEFAULT_REST, MIN_REST_MULTIPLIER, MAX_REST_MULTIPLIER, MAX_REST_DAYS,
+  type PlaceRest, type RestDay, type RestKind, type Interval,
+} from './data/place-rest.ts';
+export { loadCities } from './data/cities.ts';export { appendWorkLog } from './data/worklogs.ts';
 export { normalizePhone, toE164 } from './data/phone.ts';
 export type { Question, QuestionType } from './questions/types.ts';
 export { loadQuestions } from './questions/load-questions.ts';

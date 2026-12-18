@@ -1,0 +1,96 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseWeeklyTime, parseLocalDateTime, parseRest, serializeRest, validateRest, placeRestIntervals, DEFAULT_REST } from './place-rest.ts';
+import { localWallClockToUTC } from '../time/dates.ts';
+
+const TZ = 'Asia/Jerusalem';
+
+test('parseWeeklyTime / parseLocalDateTime accept the stored formats and refuse the rest', () => {
+  assert.deepEqual(parseWeeklyTime('Fri 16:00'), { dow: 5, hhmm: '16:00' });
+  assert.deepEqual(parseWeeklyTime('Sun 4:00'), { dow: 0, hhmm: '04:00' });
+  assert.equal(parseWeeklyTime('Friday 16:00'), null);
+  assert.equal(parseWeeklyTime('Fri 25:00'), null);
+  assert.deepEqual(parseLocalDateTime('2026-12-25 16:00'), { date: '2026-12-25', hhmm: '16:00' });
+  assert.deepEqual(parseLocalDateTime('2026-12-25T16:00'), { date: '2026-12-25', hhmm: '16:00' });
+  assert.equal(parseLocalDateTime('25.12.2026 16:00'), null);
+  assert.equal(parseLocalDateTime('2026-13-45 16:00'), null);
+});
+
+test('a place that was never set up counts nothing: the box is off', () => {
+  assert.equal(parseRest('').enabled, false);
+  assert.equal(parseRest(undefined).enabled, false);
+  assert.equal(parseRest('not json').enabled, false);
+  assert.deepEqual(parseRest(''), DEFAULT_REST);
+  assert.equal(serializeRest(DEFAULT_REST), '', 'an untouched setting is not stored');
+});
+
+test('validateRest: a setting round-trips through the sheet cell, special days sorted by date', () => {
+  const r = validateRest({
+    enabled: true, weeklyStart: 'Fri 17:30', weeklyEnd: 'Sat 20:00', multiplier: 1.75,
+    days: [
+      { label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 },
+      { label: ' Memorial eve ', start: '2027-04-20 18:00', end: '2027-04-21 18:00', multiplier: 1.5 },
+    ].reverse(),
+  });
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.deepEqual(r.value.days.map((d) => d.label), ['Election day', 'Memorial eve']);
+  assert.deepEqual(parseRest(serializeRest(r.value)), r.value);
+});
+
+test('validateRest: the coefficient must be 150% to 200% and the hours must make sense', () => {
+  const ok = { enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] };
+  assert.equal(validateRest(ok).ok, true);
+  assert.equal(validateRest({ ...ok, multiplier: 2 }).ok, true);
+  for (const multiplier of [1.49, 2.01, 3, 0, 'x', undefined]) {
+    const r = validateRest({ ...ok, multiplier });
+    assert.equal(r.ok, false, String(multiplier));
+    if (!r.ok) assert.match(r.errors.restMultiplier, /150% to 200%/);
+  }
+  const bad = validateRest({ ...ok, weeklyStart: 'soon', weeklyEnd: 'soon' });
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.deepEqual(Object.keys(bad.errors).sort(), ['restWeeklyEnd', 'restWeeklyStart']);
+  const same = validateRest({ ...ok, weeklyStart: 'Fri 16:00', weeklyEnd: 'Fri 16:00' });
+  assert.equal(same.ok, false);
+});
+
+test('validateRest: every special day needs a start before its end and a coefficient in range', () => {
+  const ok = { enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5 };
+  const day = { label: 'X', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 1.5 };
+  const messageFor = (d: unknown) => {
+    const r = validateRest({ ...ok, days: [d] });
+    return r.ok ? '' : r.errors.restDays;
+  };
+  assert.match(messageFor({ ...day, end: '2027-03-02 07:00' }), /Special day 1: the end must be after the start/);
+  assert.match(messageFor({ ...day, start: 'soon' }), /Special day 1: enter the start and the end/);
+  assert.match(messageFor({ ...day, multiplier: 3 }), /Special day 1: enter a coefficient from 150% to 200%/);
+  assert.match(messageFor({ ...day, label: 'x'.repeat(81) }), /keep the name under 80/);
+  assert.equal(messageFor(day), '');
+  assert.equal(validateRest({ ...ok, days: Array(101).fill(day) }).ok, false, 'at most 100 special days');
+});
+
+test('parseRest drops a stored special day that is no longer valid and keeps the rest', () => {
+  const stored = JSON.stringify({
+    enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5,
+    days: [
+      { label: 'good', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 },
+      { label: 'backwards', start: '2027-03-02 22:00', end: '2027-03-02 07:00', multiplier: 2 },
+      { label: 'cheap', start: '2027-03-03 07:00', end: '2027-03-03 22:00', multiplier: 1.1 },
+    ],
+  });
+  assert.deepEqual(parseRest(stored).days.map((d) => d.label), ['good']);
+});
+
+test('placeRestIntervals: nothing while the box is off; weekly windows repeat; special days appear once', () => {
+  const from = Date.parse(localWallClockToUTC('2026-12-14', '00:00', TZ));
+  const to = Date.parse(localWallClockToUTC('2026-12-28', '00:00', TZ));
+  const rest = { ...DEFAULT_REST, enabled: true, days: [{ label: 'X', start: '2026-12-22 08:00', end: '2026-12-22 20:00', multiplier: 2 }] };
+  assert.deepEqual(placeRestIntervals({ ...rest, enabled: false }, from, to, TZ), []);
+  assert.deepEqual(placeRestIntervals(undefined, from, to, TZ), []);
+  const list = placeRestIntervals(rest, from, to, TZ);
+  assert.equal(list.filter((i) => i.kind === 'weekly').length, 2, 'two Fridays in two weeks');
+  const special = list.filter((i) => i.kind === 'holiday');
+  assert.equal(special.length, 1);
+  assert.equal(special[0].multiplier, 2);
+  assert.equal((special[0].end - special[0].start) / 3600000, 12);
+});

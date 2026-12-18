@@ -1,5 +1,4 @@
 import { redirect } from 'next/navigation';
-import Link from 'next/link';
 import { requireAdmin } from '../../../lib/session';
 import { getGateway } from '../../../lib/sheets';
 import { listPlaces, listWorkers } from '@scourage/worklog-core';
@@ -25,9 +24,11 @@ export default async function ReportsPage() {
 
   return (
     <main className="mx-auto max-w-4xl p-5">
-      <div className="mb-6 flex items-center justify-between gap-3">
+      <div className="mb-6">
         <h1 className="text-xl font-semibold">Reports</h1>
-        <Link href="/admin/rest-windows" className="text-sm text-blue-700 underline">Shabbat &amp; holidays settings</Link>
+        <p className="mt-1 text-sm text-gray-500">
+          Shabbat and holiday hours are set for each place: open a place and tick &ldquo;Count Shabbat &amp; holiday hours&rdquo;.
+        </p>
       </div>
       <ReportsClient locationNames={locationNames} workerOptions={workerOptions} placesByClient={placesByClient} />
     </main>

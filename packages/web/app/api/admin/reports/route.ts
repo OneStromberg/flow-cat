@@ -12,19 +12,20 @@ import {
   listAssignments,
   computePay,
   resolveAssignmentRate,
-  hoursByEmployee,
-  hoursByLocation,
   attendanceExceptions,
   writeReportTab,
   filterAttendanceForReport,
   reportSummary,
   buildReportShifts,
+  createShiftCalculator,
   reportPeriodError,
   reportPhoneKey,
-  listRestWindows,
+  type ReportShift,
   type WorkedItem,
   type ReportSheet,
 } from '@scourage/worklog-core';
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export const runtime = 'nodejs';
 
@@ -126,9 +127,9 @@ export async function POST(req: Request) {
 
     if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_pivot') {
       // The three spreadsheets in the company layout: same effective hours (rounding, Shabbat/holiday split) in each.
-      const [places, restWindows] = await Promise.all([listPlaces(gw), listRestWindows(gw)]);
+      const places = await listPlaces(gw);
       const shifts = buildReportShifts({
-        attendance: filteredAtt, instancesById: instById, places, workers, restWindows, range: { from, to }, tz: COMPANY_TZ,
+        attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ,
       });
       const period = { from, to };
       if (type === 'report_by_object') {
@@ -152,18 +153,31 @@ export async function POST(req: Request) {
     let header: string[];
     let rows: string[][];
 
+    // The hours tables and the payroll count hours exactly like the spreadsheets: each visit through the one
+    // calculation (the place's rounding, its Shabbat/holiday hours and coefficient).
+    const needsHours = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
+    const places = needsHours ? await listPlaces(gw) : [];
+    const calcShift = createShiftCalculator({ instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ });
+    const sum = (list: ReportShift[], pick: (s: ReportShift) => number) => r2(list.reduce((t, s) => t + pick(s), 0));
+
     if (type === 'hours_employee') {
-      header = ['Worker', 'Hours'];
-      rows = hoursByEmployee(filteredAtt, { from, to }).map(({ employeePhone, hours }) => [
-        nameByPhone.get(employeePhone) ?? employeePhone,
-        String(hours),
-      ]);
+      header = ['Worker', 'Hours', 'Shabbat/holiday hours'];
+      const byWorker = new Map<string, ReportShift[]>();
+      for (const a of filteredAtt) {
+        const s = calcShift(a);
+        if (s) byWorker.set(s.workerPhone, [...(byWorker.get(s.workerPhone) ?? []), s]);
+      }
+      rows = [...byWorker.entries()]
+        .sort((x, y) => x[0].localeCompare(y[0]))
+        .map(([, list]) => [list[0].workerName, String(sum(list, (s) => s.hours)), String(sum(list, (s) => s.premiumHours))]);
     } else if (type === 'hours_location') {
-      header = ['Location', 'Hours'];
-      rows = hoursByLocation(filteredAtt, instLocById, { from, to }).map(({ location, hours }) => [
-        location,
-        String(hours),
-      ]);
+      header = ['Location', 'Hours', 'Shabbat/holiday hours'];
+      const bySite = new Map<string, ReportShift[]>();
+      for (const a of filteredAtt) {
+        const s = calcShift(a);
+        if (s) bySite.set(s.site, [...(bySite.get(s.site) ?? []), s]);
+      }
+      rows = [...bySite.entries()].map(([site, list]) => [site, String(sum(list, (s) => s.hours)), String(sum(list, (s) => s.premiumHours))]);
     } else if (type === 'exceptions') {
       header = ['Worker', 'Date', 'Location', 'Issue'];
       rows = attendanceExceptions(filteredAtt, instById, { from, to }).map(
@@ -176,10 +190,9 @@ export async function POST(req: Request) {
       );
     } else {
       // payroll
-      header = ['Worker', 'Structure', 'Hours', 'Gross', 'Bonuses', 'Penalties', 'Net'];
-      const [templates, places, assignments] = await Promise.all([
+      header = ['Worker', 'Structure', 'Hours', 'Shabbat/holiday hours', 'Gross', 'Bonuses', 'Penalties', 'Net'];
+      const [templates, assignments] = await Promise.all([
         listTemplates(gw),
-        listPlaces(gw),
         listAssignments(gw),
       ]);
 
@@ -205,7 +218,12 @@ export async function POST(req: Request) {
               (a.status === 'closed' || a.status === 'corrected')
           );
 
-          const items: WorkedItem[] = workerAtt.map((a) => {
+          const worked: ReportShift[] = [];
+          const items: WorkedItem[] = [];
+          for (const a of workerAtt) {
+            const shift = calcShift(a);
+            if (!shift) continue;
+            worked.push(shift);
             const inst = instanceMap.get(a.instanceId);
             const tmpl = inst ? templates.find((t) => t.id === inst.templateId) : undefined;
             const place = inst ? places.find((p) => p.name === inst.location) : undefined;
@@ -216,8 +234,9 @@ export async function POST(req: Request) {
               tmpl?.rate ?? '',
               place?.baseRate ?? ''
             );
-            return { date: a.date, hours: Number(a.hours) || 0, rate };
-          });
+            // Pay counts the hours at their coefficient: a Shabbat hour at 150% is 1.5 paid hours.
+            items.push({ date: a.date, hours: shift.paidHours, rate });
+          }
 
           const breakdown = computePay(
             'hourly',
@@ -226,12 +245,11 @@ export async function POST(req: Request) {
             adjustments
           );
 
-          const totalHours = items.reduce((s, i) => s + i.hours, 0);
-
           return [
             w.name,
             'hourly',
-            String(totalHours),
+            String(sum(worked, (s) => s.hours)),
+            String(sum(worked, (s) => s.premiumHours)),
             String(breakdown.gross),
             String(breakdown.bonuses),
             String(breakdown.penalties),

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveRounding, effectiveWorkedTimes, splitPremiumHours, NO_ROUNDING } from './effective-hours.ts';
-import { expandRestWindows, effectiveRestWindows, DEFAULT_WEEKLY, type RestWindow } from './rest-windows.ts';
+import { placeRestIntervals, DEFAULT_REST, type PlaceRest } from './place-rest.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
 
 const TZ = 'Asia/Jerusalem';
@@ -53,57 +53,68 @@ test('effectiveWorkedTimes: an unreadable check-in or check-out gives no hours',
 });
 
 // 2026-12-18 is a Friday (Asia/Jerusalem is UTC+2 in winter).
-const weekly = effectiveRestWindows([]);
-const windowsFor = (from: string, to: string, extra: RestWindow[] = []) =>
-  expandRestWindows([...weekly, ...extra], Date.parse(from), Date.parse(to), TZ);
+const rest = (over: Partial<PlaceRest> = {}): PlaceRest => ({ ...DEFAULT_REST, enabled: true, days: [], ...over });
+const windowsFor = (from: string, to: string, r: PlaceRest) => placeRestIntervals(r, Date.parse(from), Date.parse(to), TZ);
+const day = (start: string, end: string, multiplier = 1.5) => ({ label: 'Day', start, end, multiplier });
 
-test('the default weekly rest is Friday 16:00 to Sunday 04:00 until a weekly window is saved', () => {
-  assert.deepEqual(weekly, [DEFAULT_WEEKLY]);
-  assert.deepEqual(effectiveRestWindows([{ ...DEFAULT_WEEKLY, active: false }]), []);
-});
-
-test('Friday 12:00-20:00: 4 regular hours before the rest starts and 4 inside it', () => {
+test('a place with the box off counts nothing, even when it has special days saved', () => {
   const s = at('2026-12-18', '12:00');
   const e = at('2026-12-18', '20:00');
-  const r = splitPremiumHours(s, e, windowsFor(s, e));
-  assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours], [8, 4, 4]);
+  const off = rest({ enabled: false, days: [day('2026-12-18 10:00', '2026-12-18 22:00')] });
+  assert.deepEqual(windowsFor(s, e, off), []);
+  const r = splitPremiumHours(s, e, windowsFor(s, e, off));
+  assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours, r.paidHours], [8, 8, 0, 8]);
 });
 
-test('Saturday 23:00 to Sunday 06:00: premium until the rest ends at 04:00', () => {
+test('Friday 12:00-20:00 with the starting hours: 4 regular hours and 4 inside Shabbat, paid at 150%', () => {
+  const s = at('2026-12-18', '12:00');
+  const e = at('2026-12-18', '20:00');
+  const r = splitPremiumHours(s, e, windowsFor(s, e, rest()));
+  assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours, r.paidHours], [8, 4, 4, 10]);
+});
+
+test('Saturday 23:00 to Sunday 06:00: premium until the window ends at 04:00', () => {
   const s = at('2026-12-19', '23:00');
   const e = at('2026-12-20', '06:00');
-  const r = splitPremiumHours(s, e, windowsFor(s, e));
-  assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours, r.shabbatHours, r.holidayHours], [7, 2, 5, 5, 0]);
+  const r = splitPremiumHours(s, e, windowsFor(s, e, rest()));
+  assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours, r.shabbatHours, r.holidayHours, r.paidHours], [7, 2, 5, 5, 0, 9.5]);
 });
 
-test('a shift outside every window is entirely regular', () => {
-  const s = at('2026-12-16', '08:00');
-  const e = at('2026-12-16', '16:00');
-  const r = splitPremiumHours(s, e, windowsFor(s, e));
-  assert.deepEqual([r.regularHours, r.premiumHours], [8, 0]);
+test("a place's own hours and coefficient: Friday 17:00 to Saturday 20:00 at 200%", () => {
+  const own = rest({ weeklyStart: 'Fri 17:00', weeklyEnd: 'Sat 20:00', multiplier: 2 });
+  const s = at('2026-12-18', '12:00');
+  const e = at('2026-12-18', '20:00');
+  const r = splitPremiumHours(s, e, windowsFor(s, e, own));
+  assert.deepEqual([r.regularHours, r.premiumHours, r.paidHours], [5, 3, 11]);
+  // The same shift at a place with no setting stays plain.
+  assert.equal(splitPremiumHours(s, e, windowsFor(s, e, rest({ enabled: false }))).paidHours, 8);
 });
 
-const holiday = (start: string, end: string): RestWindow => ({ id: 'h1', kind: 'holiday', label: 'Holiday', start, end, multiplier: 1.5, active: true });
-
-test('a manually entered holiday window on a weekday counts as premium, as holiday hours', () => {
+test('a special day on a weekday counts as premium, as holiday hours, at its own coefficient', () => {
   const s = at('2026-12-21', '20:00');
   const e = at('2026-12-22', '02:00');
-  const r = splitPremiumHours(s, e, windowsFor(s, e, [holiday('2026-12-21 18:00', '2026-12-22 06:00')]));
-  assert.deepEqual([r.premiumHours, r.holidayHours, r.shabbatHours, r.regularHours], [6, 6, 0, 0]);
+  const r = splitPremiumHours(s, e, windowsFor(s, e, rest({ days: [day('2026-12-21 18:00', '2026-12-22 06:00', 2)] })));
+  assert.deepEqual([r.premiumHours, r.holidayHours, r.shabbatHours, r.regularHours, r.paidHours], [6, 6, 0, 0, 12]);
 });
 
-test('a holiday inside Shabbat is counted once, as holiday', () => {
+test('a special day inside Shabbat is counted once, as holiday, at the higher coefficient', () => {
   const s = at('2026-12-19', '08:00');
   const e = at('2026-12-19', '16:00');
-  const r = splitPremiumHours(s, e, windowsFor(s, e, [holiday('2026-12-19 00:00', '2026-12-19 12:00')]));
-  assert.deepEqual([r.premiumHours, r.holidayHours, r.shabbatHours, r.regularHours], [8, 4, 4, 0]);
+  const higherDay = splitPremiumHours(s, e, windowsFor(s, e, rest({ days: [day('2026-12-19 00:00', '2026-12-19 12:00', 2)] })));
+  assert.deepEqual([higherDay.premiumHours, higherDay.holidayHours, higherDay.shabbatHours, higherDay.regularHours], [8, 4, 4, 0]);
+  assert.equal(higherDay.paidHours, 14, '4 h at 200% + 4 h at 150%');
+  const higherWeekly = splitPremiumHours(s, e, windowsFor(s, e, rest({ multiplier: 2, days: [day('2026-12-19 00:00', '2026-12-19 12:00', 1.5)] })));
+  assert.equal(higherWeekly.paidHours, 16, 'where they overlap the higher coefficient wins');
 });
 
-test('a switched-off holiday window is ignored', () => {
-  const s = at('2026-12-21', '20:00');
-  const e = at('2026-12-22', '02:00');
-  const off = { ...holiday('2026-12-21 18:00', '2026-12-22 06:00'), active: false };
-  assert.equal(splitPremiumHours(s, e, windowsFor(s, e, [off])).premiumHours, 0);
+test('the parts always add up, even when each is rounded to two decimals', () => {
+  const s = '2026-12-18T13:50:00.000Z'; // Friday 15:50 local: 10 minutes before the window starts
+  const e = '2026-12-18T14:55:00.000Z';
+  const r = splitPremiumHours(s, e, windowsFor(s, e, rest()));
+  const cents = (n: number) => Math.round(n * 100);
+  assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours], [1.08, 0.16, 0.92], '10 + 55 minutes; the plain rounding of 0.17 + 0.92 would give 1.09');
+  assert.equal(cents(r.regularHours) + cents(r.premiumHours), cents(r.totalHours));
+  assert.equal(cents(r.shabbatHours) + cents(r.holidayHours), cents(r.premiumHours));
 });
 
 test('splitPremiumHours: empty or reversed times give zero', () => {
