@@ -234,6 +234,19 @@ test('updateWorkerProfile: writes only profile columns; admin save keeps them an
   assert.equal(w?.lang, 'ru');
 });
 
+test('updateWorkerProfile: a city written with an older spelling is the same city and is saved in the listed spelling', async () => {
+  const g = createMemoryGateway({ Workers: [['phone', 'name', 'teudat_zeut', 'lang'], ['972501111111', 'Ann', '123', 'ru']] });
+  const r = await updateWorkerProfile(g, '0501111111', {
+    city: 'קרית גת', transportation: 'car', hebrewLevel: 'mid', schedule: 'nights', contactPhone: '', workCities: ['קרית גת', 'קריית גת', 'חיפה'],
+  });
+  assert.deepEqual(r, { ok: true });
+  const w = await findWorker(g, '0501111111');
+  assert.equal(w?.city, 'קריית גת');
+  assert.deepEqual(w?.workCities, ['קריית גת', 'חיפה'], 'the same city twice becomes one');
+  const bad = await updateWorkerProfile(g, '0501111111', { city: 'Atlantis', transportation: 'car', hebrewLevel: 'mid', schedule: 'nights', contactPhone: '', workCities: [] });
+  assert.equal(bad.ok, false, 'a name that is not a locality is still refused');
+});
+
 test('setHoursApprovedUntil + hoursApproved: hours up to the date are locked', async () => {
   const { hoursApproved } = await import('./workers.ts');
   const { setHoursApprovedUntil } = await import('./add-worker.ts');

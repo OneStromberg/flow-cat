@@ -1,6 +1,7 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { normalizePhone } from './phone.ts';
-import { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, CITIES } from './worker-fields.ts';
+import { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER } from './worker-fields.ts';
+import { canonicalCity } from './israel-localities.ts';
 
 export function ageFromBirthdate(birthdate: string, now: Date = new Date()): number | null {
   const s = (birthdate ?? '').trim();
@@ -299,22 +300,24 @@ export interface WorkerProfileInput {
   workCities: string[];
 }
 
-const CITY_VALUES = new Set<string>(CITIES.map((c) => c.value));
-
 /** Worker edits their own profile answers. Touches only these columns. */
 export async function updateWorkerProfile(
   gateway: SheetsGateway,
   phone: string,
-  input: WorkerProfileInput,
+  rawInput: WorkerProfileInput,
 ): Promise<{ ok: true } | { ok: false; errors: Record<string, string> }> {
   const errors: Record<string, string> = {};
-  if (input.city && !CITY_VALUES.has(input.city)) errors.city = 'Invalid';
+  // A city saved with an older spelling (קרית גת for קריית גת) is the same city: it is saved in the listed spelling.
+  const city = rawInput.city ? canonicalCity(rawInput.city) : '';
+  const workCities = rawInput.workCities.map(canonicalCity);
+  const input: WorkerProfileInput = { ...rawInput, city: city ?? rawInput.city, workCities: workCities.map((c, i) => c ?? rawInput.workCities[i]) };
+  if (city === null) errors.city = 'Invalid';
   if (!inEnum(input.transportation, TRANSPORTATION)) errors.transportation = 'Invalid';
   if (!inEnum(input.hebrewLevel, HEBREW_LEVEL)) errors.hebrewLevel = 'Invalid';
   if (!inEnum(input.schedule, SCHEDULE)) errors.schedule = 'Invalid';
   const contact = input.contactPhone.trim() ? normalizePhone(input.contactPhone) : '';
   if (input.contactPhone.trim() && !/^972\d{8,9}$/.test(contact)) errors.contactPhone = 'Invalid';
-  if (input.workCities.some((c) => !CITY_VALUES.has(c))) errors.workCities = 'Invalid';
+  if (workCities.some((c) => c === null)) errors.workCities = 'Invalid';
   if (Object.keys(errors).length) return { ok: false, errors };
 
   const rows = await gateway.readTab('Workers');

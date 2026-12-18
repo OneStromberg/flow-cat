@@ -19,7 +19,8 @@ export {
   DEFAULT_REST, MIN_REST_MULTIPLIER, MAX_REST_MULTIPLIER, MAX_REST_DAYS,
   type PlaceRest, type RestDay, type RestKind, type Interval,
 } from './data/place-rest.ts';
-export { loadCities } from './data/cities.ts';export { appendWorkLog } from './data/worklogs.ts';
+export { loadCities } from './data/cities.ts';
+export { cityOptions, cityName, canonicalCity, type CityLang, type CityOption } from './data/israel-localities.ts';export { appendWorkLog } from './data/worklogs.ts';
 export { normalizePhone, toE164 } from './data/phone.ts';
 export type { Question, QuestionType } from './questions/types.ts';
 export { loadQuestions } from './questions/load-questions.ts';

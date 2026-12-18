@@ -3,9 +3,9 @@ import { OFFICIAL_LOCALITIES } from './israel-localities-official.ts';
 export interface Locality {
   /** Hebrew name: the canonical stored value (matches existing place/worker city data). */
   value: string;
-  /** "Русский — עברית" for the main cities, "English — עברית" for the rest (just the Hebrew name when there is no English one). */
-  label: string;
-  /** English name, used when searching. Empty when the official list gives none. */
+  /** Russian name. Only the main cities have one: the official list gives none and none is made up. */
+  ru: string;
+  /** English name (the official transliteration, title-cased). Empty when the official list gives none. */
   en: string;
 }
 
@@ -140,7 +140,7 @@ function titleCase(en: string): string {
   return en.toLowerCase().replace(/(^|[\s\-.(])([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
-const curated: Locality[] = ROWS.map(([he, ru, en]) => ({ value: he, label: `${ru} — ${he}`, en }));
+const curated: Locality[] = ROWS.map(([he, ru, en]) => ({ value: he, ru, en }));
 
 // The rest of the official list, in its own alphabetical order, skipping what the main list already has.
 const known = new Set(ROWS.map(([he]) => localityKey(he)));
@@ -150,7 +150,52 @@ for (const [he, official] of OFFICIAL_LOCALITIES) {
   if (known.has(key)) continue;
   known.add(key);
   const en = official ? titleCase(official) : '';
-  others.push({ value: he, label: en ? `${en} — ${he}` : he, en });
+  others.push({ value: he, ru: '', en });
 }
 
 export const CITIES: readonly Locality[] = [...curated, ...others];
+
+export type CityLang = 'he' | 'ru' | 'en';
+export interface CityOption {
+  /** What is stored: the Hebrew name. */
+  value: string;
+  /** The name in the user's language. */
+  label: string;
+  /** The other names, so a city is found by typing it in any language. */
+  search: string;
+}
+
+/**
+ * A city's name in the user's language: Hebrew for Hebrew, Russian for Russian, English for English. Where a
+ * language has no name for a city (Russian names exist for the main cities only) the English one is shown, then the Hebrew.
+ */
+export function cityName(c: Locality, lang: CityLang): string {
+  if (lang === 'he') return c.value;
+  if (lang === 'ru') return c.ru || c.en || c.value;
+  return c.en || c.value;
+}
+
+/**
+ * The options of a city picker, each named in the user's language. Two cities that would read the same get their
+ * Hebrew name added so they can be told apart. Typing finds a city in any of its languages.
+ */
+export function cityOptions(lang: CityLang): CityOption[] {
+  const names = CITIES.map((c) => cityName(c, lang));
+  const seen = new Map<string, number>();
+  for (const n of names) seen.set(n, (seen.get(n) ?? 0) + 1);
+  return CITIES.map((c, i) => ({
+    value: c.value,
+    label: (seen.get(names[i]) ?? 0) > 1 ? `${names[i]} — ${c.value}` : names[i],
+    search: [c.ru, c.en].filter(Boolean).join(' '),
+  }));
+}
+
+const cityByKey = new Map(CITIES.map((c) => [localityKey(c.value), c.value]));
+
+/**
+ * The stored spelling of a city: the same name written another way (קרית גת for קריית גת, with or without a quote
+ * or a hyphen) gives the listed one. null when it is not a known locality.
+ */
+export function canonicalCity(value: string): string | null {
+  return cityByKey.get(localityKey(value.trim())) ?? null;
+}
