@@ -13,7 +13,7 @@ export {
   parseBriefing, serializeBriefing, validateBriefing, isBriefingEmpty, EMPTY_BRIEFING, MAX_BRIEFING_PHOTOS, MAX_BRIEFING_TEXT, BRIEFING_PHOTO_NAME,
   type SiteBriefing, type BriefingPhoto,
 } from './data/site-briefing.ts';
-export { buildReportShifts, dayBlockHeight, monthDays, type ReportShift } from './data/hours-report.ts';
+export { buildReportShifts, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
 export {
   listRestWindows, saveRestWindow, deleteRestWindow, effectiveRestWindows, expandRestWindows,
   parseWeeklyTime, parseLocalDateTime, DEFAULT_WEEKLY, WEEKLY_ID,

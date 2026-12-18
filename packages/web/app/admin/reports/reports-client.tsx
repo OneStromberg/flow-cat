@@ -105,23 +105,32 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
     () => narrowFilters({ pairs, sites: locationNames, workers: workerOptions, selectedSites: locations, selectedPhones: employeePhones }),
     [pairs, locationNames, workerOptions, locations, employeePhones],
   );
-  // Picks that no longer fit the other list are dropped (they could not match anything).
+  // Picks that no longer fit the other list are dropped (they could not match anything), and the admin is told which.
+  const [droppedNote, setDroppedNote] = useState<string | null>(null);
   useEffect(() => {
-    if (narrowed.selectedSites.length !== locations.length) setLocations(narrowed.selectedSites);
-    if (narrowed.selectedPhones.length !== employeePhones.length) setEmployeePhones(narrowed.selectedPhones);
-  }, [narrowed, locations.length, employeePhones.length]);
+    const droppedSites = locations.filter((l) => !narrowed.selectedSites.includes(l));
+    const droppedPhones = employeePhones.filter((p) => !narrowed.selectedPhones.includes(p));
+    if (droppedSites.length === 0 && droppedPhones.length === 0) return;
+    const nameOf = (phone: string) => workerOptions.find((w) => w.phone === phone)?.name ?? phone;
+    setLocations(narrowed.selectedSites);
+    setEmployeePhones(narrowed.selectedPhones);
+    setDroppedNote(`Removed from your selection, no shifts together in this period: ${[...droppedSites, ...droppedPhones.map(nameOf)].join(', ')}.`);
+  }, [narrowed, locations, employeePhones, workerOptions]);
   const narrowing = pairs !== null && (locations.length > 0 || employeePhones.length > 0);
 
   function toggleLocation(name: string) {
+    setDroppedNote(null);
     setLocations((prev) => (prev.includes(name) ? prev.filter((l) => l !== name) : [...prev, name]));
   }
 
   function toggleEmployee(phone: string) {
+    setDroppedNote(null);
     setEmployeePhones((prev) => (prev.includes(phone) ? prev.filter((p) => p !== phone) : [...prev, phone]));
   }
 
   function onClientChange(name: string) {
     setClient(name);
+    setDroppedNote(null);
     if (name && placesByClient[name]) {
       setLocations(placesByClient[name]);
     }
@@ -130,6 +139,7 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
   async function generate() {
     setBusy(true);
     setError(null);
+    setDroppedNote(null);
     setResult(null);
     setDownloadedFile(null);
     try {
@@ -282,6 +292,19 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
           {busy ? 'Generating…' : 'Generate'}
         </button>
       </div>
+
+      {droppedNote && (
+        <div role="status" className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {droppedNote}
+        </div>
+      )}
+
+      {TABLE_REPORTS.includes(type) && (
+        <p className="text-xs text-gray-500">
+          This table adds up the hours as recorded at check-out. The spreadsheet reports (by site, by worker, pivot) apply
+          shift-time rounding and split Shabbat and holiday hours, so their totals can differ.
+        </p>
+      )}
 
       {error && (
         <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

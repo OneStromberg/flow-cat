@@ -23,7 +23,9 @@ export interface ReportShift {
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const njoin = (p: string) => (/^\d+$/.test(p) ? normalizePhone(p) : p);
+/** How a worker is identified across the report: phones typed differently (050… / 9725…) are the same worker. */
+export const reportPhoneKey = (p: string): string => (/^\d+$/.test(p) ? normalizePhone(p) : p);
+const njoin = reportPhoneKey;
 
 function hmInTz(ms: number, tz: string): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms)).replace('24:', '00:');
@@ -34,11 +36,24 @@ function addDays(date: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
-/** Every calendar day from `from` to `to`, inclusive (YYYY-MM-DD). */
+/** The longest period the day-block spreadsheets cover: more than this and they would end early. */
+export const MAX_REPORT_DAYS = 400;
+
+/** Every calendar day from `from` to `to`, inclusive (YYYY-MM-DD), up to MAX_REPORT_DAYS. */
 export function monthDays(from: string, to: string): string[] {
   const out: string[] = [];
-  for (let d = from; d <= to && out.length < 400; d = addDays(d, 1)) out.push(d);
+  for (let d = from; d <= to && out.length < MAX_REPORT_DAYS; d = addDays(d, 1)) out.push(d);
   return out;
+}
+
+/** Why a period cannot be used for the day-block spreadsheets, or null when it can. */
+export function reportPeriodError(from: string, to: string): string | null {
+  const valid = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+  if (!valid(from) || !valid(to)) return 'The period must be two dates (YYYY-MM-DD).';
+  if (from > to) return 'The start date is after the end date.';
+  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+  if (days > MAX_REPORT_DAYS) return `The period is ${days} days; these spreadsheets cover at most ${MAX_REPORT_DAYS} days. Pick a shorter period.`;
+  return null;
 }
 
 /** Rows per day block: the largest number of shifts on any one day, so every day block has the same height. */

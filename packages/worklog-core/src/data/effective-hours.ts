@@ -45,14 +45,17 @@ export interface WorkedTimes {
  *    threshold of the scheduled start counts from the scheduled start (a few minutes' lateness is not deducted).
  *  - End: the actual check-out, or the scheduled end when it is within the threshold.
  * Everything else uses the actual time.
+ * Times count in whole minutes (a check-in at 15:04:40 counts as 15:04): that is how the spreadsheets show them,
+ * so the hours of a row are always what its Start and End cells give, and a sheet can be checked by hand.
  */
 export function effectiveWorkedTimes(args: {
   scheduledStart: string; scheduledEnd: string; checkIn: string; checkOut: string; rounding: RoundingRule;
 }): WorkedTimes {
-  const ss = Date.parse(args.scheduledStart);
-  const se = Date.parse(args.scheduledEnd);
-  const ci = Date.parse(args.checkIn);
-  const co = Date.parse(args.checkOut);
+  const wholeMinute = (iso: string) => Math.floor(Date.parse(iso) / 60000) * 60000;
+  const ss = wholeMinute(args.scheduledStart);
+  const se = wholeMinute(args.scheduledEnd);
+  const ci = wholeMinute(args.checkIn);
+  const co = wholeMinute(args.checkOut);
   if (!Number.isFinite(ci) || !Number.isFinite(co)) return { start: '', end: '', hours: 0 };
   const tol = args.rounding.enabled ? args.rounding.maxMins * 60000 : -1;
   let start = ci;

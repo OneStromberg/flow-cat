@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReportShifts, dayBlockHeight, monthDays } from './hours-report.ts';
+import { buildReportShifts, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, MAX_REPORT_DAYS } from './hours-report.ts';
 import type { Attendance } from './attendance.ts';
 import type { ShiftInstance } from './shift-instances.ts';
 import type { Place } from './places.ts';
@@ -49,6 +49,21 @@ test('buildReportShifts: effective times in company wall-clock, hours and the Sh
   assert.deepEqual([rows[1].start, rows[1].end, rows[1].hours, rows[1].regularHours, rows[1].premiumHours], ['22:00', '06:00', 8, 2, 6]);
 });
 
+test('buildReportShifts: hours are always the difference of the Start and End a row shows, seconds or not', () => {
+  const rows = buildReportShifts({
+    ...base,
+    places: [place('Site A')],
+    attendance: [
+      // 15:04:40 → 22:06:10 shows as 15:04 → 22:06 (7h02m), not 7h01m30s
+      att('a1', 'i1', '972501', '2026-12-16', `${at('2026-12-16', '15:04').slice(0, 17)}40.000Z`, `${at('2026-12-16', '22:06').slice(0, 17)}10.000Z`),
+    ],
+  });
+  assert.deepEqual([rows[0].start, rows[0].end, rows[0].hours], ['15:04', '22:06', 7.03]);
+  const mins = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
+  assert.equal(rows[0].hours, Math.round(((mins(rows[0].end) - mins(rows[0].start)) / 60) * 100) / 100);
+  assert.equal(rows[0].regularHours + rows[0].premiumHours, rows[0].hours, 'the split adds up to the same hours');
+});
+
 test('buildReportShifts: place rounding snaps start/end to the schedule; a worker "off" overrides the place', () => {
   const places = [place('Site A', { roundShiftTimes: true, roundMaxMins: '10' })];
   const attendance = [
@@ -92,4 +107,22 @@ test('dayBlockHeight: every day gets the height of the busiest day (at least 1)'
 test('monthDays lists every calendar day from..to', () => {
   assert.deepEqual(monthDays('2026-12-30', '2027-01-02'), ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02']);
   assert.equal(monthDays('2026-12-01', '2026-12-31').length, 31);
+});
+
+test('reportPhoneKey: the same worker typed 050… or 9725… is one worker; other ids are left alone', () => {
+  assert.equal(reportPhoneKey('0501234567'), reportPhoneKey('972501234567'));
+  assert.equal(reportPhoneKey('972501234567'), '972501234567');
+  assert.equal(reportPhoneKey('w-1'), 'w-1');
+});
+
+test('reportPeriodError: a period the day-block sheets cannot cover is refused instead of being cut short', () => {
+  assert.equal(reportPeriodError('2026-12-01', '2026-12-31'), null);
+  assert.equal(reportPeriodError('2026-12-01', '2026-12-01'), null, 'one day is fine');
+  assert.equal(monthDays('2025-01-01', '2026-12-31').length, MAX_REPORT_DAYS, 'the sheet itself would stop at the limit');
+  assert.match(reportPeriodError('2025-01-01', '2026-12-31') ?? '', /730 days.*at most 400/);
+  assert.equal(reportPeriodError('2026-01-01', '2027-02-04'), null, 'exactly 400 days is allowed');
+  assert.match(reportPeriodError('2026-01-01', '2027-02-05') ?? '', /401 days/);
+  assert.match(reportPeriodError('2026-12-31', '2026-12-01') ?? '', /after the end/);
+  assert.match(reportPeriodError('', '2026-12-01') ?? '', /two dates/);
+  assert.match(reportPeriodError('2026-13-45', '2026-12-01') ?? '', /two dates/);
 });

@@ -43,6 +43,11 @@ test('effectiveWorkedTimes: with rounding off the actual times count, and early 
   assert.equal(earlyRounded.start, '2026-12-16T15:00:00.000Z');
 });
 
+test('effectiveWorkedTimes: times count in whole minutes, so the hours match the Start and End a sheet shows', () => {
+  const w = effectiveWorkedTimes({ ...sched, checkIn: '2026-12-16T15:04:40.000Z', checkOut: '2026-12-16T22:06:10.000Z', rounding: NO_ROUNDING });
+  assert.deepEqual([w.start, w.end, w.hours], ['2026-12-16T15:04:00.000Z', '2026-12-16T22:06:00.000Z', 7.03]);
+});
+
 test('effectiveWorkedTimes: an unreadable check-in or check-out gives no hours', () => {
   assert.deepEqual(effectiveWorkedTimes({ ...sched, checkIn: '', checkOut: '2026-12-16T22:00:00.000Z', rounding: ten }), { start: '', end: '', hours: 0 });
 });

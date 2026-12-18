@@ -19,6 +19,8 @@ import {
   filterAttendanceForReport,
   reportSummary,
   buildReportShifts,
+  reportPeriodError,
+  reportPhoneKey,
   listRestWindows,
   type WorkedItem,
   type ReportSheet,
@@ -102,6 +104,11 @@ export async function POST(req: Request) {
   if (!from || !to) {
     return Response.json({ error: 'from and to are required' }, { status: 400 });
   }
+  // The day-by-day spreadsheets list every day of the period, so a period they cannot cover is refused, not cut short.
+  if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_pivot') {
+    const periodError = reportPeriodError(from, to);
+    if (periodError) return Response.json({ error: periodError }, { status: 400 });
+  }
 
   try {
     const gw = getGateway();
@@ -128,7 +135,9 @@ export async function POST(req: Request) {
         return fileResponse(siteReportWorkbook(shifts, period, locations), `report by-site ${from}..${to}.xlsx`);
       }
       if (type === 'report_by_person') {
-        const chosen = workers.filter((w) => employeePhones.includes(w.phone)).map((w) => ({ phone: w.phone, name: w.name }));
+        // The same key the shifts use, so a chosen worker with no shifts still gets its (empty) sheet, once.
+        const chosenKeys = new Set(employeePhones.map(reportPhoneKey));
+        const chosen = workers.filter((w) => chosenKeys.has(reportPhoneKey(w.phone))).map((w) => ({ phone: reportPhoneKey(w.phone), name: w.name }));
         return fileResponse(workerReportWorkbook(shifts, period, chosen), `report by-worker ${from}..${to}.xlsx`);
       }
       return fileResponse(pivotReportWorkbook(shifts, period), `report pivot ${from}..${to}.xlsx`);
