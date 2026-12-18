@@ -13,7 +13,8 @@ export {
   parseBriefing, serializeBriefing, validateBriefing, isBriefingEmpty, EMPTY_BRIEFING, MAX_BRIEFING_PHOTOS, MAX_BRIEFING_TEXT, BRIEFING_PHOTO_NAME,
   type SiteBriefing, type BriefingPhoto,
 } from './data/site-briefing.ts';
-export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
+export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, sumHours, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
+export { hoursByWorkerTable, hoursBySiteTable, payrollTable, type TableResult, type HoursContext, type PayrollContext } from './data/hours-tables.ts';
 export {
   parseRest, serializeRest, validateRest, placeRestIntervals, parseWeeklyTime, parseLocalDateTime,
   DEFAULT_REST, MIN_REST_MULTIPLIER, MAX_REST_MULTIPLIER, MAX_REST_DAYS,

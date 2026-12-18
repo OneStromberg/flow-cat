@@ -93,11 +93,11 @@ test('buildReportShifts: hours are always the difference of the Start and End a 
     ...base,
     places: [place('Site A')],
     attendance: [
-      // 15:04:40 → 22:06:10 shows as 15:04 → 22:06 (7h02m), not 7h01m30s
+      // 15:04:40 → 22:06:10 shows as 15:05 → 22:06 (7h01m), not 7h01m30s
       att('a1', 'i1', '972501', '2026-12-16', `${at('2026-12-16', '15:04').slice(0, 17)}40.000Z`, `${at('2026-12-16', '22:06').slice(0, 17)}10.000Z`),
     ],
   });
-  assert.deepEqual([rows[0].start, rows[0].end, rows[0].hours], ['15:04', '22:06', 7.03]);
+  assert.deepEqual([rows[0].start, rows[0].end, rows[0].hours], ['15:05', '22:06', 7.02]);
   const mins = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
   assert.equal(rows[0].hours, Math.round(((mins(rows[0].end) - mins(rows[0].start)) / 60) * 100) / 100);
   assert.equal(rows[0].regularHours + rows[0].premiumHours, rows[0].hours, 'the split adds up to the same hours');

@@ -10,22 +10,18 @@ import {
   listPlaces,
   listAdjustments,
   listAssignments,
-  computePay,
-  resolveAssignmentRate,
   attendanceExceptions,
   writeReportTab,
   filterAttendanceForReport,
   reportSummary,
   buildReportShifts,
-  createShiftCalculator,
+  hoursByWorkerTable,
+  hoursBySiteTable,
+  payrollTable,
   reportPeriodError,
   reportPhoneKey,
-  type ReportShift,
-  type WorkedItem,
   type ReportSheet,
 } from '@scourage/worklog-core';
-
-const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export const runtime = 'nodejs';
 
@@ -154,30 +150,15 @@ export async function POST(req: Request) {
     let rows: string[][];
 
     // The hours tables and the payroll count hours exactly like the spreadsheets: each visit through the one
-    // calculation (the place's rounding, its Shabbat/holiday hours and coefficient).
+    // calculation (the place's rounding, its Shabbat/holiday hours and coefficient). See hours-tables.ts.
     const needsHours = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
     const places = needsHours ? await listPlaces(gw) : [];
-    const calcShift = createShiftCalculator({ instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ });
-    const sum = (list: ReportShift[], pick: (s: ReportShift) => number) => r2(list.reduce((t, s) => t + pick(s), 0));
+    const hoursContext = { attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ };
 
     if (type === 'hours_employee') {
-      header = ['Worker', 'Hours', 'Shabbat/holiday hours'];
-      const byWorker = new Map<string, ReportShift[]>();
-      for (const a of filteredAtt) {
-        const s = calcShift(a);
-        if (s) byWorker.set(s.workerPhone, [...(byWorker.get(s.workerPhone) ?? []), s]);
-      }
-      rows = [...byWorker.entries()]
-        .sort((x, y) => x[0].localeCompare(y[0]))
-        .map(([, list]) => [list[0].workerName, String(sum(list, (s) => s.hours)), String(sum(list, (s) => s.premiumHours))]);
+      ({ header, rows } = hoursByWorkerTable(hoursContext));
     } else if (type === 'hours_location') {
-      header = ['Location', 'Hours', 'Shabbat/holiday hours'];
-      const bySite = new Map<string, ReportShift[]>();
-      for (const a of filteredAtt) {
-        const s = calcShift(a);
-        if (s) bySite.set(s.site, [...(bySite.get(s.site) ?? []), s]);
-      }
-      rows = [...bySite.entries()].map(([site, list]) => [site, String(sum(list, (s) => s.hours)), String(sum(list, (s) => s.premiumHours))]);
+      ({ header, rows } = hoursBySiteTable(hoursContext));
     } else if (type === 'exceptions') {
       header = ['Worker', 'Date', 'Location', 'Issue'];
       rows = attendanceExceptions(filteredAtt, instById, { from, to }).map(
@@ -190,73 +171,12 @@ export async function POST(req: Request) {
       );
     } else {
       // payroll
-      header = ['Worker', 'Structure', 'Hours', 'Shabbat/holiday hours', 'Gross', 'Bonuses', 'Penalties', 'Net'];
-      const [templates, assignments] = await Promise.all([
+      const [templates, assignments, adjustments] = await Promise.all([
         listTemplates(gw),
         listAssignments(gw),
+        listAdjustments(gw, { from, to }),
       ]);
-
-      const instanceMap = new Map(
-        instances.map((inst) => [
-          inst.id,
-          { templateId: inst.templateId, location: inst.location },
-        ])
-      );
-
-      const assignmentRateByKey = new Map(
-        assignments.map((a) => [`${a.instanceId}|${a.employeePhone}`, a.rate])
-      );
-
-      const activeWorkers = workers.filter((w) => w.active && (!employeePhone || w.phone === employeePhone));
-      rows = await Promise.all(
-        activeWorkers.map(async (w) => {
-          const adjustments = await listAdjustments(gw, { employeePhone: w.phone, from, to });
-
-          const workerAtt = filteredAtt.filter(
-            (a) =>
-              a.employeePhone === w.phone &&
-              (a.status === 'closed' || a.status === 'corrected')
-          );
-
-          const worked: ReportShift[] = [];
-          const items: WorkedItem[] = [];
-          for (const a of workerAtt) {
-            const shift = calcShift(a);
-            if (!shift) continue;
-            worked.push(shift);
-            const inst = instanceMap.get(a.instanceId);
-            const tmpl = inst ? templates.find((t) => t.id === inst.templateId) : undefined;
-            const place = inst ? places.find((p) => p.name === inst.location) : undefined;
-            const assignmentRate = assignmentRateByKey.get(`${a.instanceId}|${w.phone}`) ?? '';
-            const rate = resolveAssignmentRate(
-              assignmentRate,
-              w.payRate ?? '',
-              tmpl?.rate ?? '',
-              place?.baseRate ?? ''
-            );
-            // Pay counts the hours at their coefficient: a Shabbat hour at 150% is 1.5 paid hours.
-            items.push({ date: a.date, hours: shift.paidHours, rate });
-          }
-
-          const breakdown = computePay(
-            'hourly',
-            Number(w.payRate) || 0,
-            items,
-            adjustments
-          );
-
-          return [
-            w.name,
-            'hourly',
-            String(sum(worked, (s) => s.hours)),
-            String(sum(worked, (s) => s.premiumHours)),
-            String(breakdown.gross),
-            String(breakdown.bonuses),
-            String(breakdown.penalties),
-            String(breakdown.net),
-          ];
-        })
-      );
+      ({ header, rows } = payrollTable({ ...hoursContext, templates, assignments, adjustments, onlyPhone: employeePhone }));
     }
 
     // The simple table reports can be downloaded as a real spreadsheet (no CSV encoding problems).

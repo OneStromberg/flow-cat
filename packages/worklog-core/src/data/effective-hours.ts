@@ -37,7 +37,10 @@ export interface WorkedTimes {
   /** Effective start and end as ISO instants ('' when the visit has no usable times). */
   start: string;
   end: string;
+  /** Hours to two decimals, as shown. */
   hours: number;
+  /** The same hours unrounded (whole minutes ÷ 60): what totals and pay are added up from. */
+  hoursExact: number;
 }
 
 /**
@@ -46,25 +49,26 @@ export interface WorkedTimes {
  *    threshold of the scheduled start counts from the scheduled start (a few minutes' lateness is not deducted).
  *  - End: the actual check-out, or the scheduled end when it is within the threshold.
  * Everything else uses the actual time.
- * Times count in whole minutes (a check-in at 15:04:40 counts as 15:04): that is how the spreadsheets show them,
- * so the hours of a row are always what its Start and End cells give, and a sheet can be checked by hand.
+ * Times are rounded to the nearest minute (15:04:40 counts as 15:05, 15:04:29 as 15:04; exactly 30 seconds rounds
+ * up): that is how the spreadsheets show them, so the hours of a row are always what its Start and End cells give,
+ * and a sheet can be checked by hand.
  */
 export function effectiveWorkedTimes(args: {
   scheduledStart: string; scheduledEnd: string; checkIn: string; checkOut: string; rounding: RoundingRule;
 }): WorkedTimes {
-  const wholeMinute = (iso: string) => Math.floor(Date.parse(iso) / 60000) * 60000;
+  const wholeMinute = (iso: string) => Math.round(Date.parse(iso) / 60000) * 60000;
   const ss = wholeMinute(args.scheduledStart);
   const se = wholeMinute(args.scheduledEnd);
   const ci = wholeMinute(args.checkIn);
   const co = wholeMinute(args.checkOut);
-  if (!Number.isFinite(ci) || !Number.isFinite(co)) return { start: '', end: '', hours: 0 };
+  if (!Number.isFinite(ci) || !Number.isFinite(co)) return { start: '', end: '', hours: 0, hoursExact: 0 };
   const tol = args.rounding.enabled ? args.rounding.maxMins * 60000 : -1;
   let start = ci;
   if (Number.isFinite(ss)) start = Math.abs(ci - ss) <= tol ? ss : Math.max(ci, ss);
   let end = co;
   if (Number.isFinite(se) && Math.abs(co - se) <= tol) end = se;
-  const hours = r2(Math.max(0, end - start) / 3600000);
-  return { start: new Date(start).toISOString(), end: new Date(Math.max(start, end)).toISOString(), hours };
+  const hoursExact = Math.max(0, end - start) / 3600000;
+  return { start: new Date(start).toISOString(), end: new Date(Math.max(start, end)).toISOString(), hours: r2(hoursExact), hoursExact };
 }
 
 export interface HoursSplit {
@@ -78,6 +82,10 @@ export interface HoursSplit {
    * (2 h inside a 150% window count as 3). Payroll multiplies this by the hourly rate.
    */
   paidHours: number;
+  /** The total, premium and paid hours unrounded: what totals and pay are added up from, rounded once at the end. */
+  totalHoursExact: number;
+  premiumHoursExact: number;
+  paidHoursExact: number;
 }
 
 /**
@@ -89,7 +97,10 @@ export function splitPremiumHours(startIso: string, endIso: string, windows: Int
   const start = Date.parse(startIso);
   const end = Date.parse(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-    return { totalHours: 0, regularHours: 0, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: 0 };
+    return {
+      totalHours: 0, regularHours: 0, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: 0,
+      totalHoursExact: 0, premiumHoursExact: 0, paidHoursExact: 0,
+    };
   }
   const cuts = new Set<number>([start, end]);
   for (const w of windows) {
@@ -122,5 +133,8 @@ export function splitPremiumHours(startIso: string, endIso: string, windows: Int
     shabbatHours: r2(premiumHours - holidayHours),
     holidayHours,
     paidHours: h(paid),
+    totalHoursExact: (end - start) / 3600000,
+    premiumHoursExact: (shabbat + holiday) / 3600000,
+    paidHoursExact: paid / 3600000,
   };
 }

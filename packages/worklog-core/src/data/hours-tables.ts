@@ -1,0 +1,110 @@
+import type { Attendance } from './attendance.ts';
+import type { ShiftInstance } from './shift-instances.ts';
+import type { ShiftTemplate } from './shift-templates.ts';
+import type { ShiftAssignment } from './shift-assignments.ts';
+import type { Place } from './places.ts';
+import type { Worker } from './workers.ts';
+import { computePay, resolveAssignmentRate, type Adjustment, type WorkedItem } from './payroll.ts';
+import { createShiftCalculator, reportPhoneKey, sumHours, type ReportShift } from './hours-report.ts';
+
+/**
+ * The hours tables and the payroll. Every visit goes through the one shared calculation (the place's rounding, its
+ * Shabbat/holiday hours and coefficients), the same as the spreadsheets. Workers are matched with the same phone key
+ * as the reports, so a number written 050… and 9725… is one worker everywhere: visits, assignment rates, adjustments.
+ */
+export interface TableResult { header: string[]; rows: string[][] }
+
+export interface HoursContext {
+  /** Visits already narrowed to the chosen places and workers. */
+  attendance: Attendance[];
+  instancesById: Map<string, ShiftInstance>;
+  places: Place[];
+  workers: Worker[];
+  range: { from: string; to: string };
+  tz: string;
+}
+
+function shiftsOf(ctx: HoursContext): Array<{ attendance: Attendance; shift: ReportShift }> {
+  const calc = createShiftCalculator(ctx);
+  const out: Array<{ attendance: Attendance; shift: ReportShift }> = [];
+  for (const attendance of ctx.attendance) {
+    const shift = calc(attendance);
+    if (shift) out.push({ attendance, shift });
+  }
+  return out;
+}
+
+const text = (n: number) => String(n);
+
+export function hoursByWorkerTable(ctx: HoursContext): TableResult {
+  const byWorker = new Map<string, ReportShift[]>();
+  for (const { shift } of shiftsOf(ctx)) byWorker.set(shift.workerPhone, [...(byWorker.get(shift.workerPhone) ?? []), shift]);
+  const rows = [...byWorker.entries()]
+    .sort((x, y) => x[0].localeCompare(y[0]))
+    .map(([, list]) => [list[0].workerName, text(sumHours(list, (s) => s.hoursExact)), text(sumHours(list, (s) => s.premiumHoursExact))]);
+  return { header: ['Worker', 'Hours', 'Shabbat/holiday hours'], rows };
+}
+
+export function hoursBySiteTable(ctx: HoursContext): TableResult {
+  const bySite = new Map<string, ReportShift[]>();
+  for (const { shift } of shiftsOf(ctx)) bySite.set(shift.site, [...(bySite.get(shift.site) ?? []), shift]);
+  const rows = [...bySite.entries()].map(([site, list]) => [site, text(sumHours(list, (s) => s.hoursExact)), text(sumHours(list, (s) => s.premiumHoursExact))]);
+  return { header: ['Location', 'Hours', 'Shabbat/holiday hours'], rows };
+}
+
+export interface PayrollContext extends HoursContext {
+  templates: ShiftTemplate[];
+  assignments: ShiftAssignment[];
+  /** The adjustments (bonuses and penalties) of the period, for everybody. */
+  adjustments: Adjustment[];
+  /** One worker only (any phone format); empty = every active worker. */
+  onlyPhone?: string;
+}
+
+export function payrollTable(ctx: PayrollContext): TableResult {
+  const placeByName = new Map(ctx.places.map((p) => [p.name, p]));
+  const templateById = new Map(ctx.templates.map((t) => [t.id, t]));
+  const rateByAssignment = new Map(ctx.assignments.map((a) => [`${a.instanceId}|${reportPhoneKey(a.employeePhone)}`, a.rate]));
+
+  const visitsByWorker = new Map<string, Array<{ attendance: Attendance; shift: ReportShift }>>();
+  for (const v of shiftsOf(ctx)) visitsByWorker.set(v.shift.workerPhone, [...(visitsByWorker.get(v.shift.workerPhone) ?? []), v]);
+  const adjustmentsByWorker = new Map<string, Adjustment[]>();
+  for (const adj of ctx.adjustments) {
+    const key = reportPhoneKey(adj.employeePhone);
+    adjustmentsByWorker.set(key, [...(adjustmentsByWorker.get(key) ?? []), adj]);
+  }
+
+  // A phone typed with spaces, dashes or brackets (050-123-4567) is still that worker.
+  const only = ctx.onlyPhone ? reportPhoneKey(ctx.onlyPhone.replace(/[\s\-().+]/g, '')) : '';
+  const rows = ctx.workers
+    .filter((w) => w.active && (!only || reportPhoneKey(w.phone) === only))
+    .map((w) => {
+      const key = reportPhoneKey(w.phone);
+      const visits = visitsByWorker.get(key) ?? [];
+      const items: WorkedItem[] = visits.map(({ attendance: a, shift }) => {
+        const inst = ctx.instancesById.get(a.instanceId);
+        const rate = resolveAssignmentRate(
+          rateByAssignment.get(`${a.instanceId}|${key}`) ?? '',
+          w.payRate ?? '',
+          (inst ? templateById.get(inst.templateId)?.rate : '') ?? '',
+          (inst ? placeByName.get(inst.location)?.baseRate : '') ?? '',
+        );
+        // Pay counts the hours at their coefficient (a Shabbat hour at 150% is 1.5 paid hours), exact: it is
+        // multiplied by the rate and added up first and rounded once, at the end.
+        return { date: a.date, hours: shift.paidHoursExact, rate };
+      });
+      const breakdown = computePay('hourly', Number(w.payRate) || 0, items, adjustmentsByWorker.get(key) ?? []);
+      const shifts = visits.map((v) => v.shift);
+      return [
+        w.name,
+        'hourly',
+        text(sumHours(shifts, (s) => s.hoursExact)),
+        text(sumHours(shifts, (s) => s.premiumHoursExact)),
+        text(breakdown.gross),
+        text(breakdown.bonuses),
+        text(breakdown.penalties),
+        text(breakdown.net),
+      ];
+    });
+  return { header: ['Worker', 'Structure', 'Hours', 'Shabbat/holiday hours', 'Gross', 'Bonuses', 'Penalties', 'Net'], rows };
+}

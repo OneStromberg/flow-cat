@@ -22,7 +22,15 @@ export interface ReportShift {
   holidayHours: number;
   /** Hours the visit pays: regular hours plus premium hours times their coefficient. */
   paidHours: number;
+  /** The hours, the premium hours and the paid hours unrounded: totals and pay add these up and round once. */
+  hoursExact: number;
+  premiumHoursExact: number;
+  paidHoursExact: number;
 }
+
+/** Adds up an exact value over visits and rounds once, to two decimals. */
+export const sumHours = (list: ReportShift[], pick: (s: ReportShift) => number): number =>
+  Math.round(list.reduce((t, s) => t + pick(s), 0) * 100) / 100;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 /** A corrected visit whose stored hours differ from its check-in to check-out by more than this (in hours) was typed by hand. */
@@ -121,8 +129,12 @@ export function createShiftCalculator(args: {
 
     if (!worked.start || typedByHand) {
       // An old record without usable check-in/out times, or hours set by hand: all we have is the stored hours.
-      const hours = r2(Number(a.hours) || 0);
-      return { ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours };
+      const exact = Number(a.hours) || 0;
+      const hours = r2(exact);
+      return {
+        ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours,
+        hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact,
+      };
     }
     const split = splitPremiumHours(worked.start, worked.end, intervalsFor(place));
     return {
@@ -135,6 +147,9 @@ export function createShiftCalculator(args: {
       shabbatHours: split.shabbatHours,
       holidayHours: split.holidayHours,
       paidHours: split.paidHours,
+      hoursExact: worked.hoursExact,
+      premiumHoursExact: split.premiumHoursExact,
+      paidHoursExact: split.paidHoursExact,
     };
   };
 }

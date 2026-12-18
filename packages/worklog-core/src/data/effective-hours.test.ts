@@ -43,13 +43,33 @@ test('effectiveWorkedTimes: with rounding off the actual times count, and early 
   assert.equal(earlyRounded.start, '2026-12-16T15:00:00.000Z');
 });
 
-test('effectiveWorkedTimes: times count in whole minutes, so the hours match the Start and End a sheet shows', () => {
+test('effectiveWorkedTimes: times are rounded to the nearest minute, so the hours match the Start and End a sheet shows', () => {
   const w = effectiveWorkedTimes({ ...sched, checkIn: '2026-12-16T15:04:40.000Z', checkOut: '2026-12-16T22:06:10.000Z', rounding: NO_ROUNDING });
-  assert.deepEqual([w.start, w.end, w.hours], ['2026-12-16T15:04:00.000Z', '2026-12-16T22:06:00.000Z', 7.03]);
+  assert.deepEqual([w.start, w.end, w.hours], ['2026-12-16T15:05:00.000Z', '2026-12-16T22:06:00.000Z', 7.02]);
+  const late = effectiveWorkedTimes({ scheduledStart: '2026-12-16T08:00:00.000Z', scheduledEnd: '2026-12-16T16:00:00.000Z', checkIn: '2026-12-16T08:10:50.000Z', checkOut: '2026-12-16T16:05:20.000Z', rounding: NO_ROUNDING });
+  assert.deepEqual([late.start, late.end, late.hours], ['2026-12-16T08:11:00.000Z', '2026-12-16T16:05:00.000Z', 7.9]);
+});
+
+test('effectiveWorkedTimes: 29 seconds round down, exactly 30 round up', () => {
+  const at = (hms: string) => effectiveWorkedTimes({ ...sched, checkIn: `2026-12-16T15:04:${hms}.000Z`, checkOut: '2026-12-16T22:00:00.000Z', rounding: NO_ROUNDING }).start;
+  assert.equal(at('29'), '2026-12-16T15:04:00.000Z');
+  assert.equal(at('30'), '2026-12-16T15:05:00.000Z');
+  assert.equal(at('59'), '2026-12-16T15:05:00.000Z');
+  const out = (hms: string) => effectiveWorkedTimes({ ...sched, checkIn: '2026-12-16T15:00:00.000Z', checkOut: `2026-12-16T21:59:${hms}.000Z`, rounding: NO_ROUNDING }).end;
+  assert.equal(out('29'), '2026-12-16T21:59:00.000Z');
+  assert.equal(out('30'), '2026-12-16T22:00:00.000Z', 'a check-out at 21:59:30 counts as 22:00');
+});
+
+test('effectiveWorkedTimes: a check-out that rounds up never ends before the start, and the exact hours are kept unrounded', () => {
+  const zero = effectiveWorkedTimes({ ...sched, checkIn: '2026-12-16T15:00:10.000Z', checkOut: '2026-12-16T15:00:20.000Z', rounding: NO_ROUNDING });
+  assert.deepEqual([zero.start, zero.end, zero.hours], ['2026-12-16T15:00:00.000Z', '2026-12-16T15:00:00.000Z', 0]);
+  const w = effectiveWorkedTimes({ ...sched, checkIn: '2026-12-16T15:00:00.000Z', checkOut: '2026-12-16T22:07:00.000Z', rounding: NO_ROUNDING });
+  assert.equal(w.hours, 7.12);
+  assert.equal(w.hoursExact, 427 / 60, 'unrounded: whole minutes divided by 60');
 });
 
 test('effectiveWorkedTimes: an unreadable check-in or check-out gives no hours', () => {
-  assert.deepEqual(effectiveWorkedTimes({ ...sched, checkIn: '', checkOut: '2026-12-16T22:00:00.000Z', rounding: ten }), { start: '', end: '', hours: 0 });
+  assert.deepEqual(effectiveWorkedTimes({ ...sched, checkIn: '', checkOut: '2026-12-16T22:00:00.000Z', rounding: ten }), { start: '', end: '', hours: 0, hoursExact: 0 });
 });
 
 // 2026-12-18 is a Friday (Asia/Jerusalem is UTC+2 in winter).
@@ -115,6 +135,25 @@ test('the parts always add up, even when each is rounded to two decimals', () =>
   assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours], [1.08, 0.16, 0.92], '10 + 55 minutes; the plain rounding of 0.17 + 0.92 would give 1.09');
   assert.equal(cents(r.regularHours) + cents(r.premiumHours), cents(r.totalHours));
   assert.equal(cents(r.shabbatHours) + cents(r.holidayHours), cents(r.premiumHours));
+});
+
+test('the weekly window is wall-clock time, so it holds across the Israeli clock changes (a Friday in March, a Sunday in October)', () => {
+  // 2027-03-26 (Friday): the clocks go forward at 02:00, so Friday 12:00-20:00 is still 4 h before and 4 h inside the window.
+  const marchStart = at('2027-03-26', '12:00');
+  const marchEnd = at('2027-03-26', '20:00');
+  const march = splitPremiumHours(marchStart, marchEnd, windowsFor(marchStart, marchEnd, rest()));
+  assert.deepEqual([march.totalHours, march.regularHours, march.premiumHours], [8, 4, 4]);
+  // The night after: Saturday 22:00 to Sunday 06:00 is 8 h; premium until 04:00 (6 h).
+  const nightStart = at('2027-03-27', '22:00');
+  const nightEnd = at('2027-03-28', '06:00');
+  const night = splitPremiumHours(nightStart, nightEnd, windowsFor(nightStart, nightEnd, rest()));
+  assert.deepEqual([night.totalHours, night.regularHours, night.premiumHours], [8, 2, 6]);
+  // 2027-10-31 (Sunday): the clocks go back at 02:00, so the night Saturday 22:00 to Sunday 06:00 is 9 real hours;
+  // the window still ends at 04:00 wall-clock, which is 7 real hours after the start.
+  const octStart = at('2027-10-30', '22:00');
+  const octEnd = at('2027-10-31', '06:00');
+  const oct = splitPremiumHours(octStart, octEnd, windowsFor(octStart, octEnd, rest()));
+  assert.deepEqual([oct.totalHours, oct.regularHours, oct.premiumHours], [9, 2, 7]);
 });
 
 test('splitPremiumHours: empty or reversed times give zero', () => {
