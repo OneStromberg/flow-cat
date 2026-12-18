@@ -11,11 +11,13 @@ export type RestForm = {
   startDay: string; startTime: string;
   endDay: string; endTime: string;
   percent: string;
+  /** What the client is billed in the windows, in percent (100 = the premium is not billed). */
+  billingPercent: string;
   days: RestDayForm[];
 };
 
 /** What a place starts from: not counted. The hours shown when the box is ticked are a starting point to edit. */
-export const EMPTY_REST: RestForm = { enabled: false, startDay: 'Fri', startTime: '16:00', endDay: 'Sun', endTime: '04:00', percent: '150', days: [] };
+export const EMPTY_REST: RestForm = { enabled: false, startDay: 'Fri', startTime: '16:00', endDay: 'Sun', endTime: '04:00', percent: '150', billingPercent: '100', days: [] };
 
 const pct = (m: number) => String(Math.round(m * 100));
 
@@ -23,7 +25,7 @@ export function restToForm(r: PlaceRest): RestForm {
   const [startDay = 'Fri', startTime = '16:00'] = r.weeklyStart.split(' ');
   const [endDay = 'Sun', endTime = '04:00'] = r.weeklyEnd.split(' ');
   return {
-    enabled: r.enabled, startDay, startTime, endDay, endTime, percent: pct(r.multiplier),
+    enabled: r.enabled, startDay, startTime, endDay, endTime, percent: pct(r.multiplier), billingPercent: pct(r.billingMultiplier),
     days: r.days.map((d) => {
       const [startDate = '', st = ''] = d.start.split(' ');
       const [endDate = '', et = ''] = d.end.split(' ');
@@ -40,6 +42,7 @@ export function formToRest(f: RestForm) {
     weeklyStart: `${f.startDay} ${f.startTime}`.trim(),
     weeklyEnd: `${f.endDay} ${f.endTime}`.trim(),
     multiplier: mult(f.percent),
+    billingMultiplier: mult(f.billingPercent),
     days: f.days.map((d) => ({
       label: d.label,
       start: `${d.startDate} ${d.startTime}`.trim(),

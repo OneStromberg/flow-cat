@@ -24,9 +24,29 @@ test('a place that was never set up counts nothing: the box is off', () => {
   assert.equal(serializeRest(DEFAULT_REST), '', 'an untouched setting is not stored');
 });
 
+test("the client's coefficient: 100% unless set, kept when saved, 100–200% only, and a setting saved before it existed reads as 100%", () => {
+  assert.equal(DEFAULT_REST.billingMultiplier, 1);
+  const ok = { enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] };
+  const left = validateRest(ok);
+  assert.equal(left.ok && left.value.billingMultiplier, 1, 'left out = the client does not pay the premium');
+  const set = validateRest({ ...ok, billingMultiplier: 1.75 });
+  assert.equal(set.ok && set.value.billingMultiplier, 1.75);
+  assert.equal(set.ok && parseRest(serializeRest(set.value)).billingMultiplier, 1.75);
+  for (const billingMultiplier of [0.99, 2.01, 3, 'x']) {
+    const r = validateRest({ ...ok, billingMultiplier });
+    assert.equal(r.ok, false, String(billingMultiplier));
+    if (!r.ok) assert.match(r.errors.restBillingMultiplier, /100% to 200%/);
+  }
+  assert.equal(validateRest({ ...ok, billingMultiplier: 1 }).ok, true);
+  assert.equal(validateRest({ ...ok, billingMultiplier: 2 }).ok, true);
+  // Stored before the field existed:
+  const old = parseRest(JSON.stringify({ enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] }));
+  assert.equal(old.billingMultiplier, 1);
+});
+
 test('validateRest: a setting round-trips through the sheet cell, special days sorted by date', () => {
   const r = validateRest({
-    enabled: true, weeklyStart: 'Fri 17:30', weeklyEnd: 'Sat 20:00', multiplier: 1.75,
+    enabled: true, weeklyStart: 'Fri 17:30', weeklyEnd: 'Sat 20:00', multiplier: 1.75, billingMultiplier: 1.5,
     days: [
       { label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 },
       { label: ' Memorial eve ', start: '2027-04-20 18:00', end: '2027-04-21 18:00', multiplier: 1.5 },

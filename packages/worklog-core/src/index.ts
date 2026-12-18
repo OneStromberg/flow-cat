@@ -14,10 +14,10 @@ export {
   type SiteBriefing, type BriefingPhoto,
 } from './data/site-briefing.ts';
 export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, sumHours, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
-export { hoursByWorkerTable, hoursBySiteTable, payrollTable, type TableResult, type HoursContext, type PayrollContext } from './data/hours-tables.ts';
+export { hoursByWorkerTable, hoursBySiteTable, payrollTable, summarySheet, type TableResult, type HoursContext, type PayrollContext } from './data/hours-tables.ts';
 export {
   parseRest, serializeRest, validateRest, placeRestIntervals, parseWeeklyTime, parseLocalDateTime,
-  DEFAULT_REST, MIN_REST_MULTIPLIER, MAX_REST_MULTIPLIER, MAX_REST_DAYS,
+  DEFAULT_REST, MIN_REST_MULTIPLIER, MAX_REST_MULTIPLIER, MIN_BILLING_MULTIPLIER, MAX_BILLING_MULTIPLIER, MAX_REST_DAYS,
   type PlaceRest, type RestDay, type RestKind, type Interval,
 } from './data/place-rest.ts';
 export { loadCities } from './data/cities.ts';
@@ -44,7 +44,7 @@ export { PAY_STRUCTURE, resolveHourlyRate, resolveAssignmentRate, computePay, li
 export { findMissedCheckins, listSentAlerts, recordAlerts, lastAlertAtByKey, shouldRealert, type MissedEvent } from './data/missed-checkins.ts';
 export { LEAVE_TYPES, addLeave, listLeave, setLeaveStatus, isOnLeave, type Leave } from './data/leave.ts';
 export { savePushSubscription, listPushSubscriptions, listAllPushSubscriptions, hasPushSubscription, deactivatePushSubscription, type PushSub } from './data/push-subscriptions.ts';
-export { hoursByEmployee, hoursByLocation, attendanceExceptions, writeReportTab, filterAttendanceForReport, reportByObject, reportByPerson, reportSummary, type ReportSheet, type ReportRange } from './data/reports.ts';
+export { hoursByEmployee, hoursByLocation, attendanceExceptions, writeReportTab, filterAttendanceForReport, reportByObject, reportByPerson, type ReportSheet, type ReportRange } from './data/reports.ts';
 export { repairAttendancePhones } from './data/phone-repair.ts';
 export { CALL_REASONS, CALL_REASON_LABEL, callFromVapiReport, saveCall, listCalls, matchWorkerPhone, formatCallCard, cleanPhone, type Call, type CallReason } from './data/calls.ts';
 export { normalizeRequestedDates, dateRanges, createCallDayOff, shiftsOnDates, decideCallDayOff, listCoverRequests, coverCandidates, claimCover, type CoverRequest, type DayOffDecision, type CoverClaim } from './data/day-off.ts';

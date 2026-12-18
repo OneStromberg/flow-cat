@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hoursByWorkerTable, hoursBySiteTable, payrollTable, type PayrollContext } from './hours-tables.ts';
+import { hoursByWorkerTable, hoursBySiteTable, payrollTable, summarySheet, type PayrollContext } from './hours-tables.ts';
 import { DEFAULT_REST } from './place-rest.ts';
 import { EMPTY_BRIEFING } from './site-briefing.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
@@ -126,6 +126,49 @@ test('compare: with nothing changed the difference is zero (hours saved at check
     attendance: [visit],
   };
   assert.deepEqual(payrollTable(ctx).rows, [['Dana', 'hourly', '7', '0', '350', '0', '0', '350', '7', '0', '350', '0']]);
+});
+
+test('summary table: the client pays the premium only at the coefficient set for the client (100% unless set)', () => {
+  const rest = (billingMultiplier: number) => ({ ...DEFAULT_REST, enabled: true, weeklyStart: 'Sun 00:00', weeklyEnd: 'Sat 23:59', billingMultiplier, days: [] });
+  const ctxFor = (p: Place) => ({
+    ...base,
+    places: [p],
+    workers: [worker('972501234567', 'Dana')],
+    instancesById: new Map([['i1', inst('i1', 'Site A', '2026-12-14')]]),
+    attendance: [att('a1', 'i1', '972501234567', '2026-12-14', '16:07')], // 7h07m, all of it premium (150% for the worker)
+  });
+  const header = ['Date', 'Place', 'Hours', 'Shabbat/holiday hours', 'Billable hours', 'Rate', 'Total amount'];
+
+  const plain = summarySheet(ctxFor(place('Site A', { baseRate: '40', rest: rest(1) })));
+  assert.deepEqual(plain.header, header);
+  // The client does not pay the premium: 7.1167 h × 40 = 284.67, although the worker is paid 150%.
+  assert.deepEqual(plain.rows[0], ['2026-12', 'Site A', '7.12', '7.12', '7.12', '40', '284.67']);
+  assert.deepEqual(plain.rows.slice(1), [['Site A', '', '', '', '', '', '284.67'], ['Total', '', '', '', '', '', '284.67']]);
+
+  const billed = summarySheet(ctxFor(place('Site A', { baseRate: '40', rest: rest(1.75) })));
+  // Premium hours billed at 175%: 7.1167 × 1.75 = 12.4542 h × 40 = 498.17.
+  assert.deepEqual(billed.rows[0], ['2026-12', 'Site A', '7.12', '7.12', '12.45', '40', '498.17']);
+  assert.equal(billed.rows.at(-1)?.[6], '498.17');
+});
+
+test('summary table: a place with Shabbat off bills its effective hours; months in order; roll-up and grand total add up', () => {
+  const ctx = {
+    ...base,
+    range: { from: '2026-11-01', to: '2026-12-31' },
+    places: [place('Site A', { baseRate: '40' }), place('Site B', { baseRate: '' })],
+    workers: [worker('972501234567', 'Dana')],
+    instancesById: new Map([['i1', inst('i1', 'Site A', '2026-12-01')], ['i2', inst('i2', 'Site A', '2026-11-30')], ['i3', inst('i3', 'Site B', '2026-12-02')]]),
+    attendance: [att('a1', 'i1', '972501234567', '2026-12-01', '16:00'), att('a2', 'i2', '972501234567', '2026-11-30', '16:00'), att('a3', 'i3', '972501234567', '2026-12-02', '16:00')],
+  };
+  const { rows } = summarySheet(ctx);
+  assert.deepEqual(rows, [
+    ['2026-11', 'Site A', '7', '0', '7', '40', '280'],
+    ['2026-12', 'Site A', '7', '0', '7', '40', '280'],
+    ['2026-12', 'Site B', '7', '0', '7', '', '0'],
+    ['Site A', '', '', '', '', '', '560'],
+    ['Site B', '', '', '', '', '', '0'],
+    ['Total', '', '', '', '', '', '560'],
+  ]);
 });
 
 test('hours tables: one row per worker (phones in two formats are one worker) and per site, rounded once from exact minutes', () => {

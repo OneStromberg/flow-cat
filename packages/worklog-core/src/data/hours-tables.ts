@@ -6,6 +6,7 @@ import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
 import { computePay, resolveAssignmentRate, type Adjustment, type WorkedItem } from './payroll.ts';
 import { createShiftCalculator, reportPhoneKey, sumHours, type ReportShift } from './hours-report.ts';
+import type { ReportSheet } from './reports.ts';
 
 /**
  * The hours tables and the payroll. Every visit goes through the one shared calculation (the place's rounding, its
@@ -75,6 +76,45 @@ export function hoursBySiteTable(ctx: HoursContext): TableResult {
   });
   const header = ['Location', 'Hours', 'Shabbat/holiday hours'];
   return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER] : header, rows };
+}
+
+/**
+ * The client "Summary table": per month and place, the hours, the Shabbat/holiday hours among them, the hours the
+ * client is billed for, the billing rate and the amount. Billable hours = regular hours + premium hours × the
+ * place's coefficient for the client (100% unless set), so the client pays the premium only where it was agreed.
+ */
+export function summarySheet(ctx: HoursContext): ReportSheet {
+  const placeByName = new Map(ctx.places.map((p) => [p.name, p]));
+  const byMonth = new Map<string, Map<string, ReportShift[]>>();
+  for (const { shift } of shiftsOf(ctx)) {
+    const month = shift.date.slice(0, 7); // YYYY-MM
+    const sites = byMonth.get(month) ?? new Map<string, ReportShift[]>();
+    sites.set(shift.site, [...(sites.get(shift.site) ?? []), shift]);
+    byMonth.set(month, sites);
+  }
+  const rows: string[][] = [];
+  const rollup = new Map<string, number>();
+  let grand = 0;
+  for (const month of [...byMonth.keys()].sort()) {
+    for (const [site, list] of byMonth.get(month)!) {
+      const place = placeByName.get(site);
+      const client = place?.rest.billingMultiplier ?? 1;
+      const billable = list.reduce((t, s) => t + s.hoursExact + s.premiumHoursExact * (client - 1), 0);
+      const rate = place?.baseRate ?? '';
+      const amount = r2(billable * (Number(rate) || 0));
+      rows.push([month, site, text(sumHours(list, (s) => s.hoursExact)), text(sumHours(list, (s) => s.premiumHoursExact)), text(r2(billable)), rate, text(amount)]);
+      rollup.set(site, (rollup.get(site) ?? 0) + amount);
+      grand += amount;
+    }
+  }
+  for (const [site, amount] of rollup) rows.push([site, '', '', '', '', '', text(r2(amount))]);
+  rows.push(['Total', '', '', '', '', '', text(r2(grand))]);
+  return {
+    name: 'Summary',
+    title: 'Client / Selected places',
+    header: ['Date', 'Place', 'Hours', 'Shabbat/holiday hours', 'Billable hours', 'Rate', 'Total amount'],
+    rows,
+  };
 }
 
 export interface PayrollContext extends HoursContext {

@@ -13,7 +13,7 @@ import {
   attendanceExceptions,
   writeReportTab,
   filterAttendanceForReport,
-  reportSummary,
+  summarySheet,
   buildReportShifts,
   hoursByWorkerTable,
   hoursBySiteTable,
@@ -141,9 +141,10 @@ export async function POST(req: Request) {
     }
 
     if (type === 'report_summary') {
+      // The client table: effective hours (the same calculation as payroll), billed at the client's coefficient.
       const places = await listPlaces(gw);
-      const rateByLocation = new Map(places.map((p) => [p.name, p.baseRate]));
-      return workbookResponse([reportSummary(filteredAtt, instById, rateByLocation, { from, to })], from, to);
+      const sheet = summarySheet({ attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ });
+      return workbookResponse([sheet], from, to);
     }
 
     let header: string[];

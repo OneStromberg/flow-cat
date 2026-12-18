@@ -15,10 +15,11 @@ const WEEKDAYS: Array<[value: string, label: string]> = [
 // The coefficient range the server accepts (150% to 200%); the server checks it again.
 const MIN_PERCENT = 150;
 const MAX_PERCENT = 200;
+const BILLING_MIN_PERCENT = 100;
 
 const SMALL = 'mt-1 w-full rounded-lg border border-gray-300 px-2 py-2 text-sm';
 
-function Percent({ value, onChange, id }: { value: string; onChange: (v: string) => void; id: string }) {
+function Percent({ value, onChange, id, min = MIN_PERCENT, max = MAX_PERCENT }: { value: string; onChange: (v: string) => void; id: string; min?: number; max?: number }) {
   return (
     <div className="mt-1 flex items-center gap-2">
       <input
@@ -27,12 +28,12 @@ function Percent({ value, onChange, id }: { value: string; onChange: (v: string)
         inputMode="numeric"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        min={MIN_PERCENT}
-        max={MAX_PERCENT}
+        min={min}
+        max={max}
         step={5}
         className="w-24 rounded-lg border border-gray-300 px-2 py-2 text-sm"
       />
-      <span className="text-sm text-gray-600">% ({MIN_PERCENT}–{MAX_PERCENT})</span>
+      <span className="text-sm text-gray-600">% ({min}–{max})</span>
     </div>
   );
 }
@@ -78,6 +79,10 @@ export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; set
             <label className="mt-3 block text-xs text-gray-500" htmlFor="rest-percent">Coefficient</label>
             <Percent id="rest-percent" value={rest.percent} onChange={(v) => setRest({ ...rest, percent: v })} />
             <FieldError message={errors.restMultiplier} />
+            <label className="mt-3 block text-xs text-gray-500" htmlFor="rest-billing-percent">Coefficient for the client&apos;s bill</label>
+            <Percent id="rest-billing-percent" min={BILLING_MIN_PERCENT} max={MAX_PERCENT} value={rest.billingPercent} onChange={(v) => setRest({ ...rest, billingPercent: v })} />
+            <p className="mt-1 text-xs text-gray-500">100% = the client does not pay the Shabbat and holiday premium. Used in the client Summary table only.</p>
+            <FieldError message={errors.restBillingMultiplier} />
           </div>
 
           <div>

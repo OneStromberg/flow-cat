@@ -21,7 +21,10 @@ export interface PlaceRest {
   enabled: boolean;
   weeklyStart: string;
   weeklyEnd: string;
+  /** What workers are paid in the windows (1.5 = 150%). */
   multiplier: number;
+  /** What the client is billed in the windows (1 = the client does not pay the premium). Used by the Summary table only. */
+  billingMultiplier: number;
   days: RestDay[];
 }
 
@@ -30,12 +33,15 @@ export interface Interval { kind: RestKind; start: number; end: number; multipli
 
 export const MIN_REST_MULTIPLIER = 1.5;
 export const MAX_REST_MULTIPLIER = 2;
+/** The client's coefficient runs from 100% (the premium is not billed) to 200%. */
+export const MIN_BILLING_MULTIPLIER = 1;
+export const MAX_BILLING_MULTIPLIER = 2;
 export const MAX_REST_DAYS = 100;
 const MAX_LABEL = 80;
 const MAX_CELL = 45000; // a sheet cell holds 50,000 characters
 
 /** What the form starts from when the box is first ticked: a place's own setting is always entered by an admin. */
-export const DEFAULT_REST: PlaceRest = { enabled: false, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] };
+export const DEFAULT_REST: PlaceRest = { enabled: false, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, billingMultiplier: 1, days: [] };
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -60,6 +66,7 @@ const normDateTime = (s: string): string | null => {
   return p ? `${p.date} ${p.hhmm}` : null;
 };
 const validMultiplier = (n: number) => Number.isFinite(n) && n >= MIN_REST_MULTIPLIER - 1e-9 && n <= MAX_REST_MULTIPLIER + 1e-9;
+const validBilling = (n: number) => Number.isFinite(n) && n >= MIN_BILLING_MULTIPLIER - 1e-9 && n <= MAX_BILLING_MULTIPLIER + 1e-9;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -70,6 +77,7 @@ export function parseRest(json: string | undefined | null): PlaceRest {
   try {
     const o = JSON.parse(json) as Record<string, unknown>;
     const mult = Number(o.multiplier);
+    const billing = Number(o.billingMultiplier);
     const days: RestDay[] = [];
     if (Array.isArray(o.days)) {
       for (const d of o.days.slice(0, MAX_REST_DAYS)) {
@@ -87,6 +95,8 @@ export function parseRest(json: string | undefined | null): PlaceRest {
       weeklyStart: normWeekly(str(o.weeklyStart, 20)) ?? DEFAULT_REST.weeklyStart,
       weeklyEnd: normWeekly(str(o.weeklyEnd, 20)) ?? DEFAULT_REST.weeklyEnd,
       multiplier: validMultiplier(mult) ? r3(mult) : DEFAULT_REST.multiplier,
+      // Settings saved before the client's coefficient existed bill the premium at 100%.
+      billingMultiplier: o.billingMultiplier !== undefined && validBilling(billing) ? r3(billing) : DEFAULT_REST.billingMultiplier,
       days,
     };
   } catch {
@@ -97,7 +107,7 @@ export function parseRest(json: string | undefined | null): PlaceRest {
 /** JSON for the sheet cell; '' while the place has never had a setting. */
 export function serializeRest(r: PlaceRest): string {
   const untouched = !r.enabled && r.days.length === 0 && r.weeklyStart === DEFAULT_REST.weeklyStart
-    && r.weeklyEnd === DEFAULT_REST.weeklyEnd && r.multiplier === DEFAULT_REST.multiplier;
+    && r.weeklyEnd === DEFAULT_REST.weeklyEnd && r.multiplier === DEFAULT_REST.multiplier && r.billingMultiplier === DEFAULT_REST.billingMultiplier;
   return untouched ? '' : JSON.stringify(r);
 }
 
@@ -115,6 +125,9 @@ export function validateRest(input: unknown): { ok: true; value: PlaceRest } | {
 
   const multiplier = Number(o.multiplier);
   if (!validMultiplier(multiplier)) errors.restMultiplier = range;
+  // Left out = the client does not pay the premium (100%).
+  const billingMultiplier = o.billingMultiplier === undefined ? DEFAULT_REST.billingMultiplier : Number(o.billingMultiplier);
+  if (!validBilling(billingMultiplier)) errors.restBillingMultiplier = `Enter a coefficient from ${MIN_BILLING_MULTIPLIER * 100}% to ${MAX_BILLING_MULTIPLIER * 100}%`;
 
   const rawDays = Array.isArray(o.days) ? o.days : [];
   if (rawDays.length > MAX_REST_DAYS) errors.restDays = `At most ${MAX_REST_DAYS} special days`;
@@ -134,7 +147,9 @@ export function validateRest(input: unknown): { ok: true; value: PlaceRest } | {
   days.sort((a, b) => a.start.localeCompare(b.start));
 
   if (Object.keys(errors).length) return { ok: false, errors };
-  const value: PlaceRest = { enabled: o.enabled === true, weeklyStart: weeklyStart!, weeklyEnd: weeklyEnd!, multiplier: r3(multiplier), days };
+  const value: PlaceRest = {
+    enabled: o.enabled === true, weeklyStart: weeklyStart!, weeklyEnd: weeklyEnd!, multiplier: r3(multiplier), billingMultiplier: r3(billingMultiplier), days,
+  };
   if (serializeRest(value).length > MAX_CELL) return { ok: false, errors: { restDays: 'The setting is too long' } };
   return { ok: true, value };
 }
