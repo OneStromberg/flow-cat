@@ -27,8 +27,8 @@ export function AdminNav({ role }: { role: string }) {
       {tabs.map((t) => {
         const active = t.exact ? path === t.href : path.startsWith(t.href);
         return (
-          <Link key={t.href} href={t.href}
-            className={`flex min-w-16 flex-1 shrink-0 flex-col items-center gap-0.5 whitespace-nowrap px-1 py-2 text-[11px] ${active ? 'text-gray-900' : 'text-gray-400'}`}>
+          <Link key={t.href} href={t.href} aria-current={active ? 'page' : undefined}
+            className={`flex min-w-16 flex-1 shrink-0 flex-col items-center gap-0.5 whitespace-nowrap px-1 py-2 text-[11px] ${active ? 'bg-emerald-700 font-semibold text-white' : 'text-gray-400'}`}>
             <span className="text-lg leading-none">{t.icon}</span>
             <span>{t.label}</span>
           </Link>

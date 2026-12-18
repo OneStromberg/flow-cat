@@ -26,6 +26,9 @@ export default async function ReportsPage() {
     <main className="mx-auto max-w-4xl p-5">
       <div className="mb-6">
         <h1 className="text-xl font-semibold">Reports</h1>
+        <p className="mt-1 text-sm text-gray-500">
+          Shabbat and holiday hours are set for each place: open a place and tick &ldquo;Count Shabbat &amp; holiday hours&rdquo;.
+        </p>
       </div>
       <ReportsClient locationNames={locationNames} workerOptions={workerOptions} placesByClient={placesByClient} />
     </main>

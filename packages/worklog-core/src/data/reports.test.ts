@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { hoursByEmployee, hoursByLocation, attendanceExceptions, writeReportTab, filterAttendanceForReport, reportByObject, reportByPerson, reportSummary } from './reports.ts';
+import { hoursByEmployee, hoursByLocation, attendanceExceptions, writeReportTab, filterAttendanceForReport, reportByObject, reportByPerson } from './reports.ts';
 import { normalizePhone } from './phone.ts';
 import type { ShiftInstance } from './shift-instances.ts';
 
@@ -82,17 +82,6 @@ test('reportByPerson: one sheet per worker with per-place + grand totals', () =>
   assert.ok(sheet.rows.some((r) => r[0] === 'Place1' && r[1] === '8')); // per-place total
   assert.ok(sheet.rows.some((r) => r[0] === 'Total' && r[1] === '8'));  // grand total
 });
-test('reportSummary: monthly buckets per place, hours*rate, rollup + grand total', () => {
-  const instById = new Map([['i1', inst({ location:'Place1' })]]);
-  const rateByLoc = new Map([['Place1','40']]);
-  const sheet = reportSummary([att({ date:'2026-07-01', hours:'8' })] as any, instById, rateByLoc, { from:'2026-07-01', to:'2026-07-31' });
-  assert.equal(sheet.title, 'Client / Selected places');
-  assert.deepEqual(sheet.header, ['Date','Place','Hours','Rate','Total amount']);
-  assert.deepEqual(sheet.rows[0], ['2026-07','Place1','8','40','320']); // month label, amount = 8*40
-  assert.ok(sheet.rows.some((r) => r[0] === 'Place1' && r[4] === '320'));   // per-place rollup
-  assert.ok(sheet.rows.some((r) => r[0] === 'Total' && r[4] === '320'));    // grand total
-});
-
 test('report totals round fractional hours to 2 decimals (0.1 + 0.2 → 0.3, not 0.30000000000000004)', () => {
   const instById = new Map([['i1', inst({ location:'Place1' })]]);
   const names = new Map([['p1','Victor']]);
@@ -115,18 +104,6 @@ test('reportByPerson totals round fractional hours to 2 decimals', () => {
   // Grand total should be '0.3'
   const grandTotalRow = sheet.rows.find((r) => r[0] === 'Total');
   assert.equal(grandTotalRow?.[1], '0.3', 'Grand total should be "0.3"');
-});
-
-test('reportSummary amount (hours*rate) rounds to 2 decimals for fractional hours', () => {
-  const instById = new Map([['i1', inst({ location:'Place1' })]]);
-  const rateByLoc = new Map([['Place1','30']]);
-  const sheet = reportSummary([att({ date:'2026-07-01', hours:'0.1' }), att({ date:'2026-07-01', hours:'0.2' })] as any, instById, rateByLoc, { from:'2026-07-01', to:'2026-07-31' });
-  // (0.1 + 0.2) * 30 = 0.3 * 30 = 9
-  const dataRow = sheet.rows.find((r) => r[0] === '2026-07' && r[1] === 'Place1');
-  assert.equal(dataRow?.[4], '9', 'Amount should be "9" not "8.999999999999998"');
-  // Grand total should also be '9'
-  const grandTotalRow = sheet.rows.find((r) => r[0] === 'Total');
-  assert.equal(grandTotalRow?.[4], '9', 'Grand total should be "9"');
 });
 
 // ── filterAttendanceForReport: non-matching values + combined AND filters ─────
@@ -227,57 +204,7 @@ test('reportByPerson: a worker with no closed (non-open) attendance produces no 
   assert.deepEqual(sheets, []);
 });
 
-// ── reportSummary: no-rate, multi-month, grand-total-sum, month label format ──
-test('reportSummary: a location with no configured rate → rate="" and amount=0 (not an error, not NaN)', () => {
-  const instById = new Map([['i1', inst({ location:'Place1' })]]);
-  const sheet = reportSummary([att({ date:'2026-07-01', hours:'5' })] as any, instById, new Map(), { from:'2026-07-01', to:'2026-07-31' });
-  const row = sheet.rows.find((r) => r[1] === 'Place1');
-  assert.equal(row?.[3], ''); // rate is blank, not '0' or 'NaN'
-  assert.equal(row?.[4], '0'); // amount is 0
-  const grandTotalRow = sheet.rows.find((r) => r[0] === 'Total');
-  assert.equal(grandTotalRow?.[4], '0');
-});
-
-test('reportSummary: two different months of activity for one place produce two body rows + one rollup row', () => {
-  const instById = new Map([['i1', inst({ location:'Place1' })]]);
-  const rateByLoc = new Map([['Place1', '10']]);
-  const sheet = reportSummary(
-    [att({ date:'2026-06-15', hours:'5' }), att({ date:'2026-07-10', hours:'3' })] as any,
-    instById, rateByLoc, { from:'2026-06-01', to:'2026-07-31' });
-  const juneRow = sheet.rows.find((r) => r[0] === '2026-06' && r[1] === 'Place1');
-  const julyRow = sheet.rows.find((r) => r[0] === '2026-07' && r[1] === 'Place1');
-  assert.ok(juneRow, 'expected a June body row');
-  assert.ok(julyRow, 'expected a July body row');
-  assert.equal(juneRow?.[4], '50'); // 5 * 10
-  assert.equal(julyRow?.[4], '30'); // 3 * 10
-  // exactly one rollup row for Place1 (month column blank)
-  const rollupRows = sheet.rows.filter((r) => r[0] === 'Place1');
-  assert.equal(rollupRows.length, 1);
-  assert.equal(rollupRows[0][4], '80'); // 50 + 30
-});
-
-test('reportSummary: grand total row equals the sum of all rollup row amounts', () => {
-  const instById = new Map([
-    ['i1', inst({ location:'Place1' })],
-    ['i2', inst({ location:'Place2' })],
-  ]);
-  const rateByLoc = new Map([['Place1', '10'], ['Place2', '20']]);
-  const sheet = reportSummary(
-    [att({ instanceId:'i1', date:'2026-06-15', hours:'5' }), att({ instanceId:'i2', date:'2026-07-10', hours:'3' })] as any,
-    instById, rateByLoc, { from:'2026-06-01', to:'2026-07-31' });
-  const rollupRows = sheet.rows.filter((r) => r[0] === 'Place1' || r[0] === 'Place2');
-  const rollupSum = rollupRows.reduce((s, r) => s + Number(r[4]), 0);
-  const grandTotalRow = sheet.rows.find((r) => r[0] === 'Total');
-  assert.equal(Number(grandTotalRow?.[4]), rollupSum);
-  assert.equal(Number(grandTotalRow?.[4]), 110); // (5*10) + (3*20)
-});
-
-test('reportSummary: month label format is date.slice(0,7) i.e. YYYY-MM', () => {
-  const instById = new Map([['i1', inst({ location:'Place1' })]]);
-  const sheet = reportSummary([att({ date:'2026-11-23', hours:'1' })] as any, instById, new Map(), { from:'2026-01-01', to:'2026-12-31' });
-  const row = sheet.rows.find((r) => r[1] === 'Place1');
-  assert.equal(row?.[0], '2026-11'); // '2026-11-23'.slice(0,7) === '2026-11'
-});
+// (The client Summary table now lives with the other hours tables: see hours-tables.test.ts.)
 
 // ── R1: phone normalization in report joins/filter ────────────────────────
 test('reportByObject joins names across un-normalized attendance phones', () => {

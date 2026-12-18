@@ -47,7 +47,7 @@ function teudatZeut(base8: string): string {
 // ── Static mock entities ──────────────────────────────────────────────────────
 
 const PLACES: Row[] = [
-  { place_name: 'Demo Site A', lat: '32.0853', lng: '34.7818', address: 'Rothschild Blvd 1, Tel Aviv', client: 'Demo Client', geofence_radius_m: '100', base_rate: '45' },
+  { place_name: 'Demo Site A', lat: '32.0853', lng: '34.7818', address: 'Rothschild Blvd 1, Tel Aviv', client: 'Demo Client', geofence_radius_m: '100', base_rate: '45', contact_name: 'Dana Levi', contact_phone: '050-0000100', arrive_early_mins: '15' },
   { place_name: 'Demo Site B', lat: '31.7683', lng: '35.2137', address: 'Jaffa St 10, Jerusalem', client: 'Demo Client', geofence_radius_m: '100', base_rate: '47' },
   { place_name: 'קניון הדקל', lat: '31.9730', lng: '34.7925', address: 'שדרות הדקל 5, ראשון לציון', client: 'הדקל נכסים בע"מ', geofence_radius_m: '150', base_rate: '48', required_attributes: 'car', contact: 'משה, 050-0000101', grace_mins: '15' },
   { place_name: 'מרכז רפואי שקד', lat: '31.8014', lng: '34.6435', address: 'רחוב השקד 12, אשדוד', client: 'שקד רפואה', geofence_radius_m: '200', base_rate: '50', notes: 'כניסה דרך הלובי הראשי' },
@@ -287,7 +287,7 @@ export function buildMockData(now: Date): { workers: Row[]; tables: Record<strin
   return {
     workers,
     tables: {
-      Places: table(['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins'],
+      Places: table(['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins'],
         PLACES.map((p) => ({ active: 'yes', ...p }))),
       Cities: table(['city_name'], CITIES.map((city_name) => ({ city_name }))),
       ShiftTemplates: table(['id', 'location', 'label', 'days', 'start', 'end', 'headcount', 'valid_from', 'valid_to', 'active', 'rate', 'instructions', 'day_times', 'selfie_start', 'selfie_end'],

@@ -2,19 +2,22 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { splitFullName } from '../../../lib/full-name';
+import { SearchableSelect } from '../../components/searchable-select';
 
-type EnumOpt = readonly { value: string; label: string }[];
+type EnumOpt = readonly { value: string; label: string; search?: string }[];
 type Props = { places: string[]; cities: EnumOpt; enums: { transportation: EnumOpt; hebrewLevel: EnumOpt; payType: EnumOpt; schedule: EnumOpt; gender: EnumOpt; payStructure: EnumOpt }; isAdmin: boolean; initial?: { phone?: string; name?: string } };
 
 const FIELDS0 = {
-  phone: '', teudatZeut: '', name: '', city: '', birthdate: '',
+  phone: '', teudatZeut: '', firstName: '', lastName: '', city: '', birthdate: '',
   transportation: '', hebrewLevel: '', payType: '', payAmount: '', schedule: '', gender: '',
   payStructure: '', payRate: '', role: 'worker',
 };
 
 export function AddWorkerForm({ places, cities, enums, isAdmin, initial }: Props) {
   const router = useRouter();
-  const [v, setV] = useState({ ...FIELDS0, phone: initial?.phone ?? '', name: initial?.name ?? '' });
+  const prefill = splitFullName(initial?.name);
+  const [v, setV] = useState({ ...FIELDS0, phone: initial?.phone ?? '', firstName: prefill.first, lastName: prefill.last });
   const [selPlaces, setSelPlaces] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [fatal, setFatal] = useState<string | null>(null);
@@ -74,7 +77,8 @@ export function AddWorkerForm({ places, cities, enums, isAdmin, initial }: Props
     <form className="mt-6 space-y-4" onSubmit={submit}>
       {input('phone', 'Phone', 'tel')}
       {input('teudatZeut', 'Teudat zeut')}
-      {input('name', 'Full name')}
+      {input('firstName', 'First name')}
+      {input('lastName', 'Last name')}
       <div>
         <label className="block text-sm font-medium text-gray-700">Allowed places</label>
         <div className="mt-1 flex flex-wrap gap-1.5">
@@ -84,7 +88,13 @@ export function AddWorkerForm({ places, cities, enums, isAdmin, initial }: Props
           ))}
         </div>
       </div>
-      {select('city', 'City', cities)}
+      <div>
+        <label className="block text-sm font-medium text-gray-700">City</label>
+        <div className="mt-1">
+          <SearchableSelect value={v.city} options={cities} onChange={(val) => set('city', val)} placeholder="Choose…" className="text-base" />
+        </div>
+        {errors.city && <p className="mt-1 text-sm text-red-600">{errors.city}</p>}
+      </div>
       {input('birthdate', 'Date of birth', 'date')}
       {select('transportation', 'Transportation', enums.transportation)}
       {select('gender', 'Gender', enums.gender)}

@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireManagerOrAdmin } from '../../../lib/session';
 import { getRequestGateway } from '../../../lib/sheets';
-import { loadActivePlaces, CITIES, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, PAY_STRUCTURE } from '@scourage/worklog-core';
+import { loadActivePlaces, cityOptions, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, PAY_STRUCTURE } from '@scourage/worklog-core';
 import { AddWorkerForm } from './add-worker-form';
 
 export const runtime = 'nodejs';
@@ -22,7 +22,7 @@ export default async function AddWorkerPage({ searchParams }: { searchParams: Pr
       </div>
       <AddWorkerForm
         places={places}
-        cities={CITIES}
+        cities={cityOptions('en')}
         enums={{ transportation: TRANSPORTATION, hebrewLevel: HEBREW_LEVEL, payType: PAY_TYPE, schedule: SCHEDULE, gender: GENDER, payStructure: PAY_STRUCTURE }}
         isAdmin={isAdmin}
         initial={{ phone, name }}

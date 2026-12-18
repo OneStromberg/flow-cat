@@ -1,6 +1,8 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { deleteTemplate, listTemplates } from './shift-templates.ts';
 import { cancelFutureInstancesForTemplate } from './shift-instances.ts';
+import { parseBriefing, serializeBriefing, type SiteBriefing } from './site-briefing.ts';
+import { parseRest, serializeRest, type PlaceRest } from './place-rest.ts';
 
 export async function loadActivePlaces(gateway: SheetsGateway): Promise<string[]> {
   const objs = rowsToObjects(await gateway.readTab('Places'));
@@ -22,7 +24,20 @@ export interface Place {
   address: string;
   client: string;
   geofenceRadiusM: string;
+  /** Readable "name, phone" (or the old free text when nothing is split yet) — for messages and older callers. */
   contact: string;
+  /** The person to contact at the place, and how to reach them. */
+  contactName: string;
+  contactPhone: string;
+  /** Minutes before the shift start the worker should be at the place ('' = no requirement). */
+  arriveEarlyMins: string;
+  /** Reports count a start/end within roundMaxMins of the schedule as on schedule (see effective-hours). */
+  roundShiftTimes: boolean;
+  roundMaxMins: string;
+  /** Shabbat / holiday hours of this place: off until its box is ticked, then its own hours and coefficient. */
+  rest: PlaceRest;
+  /** What a worker needs to know on site: text, photos, a video link. */
+  briefing: SiteBriefing;
   baseRate: string;
   requiredAttributes: string[];
   notes: string;
@@ -37,14 +52,99 @@ export interface AddPlaceInput {
   address: string;
   client: string;
   geofenceRadiusM: string;
+  /** Old single free-text contact. Used only when contactName and contactPhone are both left out. */
   contact: string;
+  contactName?: string;
+  contactPhone?: string;
+  arriveEarlyMins?: string;
+  roundShiftTimes?: boolean;
+  roundMaxMins?: string;
+  /** Already validated (see validateRest). undefined = leave the stored setting as it is (on update). */
+  rest?: PlaceRest;
+  /** undefined = leave the stored briefing as it is (on update). */
+  briefing?: SiteBriefing;
   baseRate: string;
   requiredAttributes: string;
   notes: string;
   graceMins: string;
 }
 
-const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins'];
+const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins', 'briefing_json', 'rest_json'];
+
+// ── Contact (name + phone) ────────────────────────────────────────────────────
+
+const PHONE_IN_TEXT = /\+?\d[\d\s\-().]{5,}\d/;
+
+/** Splits the old free-text contact ("Dana, 050-123-4567") into a name and a phone number. */
+export function parseLegacyContact(text: string): { name: string; phone: string } {
+  const t = (text ?? '').trim();
+  if (!t) return { name: '', phone: '' };
+  const m = PHONE_IN_TEXT.exec(t);
+  if (!m) return { name: t, phone: '' };
+  const name = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`
+    .replace(/^[\s,;:–—-]+|[\s,;:–—-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { name, phone: m[0].trim() };
+}
+
+export function formatContact(name: string, phone: string): string {
+  return [name.trim(), phone.trim()].filter(Boolean).join(', ');
+}
+
+function contactFromRow(o: Record<string, string>): { contact: string; contactName: string; contactPhone: string } {
+  const contactName = (o.contact_name ?? '').trim();
+  const contactPhone = (o.contact_phone ?? '').trim();
+  if (contactName || contactPhone) return { contactName, contactPhone, contact: formatContact(contactName, contactPhone) };
+  const legacy = (o.contact ?? '').trim();
+  const parsed = parseLegacyContact(legacy);
+  return { contactName: parsed.name, contactPhone: parsed.phone, contact: legacy };
+}
+
+function contactFromInput(input: AddPlaceInput): { name: string; phone: string } {
+  if (input.contactName !== undefined || input.contactPhone !== undefined) {
+    return { name: (input.contactName ?? '').trim(), phone: (input.contactPhone ?? '').trim() };
+  }
+  return parseLegacyContact(input.contact);
+}
+
+function validPhone(s: string): boolean {
+  const t = s.trim();
+  if (!t) return true;
+  if (!/^\+?[\d\s\-().]+$/.test(t)) return false;
+  const digits = t.replace(/\D/g, '').length;
+  return digits >= 7 && digits <= 15;
+}
+
+function validRoundMins(s: string): boolean {
+  const t = s.trim();
+  return /^\d{1,3}$/.test(t) && Number(t) >= 1 && Number(t) <= 120;
+}
+
+function validArriveEarly(s: string): boolean {
+  const t = s.trim();
+  return t === '' || (/^\d{1,3}$/.test(t) && Number(t) <= 240);
+}
+
+/** Field errors shared by add and update. */
+function contactAndArrivalErrors(input: AddPlaceInput): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (input.contactPhone !== undefined && !validPhone(input.contactPhone)) errors.contactPhone = 'Enter a valid phone number';
+  if (input.arriveEarlyMins !== undefined && !validArriveEarly(input.arriveEarlyMins)) errors.arriveEarlyMins = 'Must be a whole number of minutes (0–240)';
+  if (input.roundShiftTimes && !validRoundMins(input.roundMaxMins ?? '')) errors.roundMaxMins = 'Enter the maximum rounding in minutes (1–120)';
+  return errors;
+}
+
+/** Reads the Places header, adding any column this version needs but the sheet lacks. */
+async function ensurePlacesHeader(gateway: SheetsGateway, rows: string[][]): Promise<string[]> {
+  const existing = rows[0] && rows[0].length ? rows[0].map((h) => h.trim()) : [];
+  const header = [...existing];
+  for (const col of PLACES_COLUMNS) if (!header.includes(col)) header.push(col);
+  if (existing.length === 0 || header.length !== existing.length) {
+    await gateway.writeHeaderRow('Places', header);
+  }
+  return header;
+}
 
 export function wazeUrl(lat: string, lng: string): string {
   return `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
@@ -68,7 +168,12 @@ export async function listPlaces(gateway: SheetsGateway): Promise<Place[]> {
       address: (o.address ?? '').trim(),
       client: (o.client ?? '').trim(),
       geofenceRadiusM: (o.geofence_radius_m ?? '').trim() || '100',
-      contact: (o.contact ?? '').trim(),
+      ...contactFromRow(o),
+      arriveEarlyMins: (o.arrive_early_mins ?? '').trim(),
+      roundShiftTimes: (o.round_shift_times ?? '').trim().toLowerCase() === 'yes',
+      roundMaxMins: (o.round_max_mins ?? '').trim(),
+      rest: parseRest(o.rest_json),
+      briefing: parseBriefing(o.briefing_json),
       baseRate: (o.base_rate ?? '').trim(),
       requiredAttributes: (o.required_attributes ?? '').split(',').map((s) => s.trim()).filter(Boolean),
       notes: (o.notes ?? '').trim(),
@@ -87,19 +192,25 @@ export async function updatePlace(
   if (!numeric(input.lng)) return { ok: false, error: 'lng must be a valid number — select a place from the list' };
   if (input.geofenceRadiusM.trim() && !numeric(input.geofenceRadiusM)) return { ok: false, error: 'geofenceRadiusM must be a number' };
   if (input.baseRate.trim() && !numeric(input.baseRate)) return { ok: false, error: 'baseRate must be a number' };
+  const fieldErrors = Object.values(contactAndArrivalErrors(input));
+  if (fieldErrors.length) return { ok: false, error: fieldErrors[0] };
 
   const rows = await gateway.readTab('Places');
   if (rows.length === 0) return { ok: false, error: 'Not found' };
-  const header = rows[0].map((h) => h.trim());
-  const nameIdx = header.indexOf('place_name');
-  const activeIdx = header.indexOf('active');
+  const oldHeader = rows[0].map((h) => h.trim());
+  const nameIdx = oldHeader.indexOf('place_name');
+  const activeIdx = oldHeader.indexOf('active');
 
   const i = rows.findIndex((r, idx) => idx > 0 && (r[nameIdx] ?? '').trim() === name);
   if (i < 0) return { ok: false, error: 'Not found' };
 
   const existingActive = activeIdx >= 0 ? (rows[i][activeIdx] ?? 'yes') : 'yes';
+  const header = await ensurePlacesHeader(gateway, rows);
+  const contact = contactFromInput(input);
 
-  const record: Record<string, string> = {
+  // Start from the stored row so columns this form does not manage are kept as they are.
+  const record: Record<string, string> = Object.fromEntries(header.map((h, k) => [h, rows[i][k] ?? '']));
+  Object.assign(record, {
     place_name: name,
     active: active === undefined ? existingActive : active ? 'yes' : 'no',
     lat: input.lat.trim(),
@@ -108,13 +219,77 @@ export async function updatePlace(
     address: input.address.trim(),
     client: input.client.trim(),
     geofence_radius_m: input.geofenceRadiusM.trim(),
-    contact: input.contact.trim(),
+    contact: formatContact(contact.name, contact.phone),
+    contact_name: contact.name,
+    contact_phone: contact.phone,
     base_rate: input.baseRate.trim(),
     required_attributes: input.requiredAttributes.trim(),
     notes: input.notes.trim(),
     grace_mins: input.graceMins.trim(),
-  };
+  });
+  if (input.arriveEarlyMins !== undefined) record.arrive_early_mins = input.arriveEarlyMins.trim();
+  if (input.briefing !== undefined) record.briefing_json = serializeBriefing(input.briefing);
+  if (input.rest !== undefined) record.rest_json = serializeRest(input.rest);
+  if (input.roundShiftTimes !== undefined) {
+    record.round_shift_times = input.roundShiftTimes ? 'yes' : '';
+    record.round_max_mins = input.roundShiftTimes ? (input.roundMaxMins ?? '').trim() : (input.roundMaxMins ?? record.round_max_mins ?? '').trim();
+  }
 
+  await gateway.updateRow('Places', i + 1, objectToRow(record, header));
+  return { ok: true };
+}
+
+/**
+ * Copies the saved Shabbat/holiday setting of one place to others: the box, the weekly window, both coefficients and,
+ * when asked, the special days (otherwise each target keeps its own). Nothing else of the targets changes, and an
+ * unknown name changes nothing at all.
+ */
+export async function copyPlaceRest(
+  gateway: SheetsGateway,
+  from: string,
+  to: string[],
+  opts: { includeDays: boolean },
+): Promise<{ ok: true; updated: number } | { ok: false; error: string }> {
+  const source = from.trim();
+  const targets = [...new Set(to.map((n) => n.trim()).filter(Boolean))].filter((n) => n !== source);
+  if (targets.length === 0) return { ok: false, error: 'Choose at least one other place' };
+  const rows = await gateway.readTab('Places');
+  if (rows.length === 0) return { ok: false, error: 'Not found' };
+  const nameIdx = rows[0].map((h) => h.trim()).indexOf('place_name');
+  const rowOf = (name: string) => rows.findIndex((r, idx) => idx > 0 && (r[nameIdx] ?? '').trim() === name);
+  const srcRow = rowOf(source);
+  if (srcRow < 0) return { ok: false, error: `Place not found: ${source}` };
+  const unknown = targets.filter((n) => rowOf(n) < 0);
+  if (unknown.length) return { ok: false, error: `Place not found: ${unknown.join(', ')}` };
+
+  const header = await ensurePlacesHeader(gateway, rows);
+  const restIdx = header.indexOf('rest_json');
+  const setting = parseRest(rows[srcRow][restIdx]);
+  for (const name of targets) {
+    const i = rowOf(name);
+    const row = [...rows[i]];
+    while (row.length < header.length) row.push('');
+    const own = parseRest(row[restIdx]);
+    row[restIdx] = serializeRest({ ...setting, days: opts.includeDays ? setting.days : own.days });
+    await gateway.updateRow('Places', i + 1, row);
+  }
+  return { ok: true, updated: targets.length };
+}
+
+/** Saves only the site briefing of a place (the admin briefing form). */
+export async function setPlaceBriefing(
+  gateway: SheetsGateway,
+  name: string,
+  briefing: SiteBriefing,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const rows = await gateway.readTab('Places');
+  if (rows.length === 0) return { ok: false, error: 'Not found' };
+  const nameIdx = rows[0].map((h) => h.trim()).indexOf('place_name');
+  const i = rows.findIndex((r, idx) => idx > 0 && (r[nameIdx] ?? '').trim() === name);
+  if (i < 0) return { ok: false, error: 'Not found' };
+  const header = await ensurePlacesHeader(gateway, rows);
+  const record: Record<string, string> = Object.fromEntries(header.map((h, k) => [h, rows[i][k] ?? '']));
+  record.briefing_json = serializeBriefing(briefing);
   await gateway.updateRow('Places', i + 1, objectToRow(record, header));
   return { ok: true };
 }
@@ -172,10 +347,12 @@ export async function addPlace(
   const errors: Record<string, string> = {};
   const name = input.name.trim();
   if (!name) errors.name = 'Required';
+  else if (name.includes(',')) errors.name = 'Name cannot contain a comma';
   if (!numeric(input.lat)) errors.lat = 'Select a place from the list';
   if (!numeric(input.lng)) errors.lng = 'Select a place from the list';
   if (input.geofenceRadiusM.trim() && !numeric(input.geofenceRadiusM)) errors.geofenceRadiusM = 'Must be a number';
   if (input.baseRate.trim() && !numeric(input.baseRate)) errors.baseRate = 'Must be a number';
+  Object.assign(errors, contactAndArrivalErrors(input));
 
   if (name) {
     const objs = rowsToObjects(await gateway.readTab('Places'));
@@ -186,6 +363,7 @@ export async function addPlace(
 
   if (Object.keys(errors).length) return { ok: false, errors };
 
+  const contact = contactFromInput(input);
   const record: Record<string, string> = {
     place_name: name,
     active: 'yes',
@@ -195,7 +373,14 @@ export async function addPlace(
     address: input.address.trim(),
     client: input.client.trim(),
     geofence_radius_m: input.geofenceRadiusM.trim(),
-    contact: input.contact.trim(),
+    contact: formatContact(contact.name, contact.phone),
+    contact_name: contact.name,
+    contact_phone: contact.phone,
+    arrive_early_mins: (input.arriveEarlyMins ?? '').trim(),
+    round_shift_times: input.roundShiftTimes ? 'yes' : '',
+    round_max_mins: (input.roundMaxMins ?? '').trim(),
+    briefing_json: input.briefing ? serializeBriefing(input.briefing) : '',
+    rest_json: input.rest ? serializeRest(input.rest) : '',
     base_rate: input.baseRate.trim(),
     required_attributes: input.requiredAttributes.trim(),
     notes: input.notes.trim(),
@@ -203,12 +388,7 @@ export async function addPlace(
   };
 
   const rows = await gateway.readTab('Places');
-  const existing = rows[0] && rows[0].length ? rows[0].map((h) => h.trim()) : [];
-  const header = [...existing];
-  for (const col of PLACES_COLUMNS) if (!header.includes(col)) header.push(col);
-  if (existing.length === 0 || header.length !== existing.length) {
-    await gateway.writeHeaderRow('Places', header);
-  }
+  const header = await ensurePlacesHeader(gateway, rows);
   await gateway.appendRow('Places', objectToRow(record, header));
   return { ok: true };
 }

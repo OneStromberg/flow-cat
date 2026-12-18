@@ -70,6 +70,18 @@ export default async function PlaceDetailPage({
     }
   }
 
+  // "?renamed=templates,shifts,worklogs,workers" is set by the edit form right after a rename.
+  const renamedParts = typeof sp.renamed === 'string' ? sp.renamed.split(',').map(Number) : [];
+  const renamedCounts = renamedParts.length === 4 && renamedParts.every((n) => Number.isInteger(n) && n >= 0) ? renamedParts : null;
+
+  const b = place.briefing;
+  const briefingParts = [
+    [b.howToGetIn, b.qrPoints, b.patrol, b.other].some(Boolean) ? 'text' : '',
+    b.photos.length ? `${b.photos.length} photo${b.photos.length === 1 ? '' : 's'}` : '',
+    b.videoUrl ? 'video link' : '',
+  ].filter(Boolean);
+  const briefingSummary = briefingParts.length ? briefingParts.join(' · ') : 'Not set';
+
   const hasCoords = place.lat !== '' && place.lng !== '';
   const graceMinsDisplay = place.graceMins ? `${place.graceMins} min` : 'default (10)';
 
@@ -78,6 +90,12 @@ export default async function PlaceDetailPage({
       <Link href="/admin/places" className="text-sm text-gray-500 hover:text-gray-900 underline">
         ‹ Back to places
       </Link>
+
+      {renamedCounts && (
+        <p className="mt-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">
+          Renamed. Updated {renamedCounts[0]} shift template(s), {renamedCounts[1]} shift(s), {renamedCounts[2]} work log(s) and {renamedCounts[3]} worker place list(s).
+        </p>
+      )}
 
       <div className="mt-6">
         <div className="flex items-center justify-between">
@@ -105,9 +123,17 @@ export default async function PlaceDetailPage({
         {place.client && (
           <Row label="Client" value={place.client} />
         )}
-        {place.contact && (
-          <Row label="Contact" value={place.contact} />
-        )}
+        {place.contactName && <Row label="Contact" value={place.contactName} />}
+        {place.contactPhone && <Row label="Contact phone" value={place.contactPhone} />}
+        {Number(place.arriveEarlyMins) > 0 && <Row label="Arrive early" value={`${place.arriveEarlyMins} min before shift start`} />}
+        <Row label="Round shift times" value={place.roundShiftTimes && place.roundMaxMins ? `Yes, up to ${place.roundMaxMins} min` : 'No'} />
+        <div className="flex items-center justify-between px-4 py-3">
+          <span className="text-gray-500">Site briefing</span>
+          <span className="flex items-center gap-3">
+            <span className="text-gray-800">{briefingSummary}</span>
+            <Link href={`/admin/places/${encodedName}/briefing`} className="text-blue-600 underline">Edit</Link>
+          </span>
+        </div>
         {isAdmin && place.baseRate && <Row label="Billing rate" value={place.baseRate} />}
         <Row label="Geofence radius" value={place.geofenceRadiusM ? `${place.geofenceRadiusM} m` : '100 m'} />
         <Row label="Grace period" value={graceMinsDisplay} />

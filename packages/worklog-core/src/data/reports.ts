@@ -92,7 +92,6 @@ export type ReportSheet = { name: string; title: string; header: string[]; rows:
 
 const OBJECT_HEADER = ['Date', 'Name', 'Start time', 'End time', 'Total'];
 const PERSON_HEADER = ['Date', 'Place', 'Start time', 'End time', 'Total'];
-const SUMMARY_HEADER = ['Date', 'Place', 'Hours', 'Rate', 'Total amount'];
 
 // blank the date cell on all but the first row of each date (rows must be date-sorted first)
 function blankRepeatDates(rows: string[][]): string[][] {
@@ -155,36 +154,6 @@ export function reportByPerson(
       rows: [...body, ...totalsBlock, ['Total', String(r2(g.grand)), '', '', '']],
     };
   });
-}
-
-export function reportSummary(
-  att: Attendance[], instById: Map<string, ShiftInstance>, rateByLocation: Map<string, string>, range: ReportRange,
-): ReportSheet {
-  // month × place → hours
-  const byMonthLoc = new Map<string, Map<string, number>>();
-  for (const a of att) {
-    if (!isClosed(a) || !inRange(a.date, range)) continue;
-    const location = instById.get(a.instanceId)?.location ?? '—';
-    const month = a.date.slice(0, 7); // YYYY-MM
-    if (!byMonthLoc.has(month)) byMonthLoc.set(month, new Map());
-    const m = byMonthLoc.get(month)!;
-    m.set(location, (m.get(location) ?? 0) + (Number(a.hours) || 0));
-  }
-  const rows: string[][] = [];
-  const rollup = new Map<string, number>();
-  let grand = 0;
-  for (const month of [...byMonthLoc.keys()].sort()) {
-    for (const [location, hours] of byMonthLoc.get(month)!) {
-      const rate = rateByLocation.get(location) ?? '';
-      const amount = r2(hours * (Number(rate) || 0));
-      rows.push([month, location, String(r2(hours)), rate, String(amount)]);
-      rollup.set(location, (rollup.get(location) ?? 0) + amount);
-      grand += amount;
-    }
-  }
-  for (const [location, amount] of rollup) rows.push([location, '', '', '', String(r2(amount))]);
-  rows.push(['Total', '', '', '', String(r2(grand))]);
-  return { name: 'Summary', title: 'Client / Selected places', header: SUMMARY_HEADER, rows };
 }
 
 export async function writeReportTab(

@@ -8,7 +8,7 @@ import type { Worker } from '@scourage/worklog-core';
 import { filterWorkers, type WorkerFilters } from '../../lib/filter-workers';
 import { MultiSelectDropdown } from '../components/multi-select-dropdown';
 
-type EnumOpt = readonly { value: string; label: string }[];
+type EnumOpt = readonly { value: string; label: string; search?: string }[];
 type Props = {
   workers: Worker[];
   cities: EnumOpt;

@@ -14,7 +14,7 @@ type TemplateSlim = { id: string; location: string; label: string; validFrom: st
 
 type Props = {
   workers: Worker[];
-  cities: string[];
+  cities: Array<{ value: string; label: string; search?: string }>;
   places: string[];
   shifts: ShiftSlim[];
   templates: TemplateSlim[];
@@ -75,7 +75,7 @@ export function BroadcastClient({ workers, cities, places, shifts, templates, en
     [filtered],
   );
 
-  const cityOpts = cities.map((c) => ({ value: c, label: c }));
+  const cityOpts = cities;
   const placeOpts = places.map((p) => ({ value: p, label: p }));
 
   const canSend = message.trim().length > 0 && filtered.length > 0 && !sending;

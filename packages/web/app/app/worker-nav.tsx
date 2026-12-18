@@ -5,6 +5,7 @@ import { t, DEFAULT_LANG, type Lang } from '../../lib/i18n/strings';
 
 const TABS = [
   { href: '/app/checkin', key: 'nav.checkin', icon: '⏱' },
+  { href: '/app/briefing', key: 'nav.briefing', icon: '🧭' },
   { href: '/app/hours', key: 'nav.hours', icon: '📋', exact: true },
   { href: '/app/profile', key: 'nav.profile', icon: '👤' },
 ] as const;
