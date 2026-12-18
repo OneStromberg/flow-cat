@@ -1,9 +1,12 @@
-import { getGateway } from '../../../../../lib/sheets';
+import { getGateway, COMPANY_TZ } from '../../../../../lib/sheets';
 import { requireManagerOrAdmin } from '../../../../../lib/session';
 import {
   updateTemplate,
   applyTemplateEdit,
+  applyTemplatePremium,
   generateInstances,
+  validateShiftPremium,
+  todayISO,
   type AddTemplateInput,
 } from '@scourage/worklog-core';
 
@@ -42,6 +45,14 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     selfieStart: Boolean(b.selfieStart),
     selfieEnd: Boolean(b.selfieEnd),
   };
+  // The Shabbat/holiday default of the template's shifts changes what is paid: admins only. A manager's form does
+  // not carry it and the stored value stays.
+  if ('premium' in b) {
+    if (admin.role !== 'admin') return Response.json({ error: 'Only an admin can change Shabbat and holiday hours' }, { status: 403 });
+    const checked = validateShiftPremium(b.premium);
+    if (!checked.ok) return Response.json({ errors: { premium: checked.error } }, { status: 400 });
+    input.premium = checked.value;
+  }
 
   try {
     const gw = getGateway();
@@ -56,7 +67,13 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       seedWarning = true;
       console.error('[shifts/[id]] propagate/seed after save failed:', e);
     }
-    return Response.json({ ok: true, seedWarning });
+    // "Apply to all future shifts": write the template's value to the shifts already made, from today on.
+    let premiumApplied: number | undefined;
+    if (b.applyPremium === true && input.premium !== undefined) {
+      const applied = await applyTemplatePremium(gw, id, todayISO(COMPANY_TZ));
+      if (applied.ok) premiumApplied = applied.updated;
+    }
+    return Response.json({ ok: true, seedWarning, premiumApplied });
   } catch (err) {
     console.error('update template failed:', err);
     return Response.json({ error: 'save failed' }, { status: 503 });

@@ -79,6 +79,48 @@ test('buildReportShifts: Shabbat hours are not counted until the place turns the
   assert.deepEqual(bySite['Site C'], [8, 6, 2, 9], 'own hours: only 23:00-01:00 is premium');
 });
 
+test("a shift's own Shabbat/holiday setting beats its place: off removes the premium, on makes every hour premium", () => {
+  const night = (id: string, location: string, premium: string): ShiftInstance => ({ ...inst(id, location, '2026-12-19', '22:00', '06:00'), premium });
+  const instancesById = new Map([
+    ['i1', night('i1', 'Shabbat place', 'off')],      // Saturday night at a place that counts Shabbat, switched off
+    ['i2', night('i2', 'Shabbat place', '')],         // the same, following the place
+    ['i3', night('i3', 'Plain place', 'on:2')],       // a place that counts nothing, every hour premium at 200%
+    ['i4', night('i4', 'Plain place', '')],           // the same, following the place
+    ['i5', night('i5', 'Shabbat place', 'on:1.75')],  // on at a Shabbat place: every hour, at the shift's coefficient (not the place's)
+  ]);
+  const checkIn = at('2026-12-19', '22:00');
+  const checkOut = at('2026-12-20', '06:00');
+  const rows = buildReportShifts({
+    ...base,
+    instancesById,
+    places: [shabbatPlace('Shabbat place'), place('Plain place')],
+    attendance: ['i1', 'i2', 'i3', 'i4', 'i5'].map((i) => att(`a_${i}`, i, '972501', '2026-12-19', checkIn, checkOut)),
+  });
+  const byShift = Object.fromEntries(rows.map((r, n) => [n, [r.regularHours, r.premiumHours, r.paidHours]]));
+  // Rows come back sorted by date, start and worker name, which is stable for equal rows: i1..i5 in order.
+  assert.deepEqual(byShift, {
+    0: [8, 0, 8],     // off: all regular
+    1: [2, 6, 11],    // follow the place: 6 h premium at 150%, 2 regular
+    2: [0, 8, 16],    // on:2 at a plain place: all 8 h at 200%
+    3: [8, 0, 8],     // follow a plain place: nothing
+    4: [0, 8, 14],    // on:1.75: all 8 h at 175%
+  });
+});
+
+test('a shift setting does not touch hours typed by hand, and an unreadable value follows the place', () => {
+  const instancesById = new Map([['i1', { ...inst('i1', 'Shabbat place', '2026-12-19', '22:00', '06:00'), premium: 'on:2' }], ['i2', { ...inst('i2', 'Shabbat place', '2026-12-19', '22:00', '06:00'), premium: 'gibberish' }]]);
+  const typed = att('a1', 'i1', '972501', '2026-12-19', at('2026-12-19', '22:00'), at('2026-12-20', '06:00'), 'corrected');
+  typed.hours = '6.5';
+  const rows = buildReportShifts({
+    ...base, instancesById, places: [shabbatPlace('Shabbat place')],
+    attendance: [typed, att('a2', 'i2', '972502', '2026-12-19', at('2026-12-19', '22:00'), at('2026-12-20', '06:00'))],
+  });
+  const dana = rows.find((r) => r.workerName === 'Dana')!;
+  const moshe = rows.find((r) => r.workerName === 'Moshe')!;
+  assert.deepEqual([dana.hours, dana.premiumHours, dana.paidHours], [6.5, 0, 6.5], 'the typed hours stay as typed');
+  assert.deepEqual([moshe.regularHours, moshe.premiumHours], [2, 6], 'gibberish follows the place');
+});
+
 test('createShiftCalculator gives the same rows as buildReportShifts, one visit at a time', () => {
   const places = [shabbatPlace('Site A')];
   const a2 = att('a2', 'i2', '972501', '2026-12-19', at('2026-12-19', '22:00'), at('2026-12-20', '06:00'));

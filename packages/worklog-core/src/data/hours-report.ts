@@ -3,6 +3,7 @@ import type { ShiftInstance } from './shift-instances.ts';
 import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
 import { placeRestIntervals, type Interval } from './place-rest.ts';
+import { parseShiftPremium } from './shift-premium.ts';
 import { effectiveWorkedTimes, resolveRounding, splitPremiumHours } from './effective-hours.ts';
 import { normalizePhone } from './phone.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
@@ -138,7 +139,15 @@ export function createShiftCalculator(args: {
         hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact, storedHours: exact,
       };
     }
-    const split = splitPremiumHours(worked.start, worked.end, intervalsFor(place));
+    // A shift can override its place: "don't count" removes every window, "count all hours" makes the whole visit
+    // premium at the shift's coefficient (even at a place that counts nothing).
+    const override = parseShiftPremium(inst?.premium);
+    const windows: Interval[] = override.mode === 'off'
+      ? []
+      : override.mode === 'on'
+        ? [{ kind: 'holiday', start: Date.parse(worked.start), end: Date.parse(worked.end), multiplier: override.multiplier }]
+        : intervalsFor(place);
+    const split = splitPremiumHours(worked.start, worked.end, windows);
     return {
       ...base,
       start: hmInTz(Date.parse(worked.start), tz),

@@ -21,6 +21,10 @@ export {
   type PlaceRest, type RestDay, type RestKind, type Interval,
 } from './data/place-rest.ts';
 export { loadCities } from './data/cities.ts';
+export {
+  parseShiftPremium, serializeShiftPremium, validateShiftPremium, isShiftPremiumValue, DEFAULT_ON_MULTIPLIER,
+  type ShiftPremium, type ShiftPremiumMode,
+} from './data/shift-premium.ts';
 export { cityOptions, cityName, canonicalCity, type CityLang, type CityOption } from './data/israel-localities.ts';export { appendWorkLog } from './data/worklogs.ts';
 export { normalizePhone, toE164 } from './data/phone.ts';
 export type { Question, QuestionType } from './questions/types.ts';
@@ -37,7 +41,7 @@ export { createSession, readSession } from './session/session.ts';
 export { addWorker, type AddWorkerInput, updateWorker, type UpdateWorkerInput, setWorkerPhone, setWorkerLang, ageFromBirthdate, updateWorkerProfile, type WorkerProfileInput, setHoursApprovedUntil } from './data/add-worker.ts';
 export { listTemplates, sortTemplatesForDisplay, parseTemplateSort, type TemplateSort, type TemplateSortKey, addTemplate, updateTemplate, deleteTemplate, copyTemplate, parseTemplate, formatTemplateOffer, WEEKDAYS, type ShiftTemplate, type AddTemplateInput, type DayTime } from './data/shift-templates.ts';
 export { listRecurring, addRecurring, removeRecurring, listAssignments, assignManual, removeAssignment, repairDuplicateAssignments, type RecurringAssignment, type ShiftAssignment } from './data/shift-assignments.ts';
-export { generateInstances, seedTemplateInstances, listInstances, sortInstancesByTime, cancelInstance, updateInstance, applyTemplateEdit, cancelFutureInstancesForTemplate, unassignFromTemplate, type ShiftInstance } from './data/shift-instances.ts';
+export { generateInstances, seedTemplateInstances, listInstances, sortInstancesByTime, cancelInstance, updateInstance, applyTemplateEdit, applyTemplatePremium, cancelFutureInstancesForTemplate, unassignFromTemplate, type ShiftInstance } from './data/shift-instances.ts';
 export { distanceMeters, withinGeofence, hoursBetween, checkIn, checkOut, adminCorrect, closeOpenMany, createCorrected, listAttendance, type Attendance } from './data/attendance.ts';
 export { instancesOverlap, findConflicts, findDuplicateAssignments, type ShiftWindow, type Conflict } from './data/conflicts.ts';
 export { PAY_STRUCTURE, resolveHourlyRate, resolveAssignmentRate, computePay, listAdjustments, addAdjustment, type WorkedItem, type Adjustment, type PayBreakdown } from './data/payroll.ts';

@@ -5,6 +5,7 @@ import {
   cancelInstance,
   assignManual,
   removeAssignment,
+  validateShiftPremium,
 } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
@@ -30,7 +31,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     const gw = getGateway();
 
     if (action === 'update') {
-      const fields: { date?: string; start?: string; end?: string; headcount?: string } = {};
+      const fields: { date?: string; start?: string; end?: string; headcount?: string; premium?: string } = {};
       const date = str(b.date);
       const start = str(b.start);
       const end = str(b.end);
@@ -39,6 +40,13 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       if (start !== undefined) fields.start = start;
       if (end !== undefined) fields.end = end;
       if (headcount !== undefined) fields.headcount = headcount;
+      if ('premium' in b) {
+        // How Shabbat and holiday hours count for this shift changes what is paid: admins only.
+        if (admin.role !== 'admin') return Response.json({ error: 'Only an admin can change Shabbat and holiday hours' }, { status: 403 });
+        const checked = validateShiftPremium(b.premium);
+        if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
+        fields.premium = checked.value;
+      }
       const r = await updateInstance(gw, id, fields);
       if (!r.ok) return Response.json({ error: r.error }, { status: 400 });
       return Response.json({ ok: true });
