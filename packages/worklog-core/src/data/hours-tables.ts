@@ -22,7 +22,14 @@ export interface HoursContext {
   workers: Worker[];
   range: { from: string; to: string };
   tz: string;
+  /**
+   * Adds the columns that show what changed against the hours saved at check-out (what the system added up before
+   * the shared calculation): the stored hours and the difference, and for payroll the pay by stored hours.
+   */
+  compare?: boolean;
 }
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
 
 function shiftsOf(ctx: HoursContext): Array<{ attendance: Attendance; shift: ReportShift }> {
   const calc = createShiftCalculator(ctx);
@@ -36,20 +43,38 @@ function shiftsOf(ctx: HoursContext): Array<{ attendance: Attendance; shift: Rep
 
 const text = (n: number) => String(n);
 
+const COMPARE_HOURS_HEADER = ['Stored hours', 'Difference'];
+
+/** The stored hours of the same visits and the difference, new minus stored (both as shown). */
+function compareHours(list: ReportShift[], hours: number): string[] {
+  const stored = sumHours(list, (s) => s.storedHours);
+  return [text(stored), text(r2(hours - stored))];
+}
+
 export function hoursByWorkerTable(ctx: HoursContext): TableResult {
   const byWorker = new Map<string, ReportShift[]>();
   for (const { shift } of shiftsOf(ctx)) byWorker.set(shift.workerPhone, [...(byWorker.get(shift.workerPhone) ?? []), shift]);
   const rows = [...byWorker.entries()]
     .sort((x, y) => x[0].localeCompare(y[0]))
-    .map(([, list]) => [list[0].workerName, text(sumHours(list, (s) => s.hoursExact)), text(sumHours(list, (s) => s.premiumHoursExact))]);
-  return { header: ['Worker', 'Hours', 'Shabbat/holiday hours'], rows };
+    .map(([, list]) => {
+      const hours = sumHours(list, (s) => s.hoursExact);
+      const row = [list[0].workerName, text(hours), text(sumHours(list, (s) => s.premiumHoursExact))];
+      return ctx.compare ? [...row, ...compareHours(list, hours)] : row;
+    });
+  const header = ['Worker', 'Hours', 'Shabbat/holiday hours'];
+  return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER] : header, rows };
 }
 
 export function hoursBySiteTable(ctx: HoursContext): TableResult {
   const bySite = new Map<string, ReportShift[]>();
   for (const { shift } of shiftsOf(ctx)) bySite.set(shift.site, [...(bySite.get(shift.site) ?? []), shift]);
-  const rows = [...bySite.entries()].map(([site, list]) => [site, text(sumHours(list, (s) => s.hoursExact)), text(sumHours(list, (s) => s.premiumHoursExact))]);
-  return { header: ['Location', 'Hours', 'Shabbat/holiday hours'], rows };
+  const rows = [...bySite.entries()].map(([site, list]) => {
+    const hours = sumHours(list, (s) => s.hoursExact);
+    const row = [site, text(hours), text(sumHours(list, (s) => s.premiumHoursExact))];
+    return ctx.compare ? [...row, ...compareHours(list, hours)] : row;
+  });
+  const header = ['Location', 'Hours', 'Shabbat/holiday hours'];
+  return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER] : header, rows };
 }
 
 export interface PayrollContext extends HoursContext {
@@ -95,16 +120,23 @@ export function payrollTable(ctx: PayrollContext): TableResult {
       });
       const breakdown = computePay('hourly', Number(w.payRate) || 0, items, adjustmentsByWorker.get(key) ?? []);
       const shifts = visits.map((v) => v.shift);
-      return [
+      const hours = sumHours(shifts, (s) => s.hoursExact);
+      const row = [
         w.name,
         'hourly',
-        text(sumHours(shifts, (s) => s.hoursExact)),
+        text(hours),
         text(sumHours(shifts, (s) => s.premiumHoursExact)),
         text(breakdown.gross),
         text(breakdown.bonuses),
         text(breakdown.penalties),
         text(breakdown.net),
       ];
+      if (!ctx.compare) return row;
+      // The same visits, rates and adjustments, paid by the hours saved at check-out as before.
+      const storedItems = items.map((item, i) => ({ ...item, hours: visits[i].shift.storedHours }));
+      const storedGross = computePay('hourly', Number(w.payRate) || 0, storedItems, []).gross;
+      return [...row, ...compareHours(shifts, hours), text(storedGross), text(r2(breakdown.gross - storedGross))];
     });
-  return { header: ['Worker', 'Structure', 'Hours', 'Shabbat/holiday hours', 'Gross', 'Bonuses', 'Penalties', 'Net'], rows };
+  const header = ['Worker', 'Structure', 'Hours', 'Shabbat/holiday hours', 'Gross', 'Bonuses', 'Penalties', 'Net'];
+  return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER, 'Gross by stored hours', 'Gross difference'] : header, rows };
 }

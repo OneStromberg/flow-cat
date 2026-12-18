@@ -26,6 +26,8 @@ export interface ReportShift {
   hoursExact: number;
   premiumHoursExact: number;
   paidHoursExact: number;
+  /** What the visit counted for before the shared calculation: the hours saved at check-out. For comparisons only. */
+  storedHours: number;
 }
 
 /** Adds up an exact value over visits and rounds once, to two decimals. */
@@ -133,7 +135,7 @@ export function createShiftCalculator(args: {
       const hours = r2(exact);
       return {
         ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours,
-        hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact,
+        hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact, storedHours: exact,
       };
     }
     const split = splitPremiumHours(worked.start, worked.end, intervalsFor(place));
@@ -150,6 +152,7 @@ export function createShiftCalculator(args: {
       hoursExact: worked.hoursExact,
       premiumHoursExact: split.premiumHoursExact,
       paidHoursExact: split.paidHoursExact,
+      storedHours: Number(a.hours) || 0,
     };
   };
 }

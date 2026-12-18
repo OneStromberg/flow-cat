@@ -153,7 +153,7 @@ export async function POST(req: Request) {
     // calculation (the place's rounding, its Shabbat/holiday hours and coefficient). See hours-tables.ts.
     const needsHours = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
     const places = needsHours ? await listPlaces(gw) : [];
-    const hoursContext = { attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ };
+    const hoursContext = { attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ, compare: b.compare === true };
 
     if (type === 'hours_employee') {
       ({ header, rows } = hoursByWorkerTable(hoursContext));

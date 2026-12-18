@@ -79,12 +79,15 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
   const [locations, setLocations] = useState<string[]>([]);
   const [employeePhones, setEmployeePhones] = useState<string[]>([]);
   const [client, setClient] = useState('');
+  const [compare, setCompare] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReportResult | null>(null);
   const [downloadedFile, setDownloadedFile] = useState<string | null>(null);
 
   const clientNames = Object.keys(placesByClient).sort((a, b) => a.localeCompare(b));
+  /** The hours tables and the payroll can show what changed against the hours saved at check-out. */
+  const comparable = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
 
   // Who worked where in the chosen period: the site and worker lists narrow each other.
   const [pairs, setPairs] = useState<SiteWorkerPair[] | null>(null);
@@ -146,7 +149,7 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
       const res = await fetch('/api/admin/reports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, from, to, locations, employeePhones }),
+        body: JSON.stringify({ type, from, to, locations, employeePhones, compare: comparable && compare }),
       });
 
       const contentType = res.headers.get('Content-Type') ?? '';
@@ -181,7 +184,7 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
       const res = await fetch('/api/admin/reports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, from, to, locations, employeePhones, format: 'xlsx' }),
+        body: JSON.stringify({ type, from, to, locations, employeePhones, format: 'xlsx', compare: comparable && compare }),
       });
       if (!res.ok || !(res.headers.get('Content-Type') ?? '').includes(XLSX_CONTENT_TYPE)) {
         setError('Failed to generate the spreadsheet');
@@ -299,11 +302,22 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
         </div>
       )}
 
-      {(type === 'hours_employee' || type === 'hours_location' || type === 'payroll') && (
-        <p className="text-xs text-gray-500">
-          Hours are counted the same way as in the spreadsheet reports: each place&apos;s shift-time rounding and its Shabbat and holiday hours.
-          {type === 'payroll' && ' Payroll pays the Shabbat and holiday hours at the place’s coefficient.'}
-        </p>
+      {comparable && (
+        <div className="space-y-2">
+          <p className="text-xs text-gray-500">
+            Hours are counted the same way as in the spreadsheet reports: each place&apos;s shift-time rounding (times to the nearest minute) and its Shabbat and holiday hours.
+            {type === 'payroll' && ' Payroll pays the Shabbat and holiday hours at the place’s coefficient.'}
+          </p>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+            Compare with the hours saved at check-out
+          </label>
+          {compare && (
+            <p className="text-xs text-gray-500">
+              Adds the hours the system used to add up (saved at check-out) and the difference{type === 'payroll' ? ', and the pay by those hours' : ''}, so you can see what changed.
+            </p>
+          )}
+        </div>
       )}
 
       {error && (

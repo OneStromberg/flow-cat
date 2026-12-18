@@ -90,6 +90,44 @@ test('payroll: inactive workers are left out, a worker with no visits is listed 
   assert.deepEqual(payrollTable(ctx).rows, [['Dana', 'hourly', '0', '0', '0', '0', '0', '0']]);
 });
 
+test('compare: the stored hours and the difference are added only when asked, in the hours tables and the payroll', () => {
+  const visit = { ...att('a1', 'i1', '972501234567', '2026-12-14', '16:07'), hours: '7.25' }; // saved at check-out as 7.25 h
+  const ctx: PayrollContext = {
+    ...base,
+    places: [place('Site A')],
+    workers: [worker('972501234567', 'Dana', { payRate: '50' })],
+    instancesById: new Map([['i1', inst('i1', 'Site A', '2026-12-14')]]),
+    attendance: [visit],
+  };
+  // As before when not asked.
+  assert.deepEqual(hoursByWorkerTable(ctx).header, ['Worker', 'Hours', 'Shabbat/holiday hours']);
+  assert.equal(payrollTable(ctx).header.length, 8);
+
+  const withCompare = { ...ctx, compare: true };
+  const byWorker = hoursByWorkerTable(withCompare);
+  assert.deepEqual(byWorker.header, ['Worker', 'Hours', 'Shabbat/holiday hours', 'Stored hours', 'Difference']);
+  assert.deepEqual(byWorker.rows, [['Dana', '7.12', '0', '7.25', '-0.13']], 'new − stored, both as shown');
+  assert.deepEqual(hoursBySiteTable(withCompare).rows, [['Site A', '7.12', '0', '7.25', '-0.13']]);
+
+  const pay = payrollTable(withCompare);
+  assert.deepEqual(pay.header.slice(8), ['Stored hours', 'Difference', 'Gross by stored hours', 'Gross difference']);
+  // New: 427 min = 7.1167 h × 50 = 355.83. Before: 7.25 h × 50 = 362.5.
+  assert.deepEqual(pay.rows, [['Dana', 'hourly', '7.12', '0', '355.83', '0', '0', '355.83', '7.25', '-0.13', '362.5', '-6.67']]);
+});
+
+test('compare: with nothing changed the difference is zero (hours saved at check-out equal the effective hours)', () => {
+  const visit = { ...att('a1', 'i1', '972501234567', '2026-12-14', '16:00'), hours: '7' };
+  const ctx: PayrollContext = {
+    ...base,
+    compare: true,
+    places: [place('Site A')],
+    workers: [worker('972501234567', 'Dana', { payRate: '50' })],
+    instancesById: new Map([['i1', inst('i1', 'Site A', '2026-12-14')]]),
+    attendance: [visit],
+  };
+  assert.deepEqual(payrollTable(ctx).rows, [['Dana', 'hourly', '7', '0', '350', '0', '0', '350', '7', '0', '350', '0']]);
+});
+
 test('hours tables: one row per worker (phones in two formats are one worker) and per site, rounded once from exact minutes', () => {
   const ctx = {
     ...base,

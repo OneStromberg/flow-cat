@@ -6,7 +6,7 @@ import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, HE } fro
 
 const shift = (date: string, site: string, phone: string, name: string, start: string, end: string, hours: number, premium = 0): ReportShift => ({
   date, site, workerPhone: phone, workerName: name, start, end, hours, regularHours: Math.round((hours - premium) * 100) / 100, premiumHours: premium,
-  shabbatHours: premium, holidayHours: 0, paidHours: hours + premium / 2, hoursExact: hours, premiumHoursExact: premium, paidHoursExact: hours + premium / 2,
+  shabbatHours: premium, holidayHours: 0, paidHours: hours + premium / 2, hoursExact: hours, premiumHoursExact: premium, paidHoursExact: hours + premium / 2, storedHours: hours,
 });
 
 const period = { from: '2026-12-01', to: '2026-12-07' };
