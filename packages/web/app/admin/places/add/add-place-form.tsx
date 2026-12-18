@@ -44,7 +44,7 @@ const ISRAEL_CENTER = { lat: 31.5, lng: 34.8 };
  * One form for adding a place: search an address, or click the map / drag the pin, or type the
  * coordinates — all of them fill the same name, address and coordinates, which stay editable.
  */
-export function AddPlaceForm({ isAdmin }: { isAdmin: boolean }) {
+export function AddPlaceForm({ isAdmin, restSources = [] }: { isAdmin: boolean; restSources?: Array<{ name: string; form: RestForm }> }) {
   const router = useRouter();
   const searchRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
@@ -272,6 +272,23 @@ export function AddPlaceForm({ isAdmin }: { isAdmin: boolean }) {
       <PlaceExtraFields extra={extra} setExtra={setExtra} isAdmin={isAdmin} errors={errors} />
 
       {/* Shabbat and holiday hours change what is paid, so like the rate and rounding they are an admin setting. */}
+      {isAdmin && restSources.length > 0 && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700" htmlFor="copy-rest-from">Copy the Shabbat &amp; holiday setting from an existing place</label>
+          <select
+            id="copy-rest-from"
+            defaultValue=""
+            onChange={(e) => {
+              const src = restSources.find((s) => s.name === e.target.value);
+              if (src) setRestForm({ ...src.form, days: src.form.days.map((d) => ({ ...d })) });
+            }}
+            className={INPUT_CLASS}
+          >
+            <option value="">— set it by hand —</option>
+            {restSources.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
+          </select>
+        </div>
+      )}
       {isAdmin && <RestFields rest={restForm} setRest={setRestForm} errors={errors} />}
 
       {err && <p className="text-sm text-red-600">{err}</p>}

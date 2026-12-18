@@ -239,6 +239,43 @@ export async function updatePlace(
   return { ok: true };
 }
 
+/**
+ * Copies the saved Shabbat/holiday setting of one place to others: the box, the weekly window, both coefficients and,
+ * when asked, the special days (otherwise each target keeps its own). Nothing else of the targets changes, and an
+ * unknown name changes nothing at all.
+ */
+export async function copyPlaceRest(
+  gateway: SheetsGateway,
+  from: string,
+  to: string[],
+  opts: { includeDays: boolean },
+): Promise<{ ok: true; updated: number } | { ok: false; error: string }> {
+  const source = from.trim();
+  const targets = [...new Set(to.map((n) => n.trim()).filter(Boolean))].filter((n) => n !== source);
+  if (targets.length === 0) return { ok: false, error: 'Choose at least one other place' };
+  const rows = await gateway.readTab('Places');
+  if (rows.length === 0) return { ok: false, error: 'Not found' };
+  const nameIdx = rows[0].map((h) => h.trim()).indexOf('place_name');
+  const rowOf = (name: string) => rows.findIndex((r, idx) => idx > 0 && (r[nameIdx] ?? '').trim() === name);
+  const srcRow = rowOf(source);
+  if (srcRow < 0) return { ok: false, error: `Place not found: ${source}` };
+  const unknown = targets.filter((n) => rowOf(n) < 0);
+  if (unknown.length) return { ok: false, error: `Place not found: ${unknown.join(', ')}` };
+
+  const header = await ensurePlacesHeader(gateway, rows);
+  const restIdx = header.indexOf('rest_json');
+  const setting = parseRest(rows[srcRow][restIdx]);
+  for (const name of targets) {
+    const i = rowOf(name);
+    const row = [...rows[i]];
+    while (row.length < header.length) row.push('');
+    const own = parseRest(row[restIdx]);
+    row[restIdx] = serializeRest({ ...setting, days: opts.includeDays ? setting.days : own.days });
+    await gateway.updateRow('Places', i + 1, row);
+  }
+  return { ok: true, updated: targets.length };
+}
+
 /** Saves only the site briefing of a place (the admin briefing form). */
 export async function setPlaceBriefing(
   gateway: SheetsGateway,

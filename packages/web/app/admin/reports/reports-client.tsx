@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { csvFileText } from '../../../lib/csv';
 import { narrowFilters, type SiteWorkerPair } from '../../../lib/report-filters';
 
@@ -110,6 +111,21 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
   );
   // Picks that no longer fit the other list are dropped (they could not match anything), and the admin is told which.
   const [droppedNote, setDroppedNote] = useState<string | null>(null);
+
+  // Places that count no Shabbat hours although people worked in the usual window in this period (a warning only).
+  const [premiumCheck, setPremiumCheck] = useState<Array<{ site: string; hours: number; visits: number }>>([]);
+  useEffect(() => {
+    setPremiumCheck([]);
+    if (!from || !to || from > to) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetch(`/api/admin/reports/premium-check?from=${from}&to=${to}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (!cancelled && d?.ok) setPremiumCheck(d.places as Array<{ site: string; hours: number; visits: number }>); })
+        .catch(() => { /* without the check there is simply no warning */ });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [from, to]);
   useEffect(() => {
     const droppedSites = locations.filter((l) => !narrowed.selectedSites.includes(l));
     const droppedPhones = employeePhones.filter((p) => !narrowed.selectedPhones.includes(p));
@@ -299,6 +315,23 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
       {droppedNote && (
         <div role="status" className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           {droppedNote}
+        </div>
+      )}
+
+      {/* A place that counts no Shabbat hours although people worked in the usual window: probably forgotten. */}
+      {premiumCheck.length > 0 && (
+        <div role="status" className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p>
+            Hours worked Fri 16:00 – Sun 04:00 at places where Shabbat hours are off (they are paid as regular hours; this note only warns):
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {premiumCheck.map((p) => (
+              <li key={p.site}>
+                <Link href={`/admin/places/${encodeURIComponent(p.site)}/edit`} className="underline">{p.site}</Link>
+                {`: ${p.hours} h in ${p.visits} visit${p.visits === 1 ? '' : 's'}`}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

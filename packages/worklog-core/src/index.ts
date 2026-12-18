@@ -3,7 +3,7 @@ export { findWorker, findWorkerByToken, authenticateWorker, listWorkers, listBro
 export { createInvite, findWorkerByInviteCode, setInvitePassword, setOnboardingStep, updateWorkerCells } from './data/onboarding.ts';
 export { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, CITIES } from './data/worker-fields.ts';
 export { generateToken } from './data/tokens.ts';
-export { loadActivePlaces, listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace, renamePlace, setPlaceBriefing, parseLegacyContact, formatContact } from './data/places.ts';
+export { loadActivePlaces, listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace, renamePlace, copyPlaceRest, setPlaceBriefing, parseLegacyContact, formatContact } from './data/places.ts';
 export type { Place, AddPlaceInput } from './data/places.ts';
 export {
   resolveRounding, effectiveWorkedTimes, splitPremiumHours, NO_ROUNDING,
@@ -21,6 +21,7 @@ export {
   type PlaceRest, type RestDay, type RestKind, type Interval,
 } from './data/place-rest.ts';
 export { loadCities } from './data/cities.ts';
+export { premiumCheck, type PremiumCheckRow } from './data/premium-check.ts';
 export {
   parseShiftPremium, serializeShiftPremium, validateShiftPremium, isShiftPremiumValue, DEFAULT_ON_MULTIPLIER,
   type ShiftPremium, type ShiftPremiumMode,
