@@ -86,6 +86,7 @@ export default async function TemplateDetailPage({
       workers={workers}
       recurring={recurring}
       instances={instances}
+      isAdmin={admin.role === 'admin'}
     />
   );
 }

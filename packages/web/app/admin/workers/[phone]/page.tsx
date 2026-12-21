@@ -2,7 +2,7 @@ import { redirect, notFound } from 'next/navigation';
 import Link from 'next/link';
 import { requireManagerOrAdmin } from '../../../../lib/session';
 import { getRequestGateway } from '../../../../lib/sheets';
-import { findWorker, listCalls, todayISO, loadActivePlaces, CITIES, GENDER, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, PAY_STRUCTURE } from '@scourage/worklog-core';
+import { findWorker, listCalls, todayISO, loadActivePlaces, cityOptions, GENDER, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, PAY_STRUCTURE } from '@scourage/worklog-core';
 import { WorkerCard } from './worker-card';
 import { ApproveHours } from './approve-hours';
 import { CallItem } from '../../calls/call-item';
@@ -25,7 +25,7 @@ export default async function WorkerPage({ params }: { params: Promise<{ phone: 
 
   const [places, allCalls] = await Promise.all([loadActivePlaces(gw), listCalls(gw)]);
   const calls = allCalls.filter((c) => c.workerPhone === worker.phone);
-  const cities = CITIES.map((c) => c.value);
+  const cities = cityOptions('en');
 
   return (
     <main className="mx-auto max-w-lg px-4 py-8">

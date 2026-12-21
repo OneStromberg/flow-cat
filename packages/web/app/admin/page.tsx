@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireManagerOrAdmin } from '../../lib/session';
 import { getRequestGateway } from '../../lib/sheets';
-import { listWorkers, listBrokenWorkers, loadActivePlaces, CITIES, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER } from '@scourage/worklog-core';
+import { listWorkers, listBrokenWorkers, loadActivePlaces, cityOptions, TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER } from '@scourage/worklog-core';
 import { WorkersFilter } from './workers-filter';
 import { TelegramConnect } from '../components/telegram-connect';
 import { BrokenWorkerFix } from './broken-worker-fix';
@@ -34,7 +34,7 @@ export default async function AdminPage() {
       <BrokenWorkerFix workers={brokenWorkers} />
       <WorkersFilter
         workers={workers}
-        cities={CITIES}
+        cities={cityOptions('en')}
         places={places}
         enums={{ transportation: TRANSPORTATION, hebrewLevel: HEBREW_LEVEL, payType: PAY_TYPE, schedule: SCHEDULE, gender: GENDER }}
       />

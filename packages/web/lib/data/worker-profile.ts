@@ -1,5 +1,5 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
-import type { Worker } from '@scourage/worklog-core';
+import { canonicalCity, type Worker } from '@scourage/worklog-core';
 import { deriveSigningKey } from '../signing-key';
 import { makeLinkToken } from '../telegram-link';
 
@@ -41,13 +41,14 @@ export async function loadProfileData(gw: SheetsGateway, worker: Worker): Promis
     telegramLinked,
     telegramConnectUrl,
     answers: {
-      city: worker.city ?? '',
+      // A city saved with an older spelling is shown (and saved again) in the listed spelling.
+      city: canonicalCity(worker.city ?? '') ?? worker.city ?? '',
       transportation: worker.transportation ?? '',
       hebrewLevel: worker.hebrewLevel ?? '',
       schedule: worker.schedule ?? '',
       // Defaults to the login phone; shown local-style (050…) since that's how people read their number.
       contactPhone: localPhone(worker.contactPhone || worker.phone),
-      workCities: worker.workCities ?? [],
+      workCities: (worker.workCities ?? []).map((c) => canonicalCity(c) ?? c),
     },
   };
 }

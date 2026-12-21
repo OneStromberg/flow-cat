@@ -209,3 +209,27 @@ test('loadCheckinData: currentShift is true only while a shift today is still to
   const empty = createMemoryGateway({ ShiftTemplates: [TEMPLATES_HEADER], ShiftInstances: [INSTANCES_HEADER], ShiftAssignments: [ASSIGN_HEADER], Places: [PLACES_HEADER], Attendance: [ATTENDANCE_HEADER] });
   assert.equal((await loadCheckinData(empty, worker)).currentShift, false);
 });
+
+test('loadCheckinData: the place contact (name, phone) and arrive-early reach the shift card and the stale entry', async () => {
+  const placesHeader = [...PLACES_HEADER, 'contact_name', 'contact_phone', 'arrive_early_mins'];
+  const gw = createMemoryGateway({
+    ShiftTemplates: [TEMPLATES_HEADER],
+    ShiftInstances: [
+      INSTANCES_HEADER,
+      ['now', '', 'Site A', TODAY, '08:00', '16:00', '1', 'scheduled', ''],
+      ['old', '', 'Site B', '2026-06-29', '08:00', '16:00', '1', 'scheduled', ''],
+    ],
+    ShiftAssignments: [ASSIGN_HEADER, ['now', worker.phone, 'manual', 'assigned', '', '', ''], ['old', worker.phone, 'manual', 'assigned', '', '', '']],
+    Places: [
+      placesHeader,
+      ['Site A', 'yes', '32.0', '34.7', '', '', '', '100', '', '', '', '', '', 'Dana', '050-123-4567', '15'],
+      ['Site B', 'yes', '32.0', '34.7', '', '', '', '100', '', '', '', '', '', 'Moshe', '052-000-1111', ''],
+    ],
+    Attendance: [ATTENDANCE_HEADER,
+      attendanceRow({ id: 'a1', instanceId: 'old', phone: worker.phone, date: '2026-06-29', checkInAt: '2026-06-29T05:00:00.000Z', checkOutAt: '', hours: '', status: 'open' })],
+  });
+  const data = await loadCheckinData(gw, worker);
+  const [card] = data.items;
+  assert.deepEqual([card.contactName, card.contactPhone, card.arriveEarlyMins], ['Dana', '050-123-4567', 15]);
+  assert.deepEqual(data.stale, [{ instanceId: 'old', date: '2026-06-29', location: 'Site B', contactName: 'Moshe', contactPhone: '052-000-1111' }]);
+});

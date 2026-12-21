@@ -19,7 +19,7 @@ export interface Day {
   dayNum: number;
   inMonth: boolean;
   isToday: boolean;
-  items: { instance: ShiftInstance; assigned: number; presentNow: number; end: string; graceMins: number }[];
+  items: { instance: ShiftInstance; assigned: number; presentNow: number; end: string; graceMins: number; workerNames: string[] }[];
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -73,7 +73,7 @@ export default async function ShiftsPage({
   const [instances, allAssignments, workers, attendance, places] = await Promise.all([
     listInstances(gw, { from, to }),
     listAssignments(gw, {}),
-    view === 'day' ? listWorkers(gw) : Promise.resolve(null),
+    view === 'day' || view === 'month' ? listWorkers(gw) : Promise.resolve(null),
     listAttendance(gw, { from, to }),
     listPlaces(gw),
   ]);
@@ -110,7 +110,7 @@ export default async function ShiftsPage({
     graceByLocation.set(p.name, placeGraceMins(p, 10));
   }
 
-  // ── Worker names map (day view only) ────────────────────────────────────────
+  // ── Worker names map (day and month views) ──────────────────────────────────
   const workerNamesMap = new Map<string, string[]>(); // instanceId → names
   if (workers) {
     const phoneToName = new Map(workers.map((w) => [w.phone, w.name]));
@@ -125,7 +125,7 @@ export default async function ShiftsPage({
   }
 
   // ── Group by date ───────────────────────────────────────────────────────────
-  const byDate = new Map<string, { instance: ShiftInstance; assigned: number; presentNow: number; end: string; graceMins: number }[]>();
+  const byDate = new Map<string, { instance: ShiftInstance; assigned: number; presentNow: number; end: string; graceMins: number; workerNames: string[] }[]>();
   for (const inst of liveInstances) {
     const entry = {
       instance: inst,
@@ -133,6 +133,7 @@ export default async function ShiftsPage({
       presentNow: presentNowMap.get(inst.id) ?? 0,
       end: inst.end,
       graceMins: graceByLocation.get(inst.location) ?? 10,
+      workerNames: workerNamesMap.get(inst.id) ?? [],
     };
     const list = byDate.get(inst.date) ?? [];
     list.push(entry);

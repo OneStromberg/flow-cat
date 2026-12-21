@@ -4,6 +4,7 @@ import { requireManagerOrAdmin } from '../../../../../lib/session';
 import { getRequestGateway } from '../../../../../lib/sheets';
 import { listPlaces } from '@scourage/worklog-core';
 import { EditPlaceForm } from './edit-place-form';
+import { CopyRestSettings } from './copy-rest';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,6 +43,8 @@ export default async function EditPlacePage({ params }: { params: Promise<{ name
         <h1 className="text-2xl font-bold text-gray-900">Edit place</h1>
       </div>
       <EditPlaceForm place={place} isAdmin={isAdmin} />
+      {/* The same Shabbat setting on many places is copied, not typed again on each. Admin only (it changes pay). */}
+      {isAdmin && <CopyRestSettings from={place.name} others={places.filter((p) => p.active && p.name !== place.name).map((p) => p.name)} />}
     </main>
   );
 }

@@ -1,6 +1,7 @@
 import { objectToRow, queryRows, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { listTemplates } from './shift-templates.ts';
 import { listRecurring, listAssignments, removeAssignment, removeRecurring } from './shift-assignments.ts';
+import { isShiftPremiumValue } from './shift-premium.ts';
 
 export interface ShiftInstance {
   id: string;
@@ -11,9 +12,14 @@ export interface ShiftInstance {
   end: string;
   headcount: number;
   status: string;
+  /**
+   * Shabbat/holiday control for this shift: '' = follow the place, 'off', or 'on:<coefficient>' (see shift-premium.ts).
+   * Absent on a shift read from an old sheet.
+   */
+  premium?: string;
 }
 
-const INSTANCE_COLUMNS = ['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status', 'generated_at'];
+const INSTANCE_COLUMNS = ['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status', 'generated_at', 'premium'];
 const ASSIGN_COLUMNS = ['instance_id', 'employee_phone', 'source', 'status', 'assigned_at', 'assigned_by', 'rate'];
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
@@ -85,6 +91,7 @@ export async function listInstances(
       end: (o.end ?? '').trim(),
       headcount: Number((o.headcount ?? '0').trim()) || 0,
       status: (o.status ?? '').trim(),
+      premium: (o.premium ?? '').trim(),
     }));
 }
 
@@ -93,11 +100,12 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export async function updateInstance(
   gateway: SheetsGateway,
   id: string,
-  fields: { date?: string; start?: string; end?: string; headcount?: string },
+  /** `premium` must already be a checked value (see validateShiftPremium). */
+  fields: { date?: string; start?: string; end?: string; headcount?: string; premium?: string },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const rows = await gateway.readTab('ShiftInstances');
   if (!rows.length) return { ok: false, error: 'Not found' };
-  const header = rows[0].map((h) => h.trim());
+  let header = rows[0].map((h) => h.trim());
   const i = rows.findIndex((r, idx) => idx > 0 && (r[header.indexOf('id')] ?? '').trim() === id);
   if (i < 0) return { ok: false, error: 'Not found' };
 
@@ -107,14 +115,50 @@ export async function updateInstance(
     const hc = Number(fields.headcount);
     if (!Number.isInteger(hc) || hc < 1) return { ok: false, error: 'headcount must be a positive integer' };
   }
+  if (fields.premium !== undefined && !isShiftPremiumValue(fields.premium)) return { ok: false, error: 'Invalid Shabbat/holiday setting' };
+  // An old sheet has no premium column yet: it is added on the first write.
+  if (fields.premium !== undefined && !header.includes('premium')) header = await ensureInstanceHeader(gateway);
 
   const newRow = [...rows[i]];
+  while (newRow.length < header.length) newRow.push('');
   if (fields.date !== undefined) newRow[header.indexOf('date')] = fields.date;
   if (fields.start !== undefined) newRow[header.indexOf('start')] = fields.start;
   if (fields.end !== undefined) newRow[header.indexOf('end')] = fields.end;
   if (fields.headcount !== undefined) newRow[header.indexOf('headcount')] = fields.headcount;
+  if (fields.premium !== undefined) newRow[header.indexOf('premium')] = fields.premium.trim();
   await gateway.updateRow('ShiftInstances', i + 1, newRow); // updateRow is 1-based
   return { ok: true };
+}
+
+/**
+ * Writes the template's Shabbat/holiday value to every scheduled shift of the template from `today` on (the
+ * "apply to all future shifts" button). Past shifts are never touched. Returns how many shifts changed.
+ */
+export async function applyTemplatePremium(
+  gateway: SheetsGateway,
+  templateId: string,
+  today: string,
+): Promise<{ ok: true; updated: number } | { ok: false; error: string }> {
+  const tpl = (await listTemplates(gateway)).find((t) => t.id === templateId);
+  if (!tpl) return { ok: false, error: 'Not found' };
+  const value = (tpl.premium ?? '').trim();
+  const header = await ensureInstanceHeader(gateway);
+  const rows = await gateway.readTab('ShiftInstances');
+  const col = (name: string) => header.indexOf(name);
+  let updated = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if ((r[col('template_id')] ?? '').trim() !== templateId) continue;
+    if ((r[col('date')] ?? '').trim() < today) continue;
+    if ((r[col('status')] ?? '').trim() !== 'scheduled') continue;
+    if ((r[col('premium')] ?? '').trim() === value) continue;
+    const next = [...r];
+    while (next.length < header.length) next.push('');
+    next[col('premium')] = value;
+    await gateway.updateRow('ShiftInstances', i + 1, next);
+    updated++;
+  }
+  return { ok: true, updated };
 }
 
 export async function applyTemplateEdit(
@@ -302,6 +346,7 @@ export async function generateInstances(
             headcount: String(tpl.headcount),
             status: 'scheduled',
             generated_at: new Date().toISOString(),
+            premium: tpl.premium ?? '', // the template's Shabbat/holiday default
           };
           await gateway.appendRow('ShiftInstances', objectToRow(record, instanceHeader));
           existingByComposite.set(compositeKey, instanceId);
@@ -417,6 +462,7 @@ export async function seedTemplateInstances(
           headcount: String(tpl.headcount),
           status: 'scheduled',
           generated_at: new Date().toISOString(),
+          premium: tpl.premium ?? '', // the template's Shabbat/holiday default
         };
         await gateway.appendRow('ShiftInstances', objectToRow(record, instanceHeader));
         existingByComposite.set(compositeKey, instanceId);

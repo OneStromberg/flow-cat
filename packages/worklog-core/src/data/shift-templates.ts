@@ -1,5 +1,6 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { listRecurring, addRecurring } from './shift-assignments.ts';
+import { isShiftPremiumValue } from './shift-premium.ts';
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
@@ -9,14 +10,18 @@ export interface ShiftTemplate {
   id: string; location: string; label: string; days: string[];
   start: string; end: string; headcount: number; validFrom: string; validTo: string; active: boolean;
   rate: string; instructions: string; dayTimes: DayTime[]; selfieStart: boolean; selfieEnd: boolean;
+  /** Shabbat/holiday default of the shifts made from this template: '' = follow the place, 'off', 'on:<coefficient>'. */
+  premium?: string;
 }
 export interface AddTemplateInput {
   location: string; label: string; days: string[];
   start: string; end: string; headcount: string; validFrom: string; validTo: string;
   rate: string; instructions: string; dayTimes?: DayTime[]; selfieStart?: boolean; selfieEnd?: boolean;
+  /** A checked value (see validateShiftPremium). undefined = leave the stored one as it is (on update). */
+  premium?: string;
 }
 
-const TEMPLATE_COLUMNS = ['id', 'location', 'label', 'days', 'start', 'end', 'headcount', 'valid_from', 'valid_to', 'active', 'rate', 'instructions', 'day_times', 'selfie_start', 'selfie_end'];
+const TEMPLATE_COLUMNS = ['id', 'location', 'label', 'days', 'start', 'end', 'headcount', 'valid_from', 'valid_to', 'active', 'rate', 'instructions', 'day_times', 'selfie_start', 'selfie_end', 'premium'];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -59,6 +64,7 @@ export function parseTemplate(o: Record<string, string>): ShiftTemplate {
     dayTimes,
     selfieStart: (o.selfie_start ?? '').trim().toLowerCase() === 'yes',
     selfieEnd: (o.selfie_end ?? '').trim().toLowerCase() === 'yes',
+    premium: (o.premium ?? '').trim(),
   };
 }
 
@@ -144,6 +150,7 @@ function validate(input: AddTemplateInput): Record<string, string> {
   }
   const hc = Number(input.headcount);
   if (!Number.isInteger(hc) || hc < 1) e.headcount = 'Must be a positive whole number';
+  if (input.premium !== undefined && !isShiftPremiumValue(input.premium)) e.premium = 'Invalid Shabbat/holiday setting';
   if (input.validFrom && !DATE_RE.test(input.validFrom)) e.validFrom = 'Use YYYY-MM-DD';
   if (input.validTo && !DATE_RE.test(input.validTo)) e.validTo = 'Use YYYY-MM-DD';
   if (input.validFrom && input.validTo && input.validFrom > input.validTo) e.validTo = 'Must be on/after valid-from';
@@ -166,6 +173,7 @@ function recordOf(id: string, input: AddTemplateInput): Record<string, string> {
     day_times: serializeDayTimes(effective),
     selfie_start: (input.selfieStart ?? false) ? 'yes' : '',
     selfie_end: (input.selfieEnd ?? false) ? 'yes' : '',
+    premium: (input.premium ?? '').trim(),
   };
 }
 
@@ -210,6 +218,7 @@ export async function copyTemplate(
     dayTimes: src.dayTimes,
     selfieStart: src.selfieStart,
     selfieEnd: src.selfieEnd,
+    premium: src.premium ?? '',
   });
   if (!result.ok) return result;
 
@@ -232,7 +241,9 @@ export async function updateTemplate(gateway: SheetsGateway, id: string, input: 
   const rows = await gateway.readTab('ShiftTemplates');
   const idx = rows.findIndex((r, i) => i > 0 && (r[header.indexOf('id')] ?? '').trim() === id);
   if (idx < 0) return { ok: false as const, errors: { id: 'Not found' } };
-  const rec = { ...recordOf(id, input), active: (rows[idx][header.indexOf('active')] ?? 'yes') };
+  const rec: Record<string, string> = { ...recordOf(id, input), active: (rows[idx][header.indexOf('active')] ?? 'yes') };
+  // A form that does not carry the Shabbat/holiday default (a manager's) keeps the stored one.
+  if (input.premium === undefined) rec.premium = (rows[idx][header.indexOf('premium')] ?? '').trim();
   await gateway.updateRow('ShiftTemplates', idx + 1, objectToRow(rec, header)); // updateRow is 1-based
 
   return { ok: true as const };

@@ -1,6 +1,7 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
 import { normalizePhone } from './phone.ts';
-import { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, CITIES } from './worker-fields.ts';
+import { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER } from './worker-fields.ts';
+import { canonicalCity } from './israel-localities.ts';
 
 export function ageFromBirthdate(birthdate: string, now: Date = new Date()): number | null {
   const s = (birthdate ?? '').trim();
@@ -39,6 +40,7 @@ const WORKERS_COLUMNS = [
   'pay_structure', 'pay_rate', 'telegram_chat_id', 'lang', 'role', 'contact_phone', 'work_cities', 'hours_approved_until',
   'onboarding', 'invite_code', 'last_seen',
   'wa_listen', 'wa_matched', 'wa_listen_by', 'wa_listen_at', 'wa_note',
+  'round_shift_times', 'round_max_mins',
 ];
 
 function inEnum(val: string, list: readonly { value: string }[]): boolean {
@@ -134,6 +136,9 @@ export interface UpdateWorkerInput {
   role: string;
   contactPhone?: string;
   workCities?: string[];
+  /** Rounding of this worker's shift times in reports: '' = follow the place, 'on', 'off'. undefined = not edited. */
+  roundMode?: string;
+  roundMaxMins?: string;
 }
 
 export async function setWorkerPhone(
@@ -220,6 +225,11 @@ export async function updateWorker(
     errors.payAmount = 'Enter an amount';
   }
   if (input.role && !['worker', 'manager', 'admin'].includes(input.role)) errors.role = 'Invalid';
+  if (input.roundMode !== undefined && !['', 'on', 'off'].includes(input.roundMode)) errors.roundMode = 'Invalid';
+  const roundMins = (input.roundMaxMins ?? '').trim();
+  if (input.roundMode === 'on' && roundMins !== '' && !(/^\d{1,3}$/.test(roundMins) && Number(roundMins) >= 1 && Number(roundMins) <= 120)) {
+    errors.roundMaxMins = 'Enter minutes from 1 to 120, or leave empty to use the place setting';
+  }
 
   if (Object.keys(errors).length) return { ok: false, errors };
 
@@ -273,6 +283,8 @@ export async function updateWorker(
     // undefined = caller doesn't edit these; keep what the worker entered
     contact_phone: input.contactPhone === undefined ? get('contact_phone') : normalizePhone(input.contactPhone),
     work_cities: input.workCities === undefined ? get('work_cities') : input.workCities.join(', '),
+    round_shift_times: input.roundMode === undefined ? get('round_shift_times') : input.roundMode,
+    round_max_mins: input.roundMode === undefined ? get('round_max_mins') : (input.roundMode === 'on' ? roundMins : ''),
   };
 
   await gateway.updateRow('Workers', i + 1, objectToRow(record, fullHeader));
@@ -288,22 +300,24 @@ export interface WorkerProfileInput {
   workCities: string[];
 }
 
-const CITY_VALUES = new Set<string>(CITIES.map((c) => c.value));
-
 /** Worker edits their own profile answers. Touches only these columns. */
 export async function updateWorkerProfile(
   gateway: SheetsGateway,
   phone: string,
-  input: WorkerProfileInput,
+  rawInput: WorkerProfileInput,
 ): Promise<{ ok: true } | { ok: false; errors: Record<string, string> }> {
   const errors: Record<string, string> = {};
-  if (input.city && !CITY_VALUES.has(input.city)) errors.city = 'Invalid';
+  // A city saved with an older spelling (קרית גת for קריית גת) is the same city: it is saved in the listed spelling.
+  const city = rawInput.city ? canonicalCity(rawInput.city) : '';
+  const workCities = rawInput.workCities.map(canonicalCity);
+  const input: WorkerProfileInput = { ...rawInput, city: city ?? rawInput.city, workCities: workCities.map((c, i) => c ?? rawInput.workCities[i]) };
+  if (city === null) errors.city = 'Invalid';
   if (!inEnum(input.transportation, TRANSPORTATION)) errors.transportation = 'Invalid';
   if (!inEnum(input.hebrewLevel, HEBREW_LEVEL)) errors.hebrewLevel = 'Invalid';
   if (!inEnum(input.schedule, SCHEDULE)) errors.schedule = 'Invalid';
   const contact = input.contactPhone.trim() ? normalizePhone(input.contactPhone) : '';
   if (input.contactPhone.trim() && !/^972\d{8,9}$/.test(contact)) errors.contactPhone = 'Invalid';
-  if (input.workCities.some((c) => !CITY_VALUES.has(c))) errors.workCities = 'Invalid';
+  if (workCities.some((c) => c === null)) errors.workCities = 'Invalid';
   if (Object.keys(errors).length) return { ok: false, errors };
 
   const rows = await gateway.readTab('Workers');

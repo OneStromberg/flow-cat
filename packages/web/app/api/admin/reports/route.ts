@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { requireAdmin } from '../../../../lib/session';
-import { getGateway } from '../../../../lib/sheets';
+import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
+import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook } from '../../../../lib/report-xlsx';
 import {
   listAttendance,
   listWorkers,
@@ -9,17 +10,16 @@ import {
   listPlaces,
   listAdjustments,
   listAssignments,
-  computePay,
-  resolveAssignmentRate,
-  hoursByEmployee,
-  hoursByLocation,
   attendanceExceptions,
   writeReportTab,
   filterAttendanceForReport,
-  reportByObject,
-  reportByPerson,
-  reportSummary,
-  type WorkedItem,
+  summarySheet,
+  buildReportShifts,
+  hoursByWorkerTable,
+  hoursBySiteTable,
+  payrollTable,
+  reportPeriodError,
+  reportPhoneKey,
   type ReportSheet,
 } from '@scourage/worklog-core';
 
@@ -32,9 +32,20 @@ const VALID_TYPES = [
   'exceptions',
   'report_by_object',
   'report_by_person',
+  'report_pivot',
   'report_summary',
 ] as const;
 type ReportType = (typeof VALID_TYPES)[number];
+
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+async function fileResponse(wb: ExcelJS.Workbook, filename: string): Promise<Response> {
+  const buf = await wb.xlsx.writeBuffer();
+  return new Response(buf, {
+    status: 200,
+    headers: { 'Content-Type': XLSX_TYPE, 'Content-Disposition': `attachment; filename="${filename}"` },
+  });
+}
 
 async function workbookResponse(sheets: ReportSheet[], from: string, to: string): Promise<Response> {
   const wb = new ExcelJS.Workbook();
@@ -90,6 +101,11 @@ export async function POST(req: Request) {
   if (!from || !to) {
     return Response.json({ error: 'from and to are required' }, { status: 400 });
   }
+  // The day-by-day spreadsheets list every day of the period, so a period they cannot cover is refused, not cut short.
+  if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_pivot') {
+    const periodError = reportPeriodError(from, to);
+    if (periodError) return Response.json({ error: periodError }, { status: 400 });
+  }
 
   try {
     const gw = getGateway();
@@ -105,34 +121,45 @@ export async function POST(req: Request) {
 
     const filteredAtt = filterAttendanceForReport(att, instLocById, { location: locations, employeePhone: employeePhones });
 
-    if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_summary') {
+    if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_pivot') {
+      // The three spreadsheets in the company layout: same effective hours (rounding, Shabbat/holiday split) in each.
       const places = await listPlaces(gw);
-      const rateByLocation = new Map(places.map((p) => [p.name, p.baseRate]));
-
+      const shifts = buildReportShifts({
+        attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ,
+      });
+      const period = { from, to };
       if (type === 'report_by_object') {
-        return workbookResponse(reportByObject(filteredAtt, instById, nameByPhone, { from, to }), from, to);
-      } else if (type === 'report_by_person') {
-        return workbookResponse(reportByPerson(filteredAtt, instById, nameByPhone, { from, to }), from, to);
-      } else {
-        return workbookResponse([reportSummary(filteredAtt, instById, rateByLocation, { from, to })], from, to);
+        return fileResponse(siteReportWorkbook(shifts, period, locations), `report by-site ${from}..${to}.xlsx`);
       }
+      if (type === 'report_by_person') {
+        // The same key the shifts use, so a chosen worker with no shifts still gets its (empty) sheet, once.
+        const chosenKeys = new Set(employeePhones.map(reportPhoneKey));
+        const chosen = workers.filter((w) => chosenKeys.has(reportPhoneKey(w.phone))).map((w) => ({ phone: reportPhoneKey(w.phone), name: w.name }));
+        return fileResponse(workerReportWorkbook(shifts, period, chosen), `report by-worker ${from}..${to}.xlsx`);
+      }
+      return fileResponse(pivotReportWorkbook(shifts, period), `report pivot ${from}..${to}.xlsx`);
+    }
+
+    if (type === 'report_summary') {
+      // The client table: effective hours (the same calculation as payroll), billed at the client's coefficient.
+      const places = await listPlaces(gw);
+      const sheet = summarySheet({ attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ });
+      return workbookResponse([sheet], from, to);
     }
 
     let header: string[];
     let rows: string[][];
 
+    // The hours tables and the payroll count hours exactly like the spreadsheets: each visit through the one
+    // calculation (the place's rounding, its Shabbat/holiday hours and coefficient). See hours-tables.ts.
+    const needsHours = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
+    const places = needsHours ? await listPlaces(gw) : [];
+    const hoursContext = { attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ, compare: b.compare === true };
+
     if (type === 'hours_employee') {
-      header = ['Worker', 'Hours'];
-      rows = hoursByEmployee(filteredAtt, { from, to }).map(({ employeePhone, hours }) => [
-        nameByPhone.get(employeePhone) ?? employeePhone,
-        String(hours),
-      ]);
+      ({ header, rows } = hoursByWorkerTable(hoursContext));
     } else if (type === 'hours_location') {
-      header = ['Location', 'Hours'];
-      rows = hoursByLocation(filteredAtt, instLocById, { from, to }).map(({ location, hours }) => [
-        location,
-        String(hours),
-      ]);
+      ({ header, rows } = hoursBySiteTable(hoursContext));
     } else if (type === 'exceptions') {
       header = ['Worker', 'Date', 'Location', 'Issue'];
       rows = attendanceExceptions(filteredAtt, instById, { from, to }).map(
@@ -145,69 +172,18 @@ export async function POST(req: Request) {
       );
     } else {
       // payroll
-      header = ['Worker', 'Structure', 'Hours', 'Gross', 'Bonuses', 'Penalties', 'Net'];
-      const [templates, places, assignments] = await Promise.all([
+      const [templates, assignments, adjustments] = await Promise.all([
         listTemplates(gw),
-        listPlaces(gw),
         listAssignments(gw),
+        listAdjustments(gw, { from, to }),
       ]);
+      ({ header, rows } = payrollTable({ ...hoursContext, templates, assignments, adjustments, onlyPhone: employeePhone }));
+    }
 
-      const instanceMap = new Map(
-        instances.map((inst) => [
-          inst.id,
-          { templateId: inst.templateId, location: inst.location },
-        ])
-      );
-
-      const assignmentRateByKey = new Map(
-        assignments.map((a) => [`${a.instanceId}|${a.employeePhone}`, a.rate])
-      );
-
-      const activeWorkers = workers.filter((w) => w.active && (!employeePhone || w.phone === employeePhone));
-      rows = await Promise.all(
-        activeWorkers.map(async (w) => {
-          const adjustments = await listAdjustments(gw, { employeePhone: w.phone, from, to });
-
-          const workerAtt = filteredAtt.filter(
-            (a) =>
-              a.employeePhone === w.phone &&
-              (a.status === 'closed' || a.status === 'corrected')
-          );
-
-          const items: WorkedItem[] = workerAtt.map((a) => {
-            const inst = instanceMap.get(a.instanceId);
-            const tmpl = inst ? templates.find((t) => t.id === inst.templateId) : undefined;
-            const place = inst ? places.find((p) => p.name === inst.location) : undefined;
-            const assignmentRate = assignmentRateByKey.get(`${a.instanceId}|${w.phone}`) ?? '';
-            const rate = resolveAssignmentRate(
-              assignmentRate,
-              w.payRate ?? '',
-              tmpl?.rate ?? '',
-              place?.baseRate ?? ''
-            );
-            return { date: a.date, hours: Number(a.hours) || 0, rate };
-          });
-
-          const breakdown = computePay(
-            'hourly',
-            Number(w.payRate) || 0,
-            items,
-            adjustments
-          );
-
-          const totalHours = items.reduce((s, i) => s + i.hours, 0);
-
-          return [
-            w.name,
-            'hourly',
-            String(totalHours),
-            String(breakdown.gross),
-            String(breakdown.bonuses),
-            String(breakdown.penalties),
-            String(breakdown.net),
-          ];
-        })
-      );
+    // The simple table reports can be downloaded as a real spreadsheet (no CSV encoding problems).
+    if (b.format === 'xlsx') {
+      const title = `${type.replace(/_/g, ' ')} ${from}..${to}`;
+      return fileResponse(tableWorkbook(type.replace(/_/g, ' '), title, header, rows), `report ${type} ${from}..${to}.xlsx`);
     }
 
     const tab = `Report ${type} ${from}..${to}`.slice(0, 90);

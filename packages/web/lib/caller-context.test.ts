@@ -6,7 +6,7 @@ const tz = 'Asia/Jerusalem';
 const shift = (id: string, date: string, start: string, end: string, location = 'Azrieli') =>
   ({ id, templateId: '', location, date, start, end, headcount: 1, status: 'scheduled' });
 const place = (name: string, address: string, contact = '') =>
-  ({ name, address, contact, active: true, lat: '', lng: '', placeId: '', client: '', geofenceRadiusM: '', baseRate: '99', requiredAttributes: [], notes: 'internal', graceMins: '' });
+  ({ name, address, contact, contactName: '', contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', rest: { enabled: false, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, billingMultiplier: 1, days: [] }, briefing: { howToGetIn: '', qrPoints: '', patrol: '', other: '', videoUrl: '', photos: [] }, active: true, lat: '', lng: '', placeId: '', client: '', geofenceRadiusM: '', baseRate: '99', requiredAttributes: [], notes: 'internal', graceMins: '' });
 const worker = { name: 'Моше', phone: '972501234567', places: ['Ayalon'] } as any;
 
 test('unknown caller gets empty context', () => {

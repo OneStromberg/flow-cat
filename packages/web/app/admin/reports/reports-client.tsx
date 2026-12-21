@@ -1,5 +1,8 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { csvFileText } from '../../../lib/csv';
+import { narrowFilters, type SiteWorkerPair } from '../../../lib/report-filters';
 
 type ReportType =
   | 'hours_employee'
@@ -8,6 +11,7 @@ type ReportType =
   | 'exceptions'
   | 'report_by_object'
   | 'report_by_person'
+  | 'report_pivot'
   | 'report_summary';
 
 const REPORT_LABELS: Record<ReportType, string> = {
@@ -15,10 +19,14 @@ const REPORT_LABELS: Record<ReportType, string> = {
   hours_location: 'Hours by Location',
   payroll: 'Payroll Summary',
   exceptions: 'Attendance Exceptions',
-  report_by_object: 'By object(s)',
-  report_by_person: 'By person',
+  report_by_object: 'By site (spreadsheet, Hebrew)',
+  report_by_person: 'By worker (spreadsheet, Hebrew)',
+  report_pivot: 'Worker × Site pivot (spreadsheet, Hebrew)',
   report_summary: 'Summary table',
 };
+
+// Tables shown on screen; they can also be downloaded as a spreadsheet or CSV. The rest download straight away.
+const TABLE_REPORTS: ReportType[] = ['hours_employee', 'hours_location', 'payroll', 'exceptions'];
 
 const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -31,19 +39,9 @@ function currentMonthRange(): { from: string; to: string } {
   return { from: fmt(new Date(y, m, 1)), to: fmt(new Date(y, m + 1, 0)) };
 }
 
-function buildCsv(header: string[], rows: string[][]): string {
-  const escape = (v: string) => {
-    if (v.includes(',') || v.includes('"') || v.includes('\n')) {
-      return `"${v.replace(/"/g, '""')}"`;
-    }
-    return v;
-  };
-  const lines = [header, ...rows].map((row) => row.map(escape).join(','));
-  return lines.join('\r\n');
-}
-
-function downloadCsv(filename: string, csv: string) {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+function downloadCsv(filename: string, header: string[], rows: string[][]) {
+  // The BOM makes Excel read the file as UTF-8, so Hebrew and Russian names are not garbled.
+  const blob = new Blob([csvFileText(header, rows)], { type: 'text/csv;charset=utf-8;' });
   downloadBlob(filename, blob);
 }
 
@@ -82,23 +80,76 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
   const [locations, setLocations] = useState<string[]>([]);
   const [employeePhones, setEmployeePhones] = useState<string[]>([]);
   const [client, setClient] = useState('');
+  const [compare, setCompare] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReportResult | null>(null);
   const [downloadedFile, setDownloadedFile] = useState<string | null>(null);
 
   const clientNames = Object.keys(placesByClient).sort((a, b) => a.localeCompare(b));
+  /** The hours tables and the payroll can show what changed against the hours saved at check-out. */
+  const comparable = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
+
+  // Who worked where in the chosen period: the site and worker lists narrow each other.
+  const [pairs, setPairs] = useState<SiteWorkerPair[] | null>(null);
+  useEffect(() => {
+    setPairs(null);
+    if (!from || !to || from > to) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetch(`/api/admin/reports/relations?from=${from}&to=${to}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (!cancelled && d?.ok) setPairs(d.pairs as SiteWorkerPair[]); })
+        .catch(() => { /* without the relation the lists simply stay complete */ });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [from, to]);
+
+  const narrowed = useMemo(
+    () => narrowFilters({ pairs, sites: locationNames, workers: workerOptions, selectedSites: locations, selectedPhones: employeePhones }),
+    [pairs, locationNames, workerOptions, locations, employeePhones],
+  );
+  // Picks that no longer fit the other list are dropped (they could not match anything), and the admin is told which.
+  const [droppedNote, setDroppedNote] = useState<string | null>(null);
+
+  // Places that count no Shabbat hours although people worked in the usual window in this period (a warning only).
+  const [premiumCheck, setPremiumCheck] = useState<Array<{ site: string; hours: number; visits: number }>>([]);
+  useEffect(() => {
+    setPremiumCheck([]);
+    if (!from || !to || from > to) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetch(`/api/admin/reports/premium-check?from=${from}&to=${to}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (!cancelled && d?.ok) setPremiumCheck(d.places as Array<{ site: string; hours: number; visits: number }>); })
+        .catch(() => { /* without the check there is simply no warning */ });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [from, to]);
+  useEffect(() => {
+    const droppedSites = locations.filter((l) => !narrowed.selectedSites.includes(l));
+    const droppedPhones = employeePhones.filter((p) => !narrowed.selectedPhones.includes(p));
+    if (droppedSites.length === 0 && droppedPhones.length === 0) return;
+    const nameOf = (phone: string) => workerOptions.find((w) => w.phone === phone)?.name ?? phone;
+    setLocations(narrowed.selectedSites);
+    setEmployeePhones(narrowed.selectedPhones);
+    setDroppedNote(`Removed from your selection, no shifts together in this period: ${[...droppedSites, ...droppedPhones.map(nameOf)].join(', ')}.`);
+  }, [narrowed, locations, employeePhones, workerOptions]);
+  const narrowing = pairs !== null && (locations.length > 0 || employeePhones.length > 0);
 
   function toggleLocation(name: string) {
+    setDroppedNote(null);
     setLocations((prev) => (prev.includes(name) ? prev.filter((l) => l !== name) : [...prev, name]));
   }
 
   function toggleEmployee(phone: string) {
+    setDroppedNote(null);
     setEmployeePhones((prev) => (prev.includes(phone) ? prev.filter((p) => p !== phone) : [...prev, phone]));
   }
 
   function onClientChange(name: string) {
     setClient(name);
+    setDroppedNote(null);
     if (name && placesByClient[name]) {
       setLocations(placesByClient[name]);
     }
@@ -107,13 +158,14 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
   async function generate() {
     setBusy(true);
     setError(null);
+    setDroppedNote(null);
     setResult(null);
     setDownloadedFile(null);
     try {
       const res = await fetch('/api/admin/reports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, from, to, locations, employeePhones }),
+        body: JSON.stringify({ type, from, to, locations, employeePhones, compare: comparable && compare }),
       });
 
       const contentType = res.headers.get('Content-Type') ?? '';
@@ -134,6 +186,30 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
           setResult({ tab: data.tab, header: data.header, rows: data.rows });
         }
       }
+    } catch {
+      setError('Network error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadTableXlsx() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/admin/reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, from, to, locations, employeePhones, format: 'xlsx', compare: comparable && compare }),
+      });
+      if (!res.ok || !(res.headers.get('Content-Type') ?? '').includes(XLSX_CONTENT_TYPE)) {
+        setError('Failed to generate the spreadsheet');
+        return;
+      }
+      const blob = await res.blob();
+      const filename = filenameFromContentDisposition(res.headers.get('Content-Disposition')) ?? `report ${from}..${to}.xlsx`;
+      downloadBlob(filename, blob);
+      setDownloadedFile(filename);
     } catch {
       setError('Network error');
     } finally {
@@ -196,7 +272,8 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
         <div className="flex flex-col gap-1">
           <label className="text-sm font-medium text-gray-700">Locations (empty = all)</label>
           <div className="max-h-40 overflow-y-auto rounded border border-gray-300 px-3 py-2 text-sm space-y-1 min-w-[200px]">
-            {locationNames.map((l) => (
+            {narrowing && narrowed.sites.length === 0 && <p className="text-gray-400">No sites match.</p>}
+            {narrowed.sites.map((l) => (
               <label key={l} className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -212,7 +289,8 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
         <div className="flex flex-col gap-1">
           <label className="text-sm font-medium text-gray-700">Employees (empty = all)</label>
           <div className="max-h-40 overflow-y-auto rounded border border-gray-300 px-3 py-2 text-sm space-y-1 min-w-[200px]">
-            {workerOptions.map((w) => (
+            {narrowing && narrowed.workers.length === 0 && <p className="text-gray-400">No workers match.</p>}
+            {narrowed.workers.map((w) => (
               <label key={w.phone} className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -234,6 +312,47 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
         </button>
       </div>
 
+      {droppedNote && (
+        <div role="status" className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {droppedNote}
+        </div>
+      )}
+
+      {/* A place that counts no Shabbat hours although people worked in the usual window: probably forgotten. */}
+      {premiumCheck.length > 0 && (
+        <div role="status" className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p>
+            Hours worked Fri 16:00 – Sun 04:00 at places where Shabbat hours are off (they are paid as regular hours; this note only warns):
+          </p>
+          <ul className="mt-1 list-disc pl-5">
+            {premiumCheck.map((p) => (
+              <li key={p.site}>
+                <Link href={`/admin/places/${encodeURIComponent(p.site)}/edit`} className="underline">{p.site}</Link>
+                {`: ${p.hours} h in ${p.visits} visit${p.visits === 1 ? '' : 's'}`}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {comparable && (
+        <div className="space-y-2">
+          <p className="text-xs text-gray-500">
+            Hours are counted the same way as in the spreadsheet reports: each place&apos;s shift-time rounding (times to the nearest minute) and its Shabbat and holiday hours.
+            {type === 'payroll' && ' Payroll pays the Shabbat and holiday hours at the place’s coefficient.'}
+          </p>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+            Compare with the hours saved at check-out
+          </label>
+          {compare && (
+            <p className="text-xs text-gray-500">
+              Adds the hours the system used to add up (saved at check-out) and the difference{type === 'payroll' ? ', and the pay by those hours' : ''}, so you can see what changed.
+            </p>
+          )}
+        </div>
+      )}
+
       {error && (
         <div className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
@@ -252,12 +371,23 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
             Written to sheet tab <strong>{result.tab}</strong>
           </div>
 
-          <button
-            onClick={() => downloadCsv(`${result.tab}.csv`, buildCsv(result.header, result.rows))}
-            className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-          >
-            Download CSV
-          </button>
+          <div className="flex flex-wrap gap-3">
+            {TABLE_REPORTS.includes(type) && (
+              <button
+                onClick={downloadTableXlsx}
+                disabled={busy}
+                className="rounded bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                Download spreadsheet (.xlsx)
+              </button>
+            )}
+            <button
+              onClick={() => downloadCsv(`${result.tab}.csv`, result.header, result.rows)}
+              className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Download CSV
+            </button>
+          </div>
 
           <div className="overflow-x-auto rounded border border-gray-200">
             <table className="min-w-full divide-y divide-gray-200 text-sm">

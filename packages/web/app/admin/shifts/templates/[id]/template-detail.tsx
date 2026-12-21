@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { ShiftTemplate, Worker, RecurringAssignment } from '@scourage/worklog-core';
 import type { InstanceWithCount } from './page';
+import { PremiumSelect } from '../../premium-select';
+import { choiceFromValue, choiceToBody, type PremiumChoice } from '../../../../../lib/premium-choice';
 
 const inputClass = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base';
 const labelClass = 'block text-sm font-medium text-gray-700';
@@ -54,11 +56,16 @@ function initRecur(template: ShiftTemplate): { mode: RecurMode; startDate: strin
 function EditTemplateForm({
   template,
   places,
+  isAdmin,
 }: {
   template: ShiftTemplate;
   places: string[];
+  isAdmin: boolean;
 }) {
   const router = useRouter();
+  const [premium, setPremium] = useState<PremiumChoice>(choiceFromValue(template.premium));
+  const [applyPremium, setApplyPremium] = useState(false);
+  const [premiumNote, setPremiumNote] = useState('');
 
   // base fields
   const [location, setLocation] = useState(template.location);
@@ -153,11 +160,16 @@ function EditTemplateForm({
       const res = await fetch(`/api/admin/shifts/${template.id}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ location, label, headcount, rate, instructions, validFrom, validTo, dayTimes, selfieStart, selfieEnd }),
+        body: JSON.stringify({
+          location, label, headcount, rate, instructions, validFrom, validTo, dayTimes, selfieStart, selfieEnd,
+          ...(isAdmin ? { premium: choiceToBody(premium), applyPremium } : {}),
+        }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
         setSaved(true);
+        setPremiumNote(typeof data.premiumApplied === 'number' ? `Shabbat/holiday setting changed on ${data.premiumApplied} existing future shift${data.premiumApplied === 1 ? '' : 's'}; shifts made from now on get it automatically.` : '');
+        setApplyPremium(false);
         if (data.seedWarning) setSyncNote(true);
         router.refresh();
       } else if (res.status === 400 && data.errors) {
@@ -443,8 +455,25 @@ function EditTemplateForm({
           </label>
         </div>
 
+        {/* The default for the shifts made from this template. Changes what is paid, so admins only. */}
+        {isAdmin && (
+          <div className="space-y-2">
+            <PremiumSelect
+              id="template-premium"
+              choice={premium}
+              setChoice={setPremium}
+              hint="The default for new shifts of this template. A single shift can still be changed on its own page."
+            />
+            {errors.premium && <p className="text-sm text-red-600">{errors.premium}</p>}
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={applyPremium} onChange={(e) => setApplyPremium(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
+              Also apply it to all future shifts of this template
+            </label>
+          </div>
+        )}
+
         {fatal && <p className="text-sm text-red-600">{fatal}</p>}
-        {saved && <p className="text-sm text-green-600">Saved.</p>}
+        {saved && <p className="text-sm text-green-600">Saved.{premiumNote && ` ${premiumNote}`}</p>}
         {syncNote && <p className="text-sm text-gray-500">Staffing is syncing — refresh in a moment.</p>}
         <button
           type="submit"
@@ -755,12 +784,15 @@ export function TemplateDetail({
   workers,
   recurring,
   instances,
+  isAdmin,
 }: {
   template: ShiftTemplate;
   places: string[];
   workers: Worker[];
   recurring: RecurringAssignment[];
   instances: InstanceWithCount[];
+  /** Only an admin sets the Shabbat/holiday default (it changes pay). */
+  isAdmin: boolean;
 }) {
   return (
     <main className="mx-auto max-w-2xl space-y-6 p-5">
@@ -783,7 +815,7 @@ export function TemplateDetail({
         </p>
       </div>
 
-      <EditTemplateForm template={template} places={places} />
+      <EditTemplateForm template={template} places={places} isAdmin={isAdmin} />
       <RecurringEditor template={template} workers={workers} recurring={recurring} />
       <CopyToLocation template={template} places={places} />
       <UpcomingInstances instances={instances} />
