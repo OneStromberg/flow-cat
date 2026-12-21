@@ -13,7 +13,7 @@ export default async function AddPlacePage() {
   if (!admin) redirect('/');
   const isAdmin = admin.role === 'admin';
   // An admin can start the new place from the Shabbat setting of an existing one (only they can set it at all).
-  const restSources = isAdmin ? (await listPlaces(getRequestGateway())).map((p) => ({ name: p.name, form: restToForm(p.rest) })) : [];
+  const restSources = isAdmin ? (await listPlaces(getRequestGateway())).filter((p) => p.active).map((p) => ({ name: p.name, form: restToForm(p.rest) })) : [];
   return (
     <main className="mx-auto max-w-md p-5">
       <div className="flex items-center justify-between">

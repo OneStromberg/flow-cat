@@ -44,7 +44,7 @@ export default async function EditPlacePage({ params }: { params: Promise<{ name
       </div>
       <EditPlaceForm place={place} isAdmin={isAdmin} />
       {/* The same Shabbat setting on many places is copied, not typed again on each. Admin only (it changes pay). */}
-      {isAdmin && <CopyRestSettings from={place.name} others={places.filter((p) => p.name !== place.name).map((p) => p.name)} />}
+      {isAdmin && <CopyRestSettings from={place.name} others={places.filter((p) => p.active && p.name !== place.name).map((p) => p.name)} />}
     </main>
   );
 }
