@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireWorker } from '../../lib/session';
 import { getRequestGateway } from '../../lib/sheets';
-import { resolveLang } from '../../lib/i18n/strings';
+import { requestLang } from '../../lib/request-lang';
 import { loadProfileData } from '../../lib/data/worker-profile';
 import { cityOptions, TRANSPORTATION, HEBREW_LEVEL, SCHEDULE } from '@scourage/worklog-core';
 import { LargeUi } from '../components/large-ui';
@@ -18,7 +18,7 @@ export default async function OnboardingPage() {
   if (!worker || !worker.active) redirect('/login');
   const nameOnly = !worker.onboarding; // registered already, only first name + surname missing
   if (nameOnly && !needsName(worker.name)) redirect('/app/checkin');
-  const lang = resolveLang(worker.lang);
+  const lang = await requestLang(worker);
   const profile = await loadProfileData(getRequestGateway(), worker);
   const options = {
     cities: cityOptions(lang),

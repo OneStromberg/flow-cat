@@ -18,11 +18,11 @@ export default async function JoinPage({ params, searchParams }: {
   const lang = resolveLang(langParam || worker?.lang);
   const state = !worker ? 'notFound' : !worker.onboarding ? 'done' : worker.onboarding === 'invited' ? 'password' : 'install';
   return (
-    <main className="mx-auto max-w-md p-5" dir={lang === 'he' ? 'rtl' : 'ltr'}>
+    <main className="mx-auto max-w-md p-5">
       <LargeUi />
       <JoinClient
         code={code}
-        lang={lang}
+        initialLang={lang}
         initialState={state}
         name={worker?.name.split(' ')[0] ?? ''}
         managerPhone={process.env.MANAGER_PHONE?.trim() ?? ''}

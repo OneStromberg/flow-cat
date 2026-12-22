@@ -32,3 +32,25 @@ test('serves reads from cache within TTL, refetches after expiry, invalidates on
   await c.readTab('X');
   assert.equal(reads(), 3);            // re-read after write even within TTL
 });
+
+test('a read that starts while a write is in flight is not kept cached after the write', async () => {
+  let value = 'old';
+  let finishWrite!: () => void;
+  const g: SheetsGateway = {
+    async readTab() { return [['v'], [value]]; },
+    async writeHeaderRow() {},
+    async appendRow() {},
+    updateRow(_tab, _n, row) {
+      return new Promise<void>((resolve) => { finishWrite = () => { value = row[0]; resolve(); }; });
+    },
+    async tryClaim() { return true; },
+  };
+  const c = createTtlCachingGateway(g, 10000, () => 1000);
+
+  await c.readTab('X');
+  const write = c.updateRow('X', 2, ['new']);
+  assert.deepEqual(await c.readTab('X'), [['v'], ['old']]); // another request reads mid-write
+  finishWrite();
+  await write;
+  assert.deepEqual(await c.readTab('X'), [['v'], ['new']]); // must not serve the mid-write read
+});

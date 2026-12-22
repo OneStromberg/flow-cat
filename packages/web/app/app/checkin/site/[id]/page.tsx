@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireWorker } from '../../../../../lib/session';
 import { getRequestGateway } from '../../../../../lib/sheets';
-import { resolveLang } from '../../../../../lib/i18n/strings';
+import { requestLang } from '../../../../../lib/request-lang';
 import { loadWorkerSite } from '../../../../../lib/data/worker-site';
 import { briefingPhotoUrl } from '../../../../../lib/briefing-media';
 import { SiteClient } from './site-client';
@@ -24,7 +24,7 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
 
   return (
     <SiteClient
-      lang={resolveLang(worker.lang)}
+      lang={await requestLang(worker)}
       shift={shift}
       text={{
         howToGetIn: briefing?.howToGetIn ?? '', qrPoints: briefing?.qrPoints ?? '', patrol: briefing?.patrol ?? '', other: briefing?.other ?? '',
