@@ -1,19 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { t, tf, resolveLang, DEFAULT_LANG } from './strings';
+import { t, tf, resolveLang, DEFAULT_LANG, DICT, type StringKey } from './strings';
 
 test('t returns RU by default and EN/HE when asked', () => {
   assert.equal(t('checkin.start'), 'Начать смену');       // default ru
   assert.equal(t('checkin.start', 'en'), 'Check in');
   assert.equal(t('checkin.start', 'he'), 'התחל משמרת');   // he filled where known
 });
-test('t falls back he → en → key for a missing he string', () => {
+test('t returns the nav.hours text of each language', () => {
   assert.equal(t('nav.hours', 'ru'), 'Часы');
   assert.equal(t('nav.hours', 'en'), 'Hours');
-  // a key present in en but not yet filled in he degrades to en, never blank
-  assert.equal(t('nav.hours', 'he'), t('nav.hours', 'he')); // never throws; ≠ '' and defined
-  assert.notEqual(t('nav.hours', 'he'), '');
+  assert.equal(t('nav.hours', 'he'), 'שעות');
 });
+
+const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map((m) => m[0]).sort();
+
+for (const lang of ['ru', 'he'] as const) {
+  test(`${lang}: every EN key is translated and keeps its placeholders`, () => {
+    const keys = Object.keys(DICT.en) as StringKey[];
+    assert.deepEqual(keys.filter((k) => !DICT[lang][k]?.trim()), [], 'missing or blank keys');
+    assert.deepEqual(
+      keys.filter((k) => String(placeholders(DICT[lang][k] ?? '')) !== String(placeholders(DICT.en[k] ?? ''))),
+      [], 'keys whose {placeholders} differ from EN',
+    );
+  });
+}
+
 test('resolveLang normalizes to ru/en/he', () => {
   assert.equal(resolveLang('en'), 'en');
   assert.equal(resolveLang('ru'), 'ru');
@@ -38,14 +50,20 @@ test('resolveLang uppercases "EN"/"HE" resolve case-insensitively', () => {
   assert.equal(resolveLang('En'), 'en');
 });
 
-test('a key missing in the he dictionary but present in en falls back to the en string, never blank', () => {
-  // 'hours.noAttended' is present in EN but intentionally not yet filled in HE
+/** HE is complete, so the fallback tests take one key out of it while they run. */
+function withoutHe(key: StringKey, run: () => void) {
+  const saved = DICT.he[key];
+  delete DICT.he[key];
+  try { run(); } finally { DICT.he[key] = saved; }
+}
+
+test('a key missing in the he dictionary but present in en falls back to the en string, never blank', () => withoutHe('hours.noAttended', () => {
   const heValue = t('hours.noAttended', 'he');
   const enValue = t('hours.noAttended', 'en');
   assert.equal(heValue, enValue);
   assert.notEqual(heValue, '');
   assert.notEqual(heValue, undefined);
-});
+}));
 
 // --- tf: interpolation mechanics ---
 //
@@ -92,10 +110,9 @@ test('tf: respects lang — EN and RU templates for the same key differ', () => 
   assert.notEqual(en, ru);
 });
 
-test('tf: HE-missing key falls back to EN via the underlying t()', () => {
-  // 'hours.noAttended' is present in EN but intentionally not yet filled in HE
+test('tf: HE-missing key falls back to EN via the underlying t()', () => withoutHe('hours.noAttended', () => {
   assert.equal(tf('hours.noAttended', 'he', {}), t('hours.noAttended', 'en'));
-});
+}));
 
 test('fmtHours: hours and minutes, no decimals', async () => {
   const { fmtHours } = await import('./strings.ts');

@@ -564,8 +564,8 @@ const RU: Record<StringKey, string> = {
   "checkin.offsite": "Похоже, вы ушли с объекта. Если смена закончилась — нажмите «Завершить смену».",
 };
 
-// Hebrew is completed progressively — Partial is intentional; t() falls back he → en.
-const HE: Partial<Record<StringKey, string>> = {
+// Complete like RU: a new EN key needs its Hebrew text in the same change.
+const HE: Record<StringKey, string> = {
   'join.guide': "📖 מדריך צעד אחר צעד עם תמונות (ברוסית)",
   'login.title': "FlowCat — כניסה",
   'login.hint': "הזינו מספר טלפון ותעודת זהות.",
@@ -714,7 +714,6 @@ const HE: Partial<Record<StringKey, string>> = {
   "val.Invalid time (HH:MM)": "שעה לא תקינה (HH:MM)",
   "val.Must be a number": "חייב להיות מספר",
   "val.Start and finish can't be the same time.": "שעת ההתחלה והסיום לא יכולות להיות זהות.",
-  // …remaining HE keys filled progressively; missing ones fall back to EN.
   "profile.about": "עליך",
   "profile.city": "עיר מגורים",
   "profile.contactPhone": "טלפון ליצירת קשר",
@@ -804,9 +803,48 @@ const HE: Partial<Record<StringKey, string>> = {
   "checkin.stale": "לא סיימת את המשמרת ב-{date} ({location}). רק המנהל יכול לתקן את השעות — עדכן אותו.",
   "checkin.offline": "אין חיבור לאינטרנט. בדוק את החיבור ונסה שוב.",
   "checkin.offsite": "נראה שיצאת מהאתר. אם המשמרת הסתיימה — לחץ \"סיים משמרת\".",
+  "checkin.title": "רישום כניסה / יציאה",
+  "checkin.hi": "שלום",
+  "checkin.details": "פרטים",
+  "checkin.instructions": "הוראות",
+  "checkin.address": "כתובת",
+  "checkin.contact": "איש קשר",
+  "checkin.waze": "Waze",
+  "checkin.maps": "Google Maps",
+  "checkin.checkedInAt": "נרשמת בשעה",
+  "checkin.outsideZone": "אתה מחוץ לאזור המותר.",
+  "checkin.geoDenied": "האפליקציה לא מורשית לראות את המיקום שלך, ולכן עדיין אי אפשר להירשם.",
+  "checkin.network": "שגיאת רשת. נסה שוב.",
+  "hours.title": "שעות",
+  "hours.newEntry": "רשומה חדשה",
+  "edit.locked": "הרשומה הזו נעולה.",
+  "push.body": "קבל התראות על המשמרות שלך ועל רישומים חסרים — ישירות במכשיר הזה.",
+  "push.denied": "ההתראות חסומות — הפעל אותן בהגדרות הדפדפן.",
+  "push.iosInstallFirst": "באייפון קודם מתקינים את האפליקציה (שיתוף → הוספה למסך הבית), ואז מפעילים התראות.",
+  "push.turnOff": "כבה",
+  "alert.missedGroupHeader": "רישומים חסרים",
+  "alert.missedDetectorFailed": "⚠️ זיהוי הרישומים החסרים נכשל — בדקו לוגים.",
+  "checkin.today": "היום",
+  "checkin.photoOptional": "תמונה (לא חובה)",
+  "checkin.photoReady": "התמונה מוכנה",
+  "checkin.navigate": "ניווט",
+  "checkin.cameraFailed": "למשמרת הזו נדרשת תמונה. תן גישה למצלמה ונסה שוב.",
+  "checkin.selfieRequired": "נדרש סלפי",
+  "checkin.checkedIn": "נרשמה כניסה",
+  "checkin.out": "יציאה",
+  "hours.total": "סה״כ",
+  "hours.noEntries": "עדיין אין רשומות.",
+  "hours.attended": "משמרות שבוצעו",
+  "hours.noAttended": "עדיין אין משמרות שבוצעו.",
+  "register.name": "שם מלא",
+  "register.schedule": "העדפת משמרות",
+  "alert.checkIn": "כניסה",
+  "alert.checkOut": "יציאה",
+  "alert.missedLine": "⚠️ {name} לא רשם/ה {checkType} (צפוי ב-{time}) — 📞 {phone}",
+  "alert.workerMissed": "לא רשמת {checkType} ב{location}",
 };
 
-const DICT: Record<Lang, Partial<Record<StringKey, string>>> = { en: EN, ru: RU, he: HE };
+export const DICT: Record<Lang, Partial<Record<StringKey, string>>> = { en: EN, ru: RU, he: HE };
 
 export function resolveLang(raw: string | undefined | null): Lang {
   const v = (raw ?? '').trim().toLowerCase();
