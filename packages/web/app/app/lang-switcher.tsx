@@ -42,7 +42,9 @@ export function LangSwitcher({ lang }: { lang: Lang }) {
       ok = false;
     }
     if (!ok) {
-      document.cookie = langCookie(null, secure); // back to the saved language
+      // Back to the language that was on screen. Not just clearing the cookie: after a quick earlier
+      // switch the server's read cache may still hold the language before that one.
+      document.cookie = langCookie(lang, secure);
       setPending(null);
       setFailed(true);
       startTransition(() => router.refresh());
