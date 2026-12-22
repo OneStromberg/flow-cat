@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { t, DEFAULT_LANG, type Lang } from '../../lib/i18n/strings';
 import { detectPlatform, type InstallPlatform } from '../../lib/pwa-install';
 import { urlBase64ToUint8Array } from '../../lib/push-client';
@@ -29,8 +29,12 @@ function capabilitySupported(): boolean {
  * `Notification.requestPermission()`, so the one-shot system permission
  * prompt only fires once the user has already opted in on our copy.
  */
-/** showTest: the "send test" button is for managers (admin pages) only, never in the worker app. */
-export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false }: { lang?: Lang; showTest?: boolean }) {
+/**
+ * showTest: the "send test" button is for managers (admin pages) only, never in the worker app.
+ * corner: once alerts are on, shrink to a bell in the top corner of the nearest positioned parent (the app shells);
+ * without it the status stays a line in the flow (onboarding).
+ */
+export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false, corner = false }: { lang?: Lang; showTest?: boolean; corner?: boolean }) {
   const [supported, setSupported] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission>('default');
   const [subscribed, setSubscribed] = useState(false);
@@ -163,8 +167,8 @@ export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false }: { 
   }
 
   if (subscribed) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-gray-600">
+    const controls = (
+      <>
         <span>🔔 {t('push.on', lang)}</span>
         {showTest && <button
           type="button"
@@ -178,12 +182,15 @@ export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false }: { 
           type="button"
           onClick={() => void handleTurnOff()}
           disabled={busy}
-          className="text-gray-400 underline underline-offset-2 disabled:opacity-60"
+          className={`text-gray-500 underline underline-offset-2 disabled:opacity-60 ${corner ? 'py-1' : ''}`}
         >
           {t('push.turnOff', lang)}
         </button>
-      </div>
+      </>
     );
+    return corner
+      ? <CornerBell label={t('push.on', lang)}>{controls}</CornerBell>
+      : <div className="flex items-center gap-2 text-xs text-gray-600">{controls}</div>;
   }
 
   if (permission === 'denied') {
@@ -217,6 +224,33 @@ export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false }: { 
           />
         ))}
     </>
+  );
+}
+
+/** The bell sits in the empty strip above the page title, so it takes no row and covers nothing. */
+function CornerBell({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="absolute end-2 top-0 z-20" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={label}
+        title={label}
+        className="flex h-7 w-11 items-center justify-center rounded-full text-sm active:bg-gray-100"
+      >
+        🔔
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0" onClick={() => setOpen(false)} />
+          <div className="absolute end-0 top-full flex w-max flex-col items-start gap-3 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-700 shadow-lg">
+            {children}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
