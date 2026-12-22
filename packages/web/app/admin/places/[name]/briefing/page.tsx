@@ -34,7 +34,7 @@ export default async function PlaceBriefingPage({ params }: { params: Promise<{ 
       <Link href={`/admin/places/${encoded}`} className="text-sm text-gray-500 underline hover:text-gray-900">‹ Back to {place.name}</Link>
       <h1 className="mt-4 text-xl font-semibold">Site briefing · {place.name}</h1>
       <p className="mt-1 text-sm text-gray-600">
-        What a worker needs to know on arrival. Workers see it in the Briefing tab for every site they have a current or upcoming shift at.
+        What a worker needs to know on arrival. Workers open it from their current and upcoming shifts at this site.
       </p>
       <BriefingForm
         place={place.name}

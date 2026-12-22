@@ -10,13 +10,12 @@ import {
   shiftEndMs,
   placeGraceMins,
   localWallClockToUTC,
-  wazeUrl,
-  googleMapsUrl,
   type ShiftInstance,
   type Attendance,
   type Place,
   type Worker,
 } from '@scourage/worklog-core';
+import { placeInfo, type PlaceInfo } from './place-info';
 
 // NOT imported from `lib/sheets.ts` on purpose — that module is marked
 // `server-only`, which throws when loaded outside Next's server-component
@@ -24,20 +23,15 @@ import {
 // computed locally so `loadCheckinData` stays plain-Node testable.
 const COMPANY_TZ = process.env.COMPANY_TIMEZONE ?? 'UTC';
 
-export interface InstanceWithAttendance {
+/** How far ahead the shift screen looks for the worker's shifts. */
+export const DAYS_AHEAD = 30;
+
+export interface InstanceWithAttendance extends PlaceInfo {
   instance: ShiftInstance;
   attendance: Attendance | null;
   role: string;
   instructions: string;
-  address: string;
   contact: string;
-  /** Who to contact at the place (shown on the "Tell / Call" buttons) and how to reach them. */
-  contactName: string;
-  contactPhone: string;
-  /** Minutes before the start the worker should be at the place (0 = no requirement). */
-  arriveEarlyMins: number;
-  wazeUrl: string;
-  mapsUrl: string;
   selfieStart: boolean;
   selfieEnd: boolean;
   /** Site centre + zone radius (null when the place has no coordinates). */
@@ -50,16 +44,29 @@ export interface InstanceWithAttendance {
   graceMins: number;
 }
 
+/** A shift after today, with what the worker needs to prepare for it. */
+export interface UpcomingShift extends PlaceInfo {
+  instanceId: string;
+  date: string;
+  start: string;
+  end: string;
+  location: string;
+  role: string;
+  instructions: string;
+}
+
 export interface CheckinData {
   items: InstanceWithAttendance[];
   /** Company-timezone "today" (server-computed) — the header date must not drift to the browser's local date. */
   today: string;
   /** Company timezone, so times show as the site's wall clock, not the phone's. */
   tz: string;
-  /** The worker's next shift after today (within 30 days), so an empty day still says what's coming. */
-  next: { date: string; start: string; end: string; location: string } | null;
+  /** The worker's shifts after today (within DAYS_AHEAD), the soonest first. */
+  upcoming: UpcomingShift[];
   /** Older shifts still checked in (forgot to check out); only the manager can fix the hours. */
   stale: Array<{ instanceId: string; date: string; location: string; contactName?: string; contactPhone?: string }>;
+  /** Who to contact when there is no shift on screen: the contact of the place this worker guards. Null when none is filled in. */
+  siteContact: { name: string; phone: string } | null;
   /** Number the "Call my manager" button dials (MANAGER_PHONE); '' hides the button. */
   managerPhone: string;
   /** Tomorrow's shifts with the worker's answer to "are you coming?" ('' = not answered). */
@@ -80,7 +87,7 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
 
   // Load all today's instances, templates, places, and this worker's active assignments + attendance
   const [todayInstances, templates, places, workerAssignments, workerAttendance] = await Promise.all([
-    listInstances(gw, { from: yesterday, to: addDaysISO(today, 30) }),
+    listInstances(gw, { from: yesterday, to: addDaysISO(today, DAYS_AHEAD) }),
     listTemplates(gw),
     listPlaces(gw),
     listAssignments(gw, { employeePhone: worker.phone }),
@@ -97,7 +104,15 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
   const nowMs = Date.now();
   const upcoming = todayInstances
     .filter((i) => assignedInstanceIds.has(i.id) && i.date > today && i.status !== 'cancelled')
-    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))[0];
+    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))
+    .map((i): UpcomingShift => {
+      const tpl = templateMap.get(i.templateId);
+      return {
+        instanceId: i.id, date: i.date, start: i.start, end: i.end, location: i.location,
+        role: tpl?.label ?? '', instructions: tpl?.instructions ?? '',
+        ...placeInfo(placeByName.get(i.location)),
+      };
+    });
   const assignedInstances = todayInstances.filter((i) =>
     i.date <= today &&
     assignedInstanceIds.has(i.id) && (
@@ -122,13 +137,8 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
       attendance: openRecord ?? closedRecord ?? null,
       role: tpl?.label ?? '',
       instructions: tpl?.instructions ?? '',
-      address: place?.address ?? '',
       contact: place?.contact ?? '',
-      contactName: place?.contactName ?? '',
-      contactPhone: place?.contactPhone ?? '',
-      arriveEarlyMins: Number(place?.arriveEarlyMins) > 0 ? Number(place?.arriveEarlyMins) : 0,
-      wazeUrl: place ? wazeUrl(place.lat, place.lng) : '',
-      mapsUrl: place ? googleMapsUrl(place.lat, place.lng, place.placeId) : '',
+      ...placeInfo(place),
       selfieStart: tpl?.selfieStart ?? false,
       selfieEnd: tpl?.selfieEnd ?? false,
       graceMins: placeGraceMins(place),
@@ -167,7 +177,8 @@ export async function loadCheckinData(gw: SheetsGateway, worker: Worker): Promis
     tz: COMPANY_TZ,
     currentShift: items.some((i) => !isDone(i)),
     stale: await staleOpen(gw, workerAttendance, new Set(items.map((i) => i.instance.id)), placeByName),
-    next: upcoming ? { date: upcoming.date, start: upcoming.start, end: upcoming.end, location: upcoming.location } : null,
+    upcoming,
+    siteContact: items.length ? null : await guardedSiteContact(gw, worker, upcoming[0]?.location, workerAttendance, placeByName),
     managerPhone: (process.env.MANAGER_PHONE ?? '').replace(/[^\d+]/g, ''),
     tomorrow: todayInstances
       .filter((i) => i.date === addDaysISO(today, 1) && assignedInstanceIds.has(i.id) && i.status !== 'cancelled')
@@ -183,6 +194,26 @@ export function addDaysISO(iso: string, n: number): string {
   const d = new Date(iso + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * With no shift today the worker still needs a person, not "the manager": the contact of the next shift's place,
+ * else of the place they last worked at, else of a place on their worker card. The first one with a phone wins,
+ * else the first name.
+ */
+async function guardedSiteContact(
+  gw: SheetsGateway, worker: Worker, nextLocation: string | undefined, attendance: Attendance[], placeByName: Map<string, Place>,
+): Promise<CheckinData['siteContact']> {
+  const contactAt = (location: string | undefined) => {
+    const place = placeByName.get(location ?? '');
+    return place?.active && (place.contactName || place.contactPhone) ? { name: place.contactName, phone: place.contactPhone } : null;
+  };
+  const next = contactAt(nextLocation);
+  if (next?.phone) return next;
+  const last = attendance.filter((a) => a.date && a.instanceId).sort((a, b) => b.date.localeCompare(a.date) || b.checkInAt.localeCompare(a.checkInAt))[0];
+  const shift = last && (await listInstances(gw, { from: last.date, to: last.date })).find((i) => i.id === last.instanceId);
+  const found = [next, contactAt(shift?.location), ...worker.places.map(contactAt)].filter((c) => c !== null);
+  return found.find((c) => c.phone) ?? found[0] ?? null;
 }
 
 async function staleOpen(gw: SheetsGateway, attendance: Attendance[], onScreen: Set<string>, placeByName: Map<string, Place>): Promise<CheckinData['stale']> {

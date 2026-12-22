@@ -1,16 +1,21 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import useSWR, { useSWRConfig } from 'swr';
 import type { CheckinData } from '../../../lib/data/worker-checkin';
 import { GeoPoller } from './geo-poller';
 import { TomorrowCard } from './tomorrow-card';
 import { DebugGeoPanel } from './debug-geo-panel';
+import { ShiftInfo, SiteLink } from './shift-info';
 import { t, tf, fmtHours, DEFAULT_LANG, type Lang } from '../../../lib/i18n/strings';
 import { compressImage } from '../../../lib/image-compress';
-import { minusMinutes } from '../../../lib/format-time';
+import { fmtDay, minusMinutes } from '../../../lib/format-time';
 import { swrFetcher } from '../../../lib/swr-fetcher';
 import { useHydrated } from '../../../lib/swr-session-cache';
+
+/** Texts with a second version that names the place's contact (`<key>Named`). */
+type NamedKey = 'checkin.alreadyFinished' | 'checkin.generic' | 'checkin.missedShift' | 'checkin.noShiftHelp' | 'checkin.noShiftsHelp' | 'checkin.outsideBlocked' | 'checkin.stale';
 
 interface CheckinClientProps {
   workerName: string;
@@ -43,6 +48,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
   const [helpState, setHelpState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const items = data?.items ?? [];
+  const upcoming = data?.upcoming ?? [];
 
   function captureSelfie(): Promise<string | null> {
     const input = fileRef.current;
@@ -148,7 +154,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
         setActionError(t('checkin.openElsewhere', lang));
         await mutate('/api/worker/checkin');
       } else if (result.error === 'already finished') {
-        setActionError(t('checkin.alreadyFinished', lang));
+        setActionError(say('checkin.alreadyFinished', instanceId));
         await mutate('/api/worker/checkin');
       } else if (result.error === 'too_soon') {
         setActionError(t('checkin.tooSoon', lang));
@@ -160,10 +166,10 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
         // geofenceWarning branch above, which only fires on a successful (res.ok) response.
         // Server wording is English/technical: show a plain message, send the raw reason to the manager.
         const known: Record<string, string> = {
-          'shift over': tf('checkin.missedShift', lang, { end: result.end ?? '' }),
+          'shift over': say('checkin.missedShift', instanceId, { end: result.end ?? '' }),
           cancelled: t('checkin.cancelled', lang),
         };
-        setActionError(known[result.error ?? ''] ?? t('checkin.generic', lang));
+        setActionError(known[result.error ?? ''] ?? say('checkin.generic', instanceId));
         setProblemCode(result.error ?? `http ${res.status}`);
         if (known[result.error ?? '']) await mutate('/api/worker/checkin');
       }
@@ -208,7 +214,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
       try { pos = await getPosition(); } catch { /* location is optional here */ }
     }
     const body = items.length === 0
-      ? { kind: 'noshift', noneAhead: !data?.next, ...pos }
+      ? { kind: 'noshift', noneAhead: !upcoming.length, ...pos }
       : outside
         ? { instanceId: outside.instanceId, kind: outside.kind, lat: outside.lat, lng: outside.lng }
         : { instanceId: lastInstanceId, kind: 'other', problem: problemCode ? `${actionError} (${problemCode})` : actionError };
@@ -229,8 +235,15 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
     const item = items.find((it) => it.instance.id === instanceId);
     if (item) return { name: item.contactName, phone: item.contactPhone };
     const stale = (data?.stale ?? []).find((st) => st.instanceId === instanceId);
-    return { name: stale?.contactName ?? '', phone: stale?.contactPhone ?? '' };
+    if (stale) return { name: stale.contactName ?? '', phone: stale.contactPhone ?? '' };
+    // No shift on screen: the contact of the place this worker guards.
+    return { name: data?.siteContact?.name ?? '', phone: data?.siteContact?.phone ?? '' };
   }
+  /** A text that sends the worker to "the manager" names the place's contact instead, when there is one. */
+  const say = (key: NamedKey, instanceId?: string | null, params: Record<string, string> = {}) => {
+    const { name } = contactOf(instanceId);
+    return name ? tf(`${key}Named`, lang, { ...params, name }) : tf(key, lang, params);
+  };
   const tellLabel = (instanceId?: string | null) => {
     const { name } = contactOf(instanceId);
     return name ? tf('checkin.tellNamed', lang, { name }) : t('checkin.tellManager', lang);
@@ -244,6 +257,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
     return (
       <a href={`tel:${tel}`} className="block w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-center text-base font-medium text-gray-900">
         📞 {label}
+        {c.phone && <span className="block text-gray-600" dir="ltr">{c.phone}</span>}
       </a>
     );
   };
@@ -291,12 +305,36 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
     </>
   );
 
-  // "Next shift: Wednesday, 02.12 · ТЕСТ · 08:00–16:00"
-  const nextShift = data?.next ? (
-    <div className="rounded-xl border border-gray-200 bg-white p-4">
-      <div className="text-sm font-medium uppercase tracking-wide text-gray-500">{t('checkin.nextShift', lang)}</div>
-      <div className="mt-1 text-lg font-semibold text-gray-900">{fmtDay(data.next.date, lang)}</div>
-      <div className="text-gray-700">{data.next.location} · {data.next.start}–{data.next.end}</div>
+  // The next shift with everything needed to prepare for it, then the later ones, each opening its site page.
+  const [next, ...later] = upcoming;
+  const nextShift = next ? (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-gray-200 bg-white p-4">
+        <div className="text-sm font-medium uppercase tracking-wide text-gray-500">{t('checkin.nextShift', lang)}</div>
+        <div className="mt-1 text-lg font-semibold text-gray-900">{fmtDay(next.date, lang)}</div>
+        <div className="text-gray-700"><bdi>{next.location}</bdi> · <span dir="ltr">{next.start}–{next.end}</span></div>
+        {next.role && <div className="text-gray-700"><bdi>{next.role}</bdi></div>}
+        {next.arriveEarlyMins > 0 && (
+          <div className="mt-1 font-medium text-sky-800">⏰ {tf('checkin.arriveEarly', lang, { mins: next.arriveEarlyMins, time: minusMinutes(next.start, next.arriveEarlyMins) })}</div>
+        )}
+        <ShiftInfo info={next} lang={lang} />
+        <SiteLink instanceId={next.instanceId} lang={lang} />
+      </div>
+      {later.length > 0 && (
+        <details className="rounded-xl border border-gray-200 bg-white p-4">
+          <summary className="cursor-pointer text-base font-medium text-gray-900">{t('checkin.laterShifts', lang)} ({later.length})</summary>
+          <ul className="mt-2 divide-y divide-gray-100">
+            {later.map((sh) => (
+              <li key={sh.instanceId}>
+                <Link href={`/app/checkin/site/${encodeURIComponent(sh.instanceId)}`} className="block py-3">
+                  <span className="block font-medium text-gray-900">{fmtDay(sh.date, lang)} · <span dir="ltr">{sh.start}–{sh.end}</span></span>
+                  <span className="text-blue-700 underline"><bdi>{sh.location}</bdi></span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   ) : null;
 
@@ -326,7 +364,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
       <div className="mt-6 space-y-3 empty:hidden">
         {(data.stale ?? []).map((st) => (
           <div key={st.instanceId} className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
-            <p className="text-amber-900">{tf('checkin.stale', lang, { date: fmtShortDate(st.date), location: st.location || '—' })}</p>
+            <p className="text-amber-900">{say('checkin.stale', st.instanceId, { date: fmtShortDate(st.date), location: st.location || '—' })}</p>
             {reportButton(st.instanceId, `Не отметил(а) уход: ${st.date} ${st.location}`)}
           </div>
         ))}
@@ -344,7 +382,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
             {/* The stale-shift card above already has the manager buttons: show them once. */}
             {!data.stale?.length && (
               <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
-                <p className="text-gray-700">{t(data.next ? 'checkin.noShiftHelp' : 'checkin.noShiftsHelp', lang)}</p>
+                <p className="text-gray-700">{say(next ? 'checkin.noShiftHelp' : 'checkin.noShiftsHelp')}</p>
                 {helpButtons}
               </div>
             )}
@@ -402,7 +440,7 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
 
             {outside && (
               <div className="space-y-3 rounded-xl border border-red-300 bg-red-50 p-4">
-                <p className="text-red-800">{t(outside.kind === 'zone' ? 'checkin.outsideBlocked' : outside.kind === 'denied' ? 'checkin.geoDenied' : outside.kind === 'offline' ? 'checkin.offline' : 'checkin.noSignal', lang)}</p>
+                <p className="text-red-800">{outside.kind === 'zone' ? say('checkin.outsideBlocked', outside.instanceId) : t(outside.kind === 'denied' ? 'checkin.geoDenied' : outside.kind === 'offline' ? 'checkin.offline' : 'checkin.noSignal', lang)}</p>
                 {outside.kind === 'denied' && <p className="text-sm text-red-800">{t('checkin.geoDeniedHow', lang)}</p>}
                 {outside.kind !== 'zone' && (
                   <button type="button" disabled={busy !== null} onClick={() => handleAction(outside.instanceId, outside.action)}
@@ -422,7 +460,8 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
             <input ref={fileRef} type="file" accept="image/*" capture="user" className="hidden" />
 
             <ul className="space-y-3">
-              {items.map(({ instance, attendance, role, instructions, address, contactName, contactPhone, arriveEarlyMins, wazeUrl: navUrl, mapsUrl, startAt, endAt, graceMins, selfieStart, selfieEnd }, index) => {
+              {items.map((item, index) => {
+                const { instance, attendance, role, arriveEarlyMins, startAt, endAt, graceMins, selfieStart, selfieEnd } = item;
                 const isOpen = attendance?.status === 'open';
                 const isClosed = attendance?.status === 'closed' || attendance?.status === 'corrected';
                 const isCancelled = instance.status === 'cancelled' && !attendance;
@@ -470,29 +509,10 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
                         {formatTime(attendance.checkInAt, data.tz)}–{formatTime(attendance.checkOutAt, data.tz)}{attendance.hours ? ` · ${fmtHours(attendance.hours, lang)}` : ''}
                       </div>
                     )}
-                    {(instructions || address || contactName || contactPhone) && (
-                      <details className="mt-3 text-gray-700">
-                        <summary className="cursor-pointer font-medium">{t('checkin.details', lang)}</summary>
-                        <div className="mt-2 space-y-2">
-                          {instructions && <div className="whitespace-pre-wrap"><span className="font-medium">{t('checkin.instructions', lang)}: </span>{instructions}</div>}
-                          {address && <div><span className="font-medium">{t('checkin.address', lang)}: </span>{address}</div>}
-                          {(contactName || contactPhone) && (
-                            <div>
-                              <span className="font-medium">{t('checkin.contact', lang)}: </span>{contactName}{contactName && contactPhone ? ' · ' : ''}
-                              {contactPhone && <a href={`tel:${contactPhone.replace(/[^\d+]/g, '')}`} className="text-blue-700 underline" dir="ltr">{contactPhone}</a>}
-                            </div>
-                          )}
-                          <div className="flex gap-4">
-                            {navUrl && <a href={navUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">{t('checkin.waze', lang)}</a>}
-                            {mapsUrl && <a href={mapsUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">{t('checkin.maps', lang)}</a>}
-                          </div>
-                        </div>
-                      </details>
-                    )}
                     {isCancelled && <p className="mt-3 font-medium text-gray-500">{t('checkin.cancelled', lang)}</p>}
                     {isMissed && (
                       <div className="mt-3 space-y-3">
-                        <p className="text-red-800">{tf('checkin.missedShift', lang, { end: instance.end })}</p>
+                        <p className="text-red-800">{say('checkin.missedShift', instance.id, { end: instance.end })}</p>
                         {reportButton(instance.id, `Смена прошла без отметки: ${instance.date} ${instance.start}–${instance.end}`)}
                       </div>
                     )}
@@ -508,11 +528,13 @@ export function CheckinClient({ workerName, lang = DEFAULT_LANG, fromReminder = 
                     >
                       {isBusy ? t('checkin.saving', lang) : t(isOpen ? 'checkin.end' : 'checkin.start', lang)}
                     </button>}
+                    {!isCancelled && !isClosed && <ShiftInfo info={item} lang={lang} />}
+                    {!isCancelled && <SiteLink instanceId={instance.id} lang={lang} />}
                   </li>
                 );
               })}
             </ul>
-            {items.every((it) => (it.attendance ? it.attendance.status !== 'open' : it.instance.status === 'cancelled' || Date.now() > Date.parse(it.endAt))) && nextShift}
+            {nextShift}
           </div>
         )}
       </div>
@@ -567,14 +589,4 @@ function formatTime(iso: string, tz: string): string {
   } catch {
     return iso;
   }
-}
-
-const LOCALE: Record<Lang, string> = { ru: 'ru-RU', en: 'en-GB', he: 'he-IL' };
-
-/** 2026-11-30 → "Понедельник, 30.11" */
-function fmtDay(iso: string, lang: Lang): string {
-  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return iso;
-  const wd = new Intl.DateTimeFormat(LOCALE[lang], { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
-  return `${wd.charAt(0).toUpperCase()}${wd.slice(1)}, ${m[3]}.${m[2]}`;
 }
