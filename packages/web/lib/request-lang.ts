@@ -1,11 +1,16 @@
 import 'server-only';
 import { cookies } from 'next/headers';
 import type { Lang } from './i18n/strings';
-import { LANG_COOKIE, LANG_COOKIE_MAX_AGE, preferLang } from './i18n/lang-cookie';
+import { LANG_COOKIE, LANG_COOKIE_MAX_AGE, isLang, preferLang } from './i18n/lang-cookie';
 
 /** The language a server page renders in: the just-switched cookie, else the worker's saved language. */
 export async function requestLang(worker: { lang?: string } | null | undefined): Promise<Lang> {
   return preferLang((await cookies()).get(LANG_COOKIE)?.value, worker?.lang);
+}
+
+/** True for a minute after a switch, while the save may still be in flight or a server's read cache behind. */
+export async function langJustSwitched(): Promise<boolean> {
+  return isLang((await cookies()).get(LANG_COOKIE)?.value);
 }
 
 /** Sets (or, with `null`, clears) the just-switched language cookie from a route handler. */

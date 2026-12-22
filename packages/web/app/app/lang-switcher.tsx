@@ -22,6 +22,8 @@ export function LangSwitcher({ lang }: { lang: Lang }) {
 
   async function choose(next: Lang) {
     if (next === lang || busy) return;
+    // Offline, router.refresh() would turn into a full page load and lose what's typed in the profile form.
+    if (!navigator.onLine) return setFailed(true);
     const secure = location.protocol === 'https:';
     setFailed(false);
     setPending(next);

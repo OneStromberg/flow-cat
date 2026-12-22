@@ -19,7 +19,8 @@ export function LoginForm({ lang }: { lang: Lang }) {
       const res = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, teudatZeut, lang }), // saved for a worker with no language yet
+        // Saved for a worker with no language yet, so only one they picked: ?lang= is set by the links, not by default.
+        body: JSON.stringify({ phone, teudatZeut, lang: new URLSearchParams(location.search).has('lang') ? lang : undefined }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
