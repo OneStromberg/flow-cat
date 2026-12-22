@@ -1,5 +1,7 @@
 'use client';
 
+import { Time24 } from '../../../time24';
+import { SearchSelect } from '../../../search-select';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -216,25 +218,13 @@ export function InstanceDetail({ instance, assignments, workers, role, instructi
                 <label className="mb-1 block text-xs font-medium text-gray-600">
                   Start
                 </label>
-                <input
-                  type="time"
-                  value={editStart}
-                  onChange={(e) => setEditStart(e.target.value)}
-                  className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
-                  required
-                />
+                <Time24 value={editStart} onChange={setEditStart} required />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-gray-600">
                   End
                 </label>
-                <input
-                  type="time"
-                  value={editEnd}
-                  onChange={(e) => setEditEnd(e.target.value)}
-                  className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
-                  required
-                />
+                <Time24 value={editEnd} onChange={setEditEnd} required />
               </div>
             </div>
 
@@ -303,17 +293,15 @@ export function InstanceDetail({ instance, assignments, workers, role, instructi
           {/* Add employee */}
           {!cancelled && availableWorkers.length > 0 && (
             <div className="flex gap-2 border-t border-gray-100 p-3">
-              <select
-                value={effectivePhone}
-                onChange={(e) => setSelectedPhone(e.target.value)}
-                className="flex-1 rounded border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
-              >
-                {availableWorkers.map((w) => (
-                  <option key={w.phone} value={w.phone}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex-1">
+                <SearchSelect
+                  className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+                  ariaLabel="Add employee"
+                  options={availableWorkers.map((w) => ({ value: w.phone, label: w.name }))}
+                  value={effectivePhone}
+                  onChange={setSelectedPhone}
+                />
+              </div>
               <input
                 type="number"
                 min={0}

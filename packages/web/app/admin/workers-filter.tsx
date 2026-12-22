@@ -32,7 +32,7 @@ export function WorkersFilter({ workers, cities, places, enums }: Props) {
       <div className="space-y-3 rounded-lg border border-gray-200 p-4">
         <input className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" placeholder="Search name or phone…"
           value={f.search} onChange={(e) => setF((p) => ({ ...p, search: e.target.value }))} />
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           <MultiSelectDropdown label="Transportation" options={[...enums.transportation]} selected={f.transportation} onChange={(v) => setF((p) => ({ ...p, transportation: v }))} />
           <MultiSelectDropdown label="Hebrew level" options={[...enums.hebrewLevel]} selected={f.hebrewLevel} onChange={(v) => setF((p) => ({ ...p, hebrewLevel: v }))} />
           <MultiSelectDropdown label="Pay" options={[...enums.payType]} selected={f.payType} onChange={(v) => setF((p) => ({ ...p, payType: v }))} />

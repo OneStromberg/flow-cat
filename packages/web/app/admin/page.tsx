@@ -23,7 +23,7 @@ export default async function AdminPage() {
   const places = [...new Set([...activePlaces, ...workers.flatMap((w) => w.places)])].sort();
 
   return (
-    <main className="mx-auto max-w-4xl p-5">
+    <main className="p-5">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Workers</h1>
         <div className="flex items-center gap-2">

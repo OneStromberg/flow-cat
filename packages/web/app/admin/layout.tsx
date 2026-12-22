@@ -11,8 +11,8 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const lang = await requestLang(worker);
   return (
     <div className="pb-20">
-      <div className="px-4 pt-3">
-        <NotificationsOptin lang={lang} showTest />
+      <div className="relative px-4 pt-3">
+        <NotificationsOptin lang={lang} showTest corner />
       </div>
       {children}
       <AdminNav role={role} />

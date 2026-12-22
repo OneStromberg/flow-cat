@@ -19,7 +19,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
   const shown = reason ? calls.filter((c) => c.reason === reason) : calls.filter((c) => !c.isSpam);
 
   return (
-    <main className="mx-auto max-w-2xl p-5">
+    <main className="p-5">
       <h1 className="text-xl font-semibold mb-4">Calls</h1>
       <nav className="flex flex-wrap gap-2 mb-5 text-sm">
         <Link href="/admin/calls" className={`rounded-full px-3 py-1 border ${!reason ? 'bg-black text-white' : ''}`}>All</Link>
@@ -30,7 +30,7 @@ export default async function CallsPage({ searchParams }: { searchParams: Promis
         ))}
       </nav>
       {shown.length === 0 && <p className="text-gray-500">No calls yet.</p>}
-      <ul className="space-y-3">
+      <ul className="grid items-start gap-3 lg:grid-cols-2">
         {shown.map((c) => (
           <CallItem key={c.id} c={c} workerName={c.workerPhone ? nameByPhone.get(c.workerPhone) : ''} />
         ))}

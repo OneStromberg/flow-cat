@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
 import { todayISO, type Worker } from '@scourage/worklog-core';
-import { loadCheckinData } from './worker-checkin';
+import { addDaysISO, loadCheckinData } from './worker-checkin';
 
 const COMPANY_TZ = process.env.COMPANY_TIMEZONE ?? 'UTC';
 const TODAY = todayISO(COMPANY_TZ);
@@ -232,4 +232,67 @@ test('loadCheckinData: the place contact (name, phone) and arrive-early reach th
   const [card] = data.items;
   assert.deepEqual([card.contactName, card.contactPhone, card.arriveEarlyMins], ['Dana', '050-123-4567', 15]);
   assert.deepEqual(data.stale, [{ instanceId: 'old', date: '2026-06-29', location: 'Site B', contactName: 'Moshe', contactPhone: '052-000-1111' }]);
+});
+
+test('loadCheckinData: the shifts after today come soonest first, with address, navigation, contact and instructions', async () => {
+  const gw = createMemoryGateway({
+    ShiftTemplates: [TEMPLATES_HEADER, ['tpl_1', 'Site A', 'Guard', 'Mon', '08:00', '16:00', '1', '', '', 'yes', '', 'Wear vest', '', '', '']],
+    ShiftInstances: [
+      INSTANCES_HEADER,
+      ['later', '', 'Site B', addDaysISO(TODAY, 5), '08:00', '16:00', '1', 'scheduled', ''],
+      ['next', 'tpl_1', 'Site A', addDaysISO(TODAY, 2), '08:00', '16:00', '1', 'scheduled', ''],
+      ['cancelled', 'tpl_1', 'Site A', addDaysISO(TODAY, 1), '08:00', '16:00', '1', 'cancelled', ''],
+      ['not-mine', 'tpl_1', 'Site A', addDaysISO(TODAY, 1), '08:00', '16:00', '1', 'scheduled', ''],
+    ],
+    ShiftAssignments: [ASSIGN_HEADER, ...['later', 'next', 'cancelled'].map((id) => [id, worker.phone, 'manual', 'assigned', '', '', ''])],
+    Places: [
+      ['place_name', 'active', 'lat', 'lng', 'address', 'contact_name', 'contact_phone', 'arrive_early_mins'],
+      ['Site A', 'yes', '32.0', '34.7', '1 A St', 'Dana', '050-0000100', '15'],
+      ['Site B', 'yes', '', '', '2 B St', '', '', ''],
+    ],
+    Attendance: [ATTENDANCE_HEADER],
+  });
+  const { items, upcoming } = await loadCheckinData(gw, worker);
+  assert.deepEqual(items, []);
+  assert.deepEqual(upcoming.map((s) => s.instanceId), ['next', 'later']);
+  const [next, later] = upcoming;
+  assert.deepEqual(
+    [next.location, next.address, next.contactName, next.contactPhone, next.arriveEarlyMins, next.role, next.instructions],
+    ['Site A', '1 A St', 'Dana', '050-0000100', 15, 'Guard', 'Wear vest'],
+  );
+  assert.match(next.wazeUrl, /32\.0,34\.7/);
+  assert.deepEqual([later.wazeUrl, later.mapsUrl], ['', ''], 'no navigation links to a place without coordinates');
+});
+
+test('loadCheckinData: with no shift today, the contact is the one of the place the worker guards', async () => {
+  const CONTACT_PLACES = ['place_name', 'active', 'contact_name', 'contact_phone'];
+  const load = async (o: { next?: string; last?: string; places?: string[] }) => {
+    const shifts = [
+      ...(o.next ? [['next', '', o.next, addDaysISO(TODAY, 3), '08:00', '16:00', '1', 'scheduled', '']] : []),
+      ...(o.last ? [
+        ['old', '', 'Site Assigned', addDaysISO(TODAY, -90), '08:00', '16:00', '1', 'scheduled', ''],
+        ['last', '', o.last, addDaysISO(TODAY, -40), '08:00', '16:00', '1', 'scheduled', ''],
+      ] : []),
+    ];
+    const gw = createMemoryGateway({
+      ShiftTemplates: [TEMPLATES_HEADER],
+      ShiftInstances: [INSTANCES_HEADER, ...shifts],
+      ShiftAssignments: [ASSIGN_HEADER, ...shifts.map(([id]) => [id, worker.phone, 'manual', 'assigned', '', '', ''])],
+      Places: [CONTACT_PLACES,
+        ['Site Next', 'yes', 'Dana', '050-1'], ['Site Last', 'yes', 'Moshe', '050-2'], ['Site Assigned', 'yes', 'Yael', '050-3'],
+        ['Site Empty', 'yes', '', ''], ['Site Name Only', 'yes', 'Avi', ''], ['Site Closed', 'no', 'Gone', '050-9']],
+      Attendance: [ATTENDANCE_HEADER, ...(o.last ? [
+        attendanceRow({ id: 'a1', instanceId: 'last', phone: worker.phone, date: addDaysISO(TODAY, -40), checkInAt: `${addDaysISO(TODAY, -40)}T08:00:00.000Z`, checkOutAt: `${addDaysISO(TODAY, -40)}T16:00:00.000Z`, hours: '8', status: 'closed' }),
+        attendanceRow({ id: 'a0', instanceId: 'old', phone: worker.phone, date: addDaysISO(TODAY, -90), checkInAt: `${addDaysISO(TODAY, -90)}T08:00:00.000Z`, checkOutAt: `${addDaysISO(TODAY, -90)}T16:00:00.000Z`, hours: '8', status: 'closed' }),
+      ] : [])],
+    });
+    return (await loadCheckinData(gw, { ...worker, places: o.places ?? [] })).siteContact;
+  };
+  assert.deepEqual(await load({ next: 'Site Next', last: 'Site Last', places: ['Site Assigned'] }), { name: 'Dana', phone: '050-1' }, 'the next shift comes first');
+  assert.deepEqual(await load({ last: 'Site Last', places: ['Site Assigned'] }), { name: 'Moshe', phone: '050-2' }, 'then the place of the latest shift worked');
+  assert.deepEqual(await load({ places: ['Site Empty', 'Site Assigned'] }), { name: 'Yael', phone: '050-3' }, 'then a place on the worker card');
+  assert.deepEqual(await load({ next: 'Site Empty', last: 'Site Last' }), { name: 'Moshe', phone: '050-2' }, 'a place without a contact is skipped');
+  assert.deepEqual(await load({ next: 'Site Name Only', last: 'Site Last' }), { name: 'Moshe', phone: '050-2' }, 'someone who can be called beats a name without a phone');
+  assert.deepEqual(await load({ next: 'Site Name Only' }), { name: 'Avi', phone: '' }, 'a name alone is still better than nobody');
+  assert.equal(await load({ last: 'Site Closed', places: ['Site Empty'] }), null, 'a closed place or no contact anywhere: the company number is used');
 });

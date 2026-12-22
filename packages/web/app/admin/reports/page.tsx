@@ -23,7 +23,7 @@ export default async function ReportsPage() {
   }, {});
 
   return (
-    <main className="mx-auto max-w-4xl p-5">
+    <main className="p-5">
       <div className="mb-6">
         <h1 className="text-xl font-semibold">Reports</h1>
         <p className="mt-1 text-sm text-gray-500">

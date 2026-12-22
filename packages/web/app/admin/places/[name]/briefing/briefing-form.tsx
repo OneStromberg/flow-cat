@@ -66,7 +66,7 @@ export function BriefingForm({ place, initial, maxPhotos }: { place: string; ini
         body: JSON.stringify({ place, briefing: { ...v, photos: photos.map((p) => ({ name: p.name, caption: p.caption })) } }),
       });
       const data = await res.json();
-      if (res.ok && data.ok) setMsg({ ok: true, text: 'Saved ✓ Workers see it in their Briefing tab.' });
+      if (res.ok && data.ok) setMsg({ ok: true, text: 'Saved ✓ Workers see it on the site page of their shifts.' });
       else if (res.status === 400 && data.errors) { setErrors(data.errors as Record<string, string>); setMsg({ ok: false, text: 'Please fix the highlighted fields.' }); }
       else setMsg({ ok: false, text: (data.error as string | undefined) ?? 'Could not save. Please try again.' });
     } catch {

@@ -77,7 +77,7 @@ export default async function MapPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl p-5">
+    <main className="p-5">
       <h1 className="mb-4 text-xl font-semibold">Site Map</h1>
       <MapClient markers={markers} />
     </main>

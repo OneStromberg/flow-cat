@@ -1,7 +1,9 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
-import type { Attendance } from './attendance.ts';
+import { distanceMeters, withinGeofence, type Attendance } from './attendance.ts';
+import type { Place } from './places.ts';
 import type { ShiftInstance } from './shift-instances.ts';
 import { normalizePhone } from './phone.ts';
+import { localWallClockToUTC } from '../time/dates.ts';
 
 // normalize only when the value looks like a phone (i.e. is entirely digits); pass
 // alphanumeric test IDs like "p1" through unchanged (they'd otherwise collapse to "1").
@@ -47,20 +49,35 @@ export function hoursByLocation(
   return [...map.entries()].map(([location, hours]) => ({ location, hours }));
 }
 
+/**
+ * Was this check-in/out recorded outside the place's zone? The saved flag is also "no" when there was nothing to
+ * measure (a manager typed the record, or the place had no coordinates), so the recorded position has to confirm it.
+ */
+function outsideZone(inGeofence: boolean, lat: string, lng: string, place: Place | undefined): boolean {
+  if (inGeofence || !lat || !lng || !place?.lat || !place.lng) return false;
+  const distance = distanceMeters(Number(lat), Number(lng), Number(place.lat), Number(place.lng));
+  return Number.isFinite(distance) && !withinGeofence(distance, Number(place.geofenceRadiusM) || 100);
+}
+
+/** Closed visits that need a look: checked in or out outside the zone, or more than 15 minutes late (company time, `tz`). */
 export function attendanceExceptions(
   att: Attendance[],
   instById: Map<string, ShiftInstance>,
+  places: Place[],
   range: Range,
+  tz: string,
 ): { employeePhone: string; date: string; location: string; kind: 'late' | 'out_of_zone' }[] {
   const results: { employeePhone: string; date: string; location: string; kind: 'late' | 'out_of_zone' }[] = [];
+  const placeByName = new Map(places.map((p) => [p.name, p]));
   for (const a of att) {
     if (!isClosed(a) || !inRange(a.date, range)) continue;
     const inst = instById.get(a.instanceId);
     const location = inst?.location ?? '—';
-    if (!a.checkInInGeofence || !a.checkOutInGeofence) {
+    const place = placeByName.get(location);
+    if (outsideZone(a.checkInInGeofence, a.checkInLat, a.checkInLng, place) || outsideZone(a.checkOutInGeofence, a.checkOutLat, a.checkOutLng, place)) {
       results.push({ employeePhone: a.employeePhone, date: a.date, location, kind: 'out_of_zone' });
     }
-    if (inst && Date.parse(a.checkInAt) > Date.parse(`${inst.date}T${inst.start}:00Z`) + 15 * 60000) {
+    if (inst && Date.parse(a.checkInAt) > Date.parse(localWallClockToUTC(inst.date, inst.start, tz)) + 15 * 60000) {
       results.push({ employeePhone: a.employeePhone, date: a.date, location, kind: 'late' });
     }
   }

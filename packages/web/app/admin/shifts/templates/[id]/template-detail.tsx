@@ -1,5 +1,8 @@
 'use client';
 
+import { Time24 } from '../../../time24';
+import { SearchSelect } from '../../../search-select';
+import { sortByLabel } from '../../../../../lib/search-select';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -10,7 +13,6 @@ import { choiceFromValue, choiceToBody, type PremiumChoice } from '../../../../.
 
 const inputClass = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base';
 const labelClass = 'block text-sm font-medium text-gray-700';
-const smInp = 'rounded-lg border border-gray-300 px-2 py-2 text-base';
 
 // ── Edit form ─────────────────────────────────────────────────────────────────
 
@@ -191,12 +193,7 @@ function EditTemplateForm({
         {/* Location */}
         <div>
           <label className={labelClass}>Location</label>
-          <select className={inputClass} value={location} onChange={(e) => setLocation(e.target.value)}>
-            <option value="">Choose…</option>
-            {places.map((p) => (
-              <option key={p} value={p}>{p}</option>
-            ))}
-          </select>
+          <SearchSelect className={inputClass} ariaLabel="Location" options={places.map((p) => ({ value: p, label: p }))} value={location} onChange={setLocation} emptyLabel="Choose…" />
           {errors.location && <p className="mt-1 text-sm text-red-600">{errors.location}</p>}
         </div>
 
@@ -217,21 +214,9 @@ function EditTemplateForm({
           <legend className="text-sm font-medium text-gray-700">Schedule</legend>
           <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 px-3 py-2">
             <span className="text-xs text-gray-500">Default:</span>
-            <input
-              type="time"
-              value={defStart}
-              onChange={(e) => setDefStart(e.target.value)}
-              className={smInp + ' w-28'}
-              aria-label="Default start time"
-            />
+            <Time24 value={defStart} onChange={setDefStart} ariaLabel="Default start time" />
             <span className="text-xs text-gray-400">–</span>
-            <input
-              type="time"
-              value={defEnd}
-              onChange={(e) => setDefEnd(e.target.value)}
-              className={smInp + ' w-28'}
-              aria-label="Default end time"
-            />
+            <Time24 value={defEnd} onChange={setDefEnd} ariaLabel="Default end time" />
             <button
               type="button"
               onClick={applyDefaults}
@@ -261,23 +246,9 @@ function EditTemplateForm({
                       ) : (
                         <div className="w-14 shrink-0" />
                       )}
-                      <input
-                        type="time"
-                        value={slot.start}
-                        disabled={!row.on}
-                        onChange={(e) => setSlotField(day, idx, 'start', e.target.value)}
-                        className={smInp + ' w-full disabled:opacity-40'}
-                        aria-label={`${day} shift ${idx + 1} start`}
-                      />
+                      <Time24 value={slot.start} disabled={!row.on} onChange={(v) => setSlotField(day, idx, 'start', v)} ariaLabel={`${day} shift ${idx + 1} start`} />
                       <span className="shrink-0 text-xs text-gray-400">–</span>
-                      <input
-                        type="time"
-                        value={slot.end}
-                        disabled={!row.on}
-                        onChange={(e) => setSlotField(day, idx, 'end', e.target.value)}
-                        className={smInp + ' w-full disabled:opacity-40'}
-                        aria-label={`${day} shift ${idx + 1} end`}
-                      />
+                      <Time24 value={slot.end} disabled={!row.on} onChange={(v) => setSlotField(day, idx, 'end', v)} ariaLabel={`${day} shift ${idx + 1} end`} />
                       {/* remove slot — only when enabled and 2+ slots exist */}
                       {row.on && row.slots.length > 1 ? (
                         <button
@@ -572,27 +543,20 @@ function RecurringEditor({
 
       {available.length > 0 && (
         <div className="mt-4 flex items-center gap-2">
-          <select
-            value={addPhone}
-            onChange={(e) => setAddPhone(e.target.value)}
-            className="flex-1 rounded-lg border border-gray-300 px-2 py-2 text-sm"
-          >
-            <option value="">Add employee…</option>
-            {members.length > 0 && (
-              <optgroup label="Site members">
-                {members.map((w) => (
-                  <option key={w.phone} value={w.phone}>{w.name}</option>
-                ))}
-              </optgroup>
-            )}
-            {others.length > 0 && (
-              <optgroup label="Other workers">
-                {others.map((w) => (
-                  <option key={w.phone} value={w.phone}>{w.name} (not a site member)</option>
-                ))}
-              </optgroup>
-            )}
-          </select>
+          <div className="flex-1">
+            <SearchSelect
+              className="w-full rounded-lg border border-gray-300 px-2 py-2 text-sm"
+              ariaLabel="Add employee"
+              sort={false}
+              options={[
+                ...sortByLabel(members.map((w) => ({ value: w.phone, label: w.name }))),
+                ...sortByLabel(others.map((w) => ({ value: w.phone, label: `${w.name} (not a site member)` }))),
+              ]}
+              value={addPhone}
+              onChange={setAddPhone}
+              emptyLabel="Add employee…"
+            />
+          </div>
           <button
             onClick={handleAdd}
             disabled={!addPhone || busy}
@@ -663,16 +627,7 @@ function CopyToLocation({ template, places }: { template: ShiftTemplate; places:
       </p>
       <div className="mt-3">
         <label className={labelClass}>Location</label>
-        <select
-          className={inputClass}
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
-        >
-          <option value="">Choose…</option>
-          {otherPlaces.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
+        <SearchSelect className={inputClass} ariaLabel="Location" options={otherPlaces.map((p) => ({ value: p, label: p }))} value={location} onChange={setLocation} emptyLabel="Choose…" />
       </div>
       <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm">
         <input
