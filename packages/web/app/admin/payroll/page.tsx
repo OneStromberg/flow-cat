@@ -111,7 +111,7 @@ export default async function PayrollPage({
   );
 
   return (
-    <main className="mx-auto max-w-6xl p-5">
+    <main className="p-5">
       <div className="mb-6">
         <h1 className="text-xl font-semibold">Payroll</h1>
       </div>

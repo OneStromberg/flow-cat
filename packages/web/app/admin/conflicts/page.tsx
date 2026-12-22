@@ -61,7 +61,7 @@ export default async function ConflictsPage({
     .filter((v): v is NonNullable<typeof v> => v !== null);
 
   return (
-    <main className="mx-auto max-w-2xl p-5">
+    <main className="p-5">
       <div className="mb-6 flex items-center justify-between gap-2">
         <h1 className="text-xl font-semibold">Schedule conflicts</h1>
         <RepairDuplicatesButton />
@@ -71,7 +71,7 @@ export default async function ConflictsPage({
       {duplicates.length > 0 && (
         <section className="mb-8">
           <h2 className="text-sm font-semibold text-amber-700 mb-3">Duplicate assignments</h2>
-          <div className="space-y-3">
+          <div className="grid items-start gap-3 lg:grid-cols-2">
             {duplicates.map((d, i) => {
               const workerName = phoneToName.get(d.employeePhone) || d.employeePhone;
               const inst = idToInstance.get(d.instanceId);
@@ -96,7 +96,7 @@ export default async function ConflictsPage({
       {leaveViolations.length > 0 && (
         <section className="mb-8">
           <h2 className="text-sm font-semibold text-red-700 mb-3">Assigned while on approved leave</h2>
-          <div className="space-y-3">
+          <div className="grid items-start gap-3 lg:grid-cols-2">
             {leaveViolations.map((v, i) => (
               <div key={i} className="border-l-4 border-red-500 bg-red-50 p-4 rounded">
                 <div className="text-sm font-semibold text-gray-900">{v.workerName}</div>

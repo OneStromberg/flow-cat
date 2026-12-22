@@ -90,7 +90,7 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
   return (
     <div className="space-y-8">
       {/* Date range filter */}
-      <form method="GET" className="flex items-center gap-3">
+      <form method="GET" className="flex flex-wrap items-center gap-3">
         <label className="text-sm text-gray-600">From</label>
         <input
           type="date"

@@ -152,7 +152,7 @@ export default async function ShiftsPage({
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <main className="mx-auto max-w-2xl md:max-w-5xl lg:max-w-6xl p-4">
+    <main className="p-4">
       <ViewSwitcher active={view} dayHref={dayHref} weekHref={weekHref} monthHref={monthHref} />
 
       {view === 'month' && (() => {

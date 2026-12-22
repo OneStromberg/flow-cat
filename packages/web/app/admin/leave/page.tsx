@@ -26,7 +26,7 @@ export default async function LeavePage() {
   const activeWorkers = workers.filter((w) => w.active);
 
   return (
-    <main className="mx-auto max-w-2xl p-5">
+    <main className="p-5">
       <h1 className="text-xl font-semibold mb-6">Leave</h1>
       <LeaveClient leaves={leaves} workers={activeWorkers} types={[...LEAVE_TYPES]} />
     </main>

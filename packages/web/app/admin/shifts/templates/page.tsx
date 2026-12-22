@@ -21,7 +21,7 @@ export default async function ShiftTemplatesPage({
   const templates = sortTemplatesForDisplay(allTemplates.filter((t) => t.active), sort);
 
   return (
-    <main className="mx-auto max-w-2xl p-5">
+    <main className="p-5">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">Shift templates</h1>
         <Link
