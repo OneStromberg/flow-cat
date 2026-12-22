@@ -18,13 +18,28 @@ test('hoursByLocation maps instance→location', () => {
   const r = hoursByLocation([att({}) ] as any, loc, { from:'2026-07-01', to:'2026-07-31' });
   assert.deepEqual(r, [{ location:'Site A', hours:8 }]);
 });
-test('attendanceExceptions flags out-of-zone and late', () => {
-  const inst = new Map([['i1', { id:'i1', templateId:'t', location:'Site A', date:'2026-07-01', start:'08:00', end:'16:00', headcount:1, status:'scheduled' }]]);
-  const late = att({ checkInAt:'2026-07-01T08:20:00.000Z' });            // 20m after 08:00 (grace 15) → late
-  const ooz  = att({ checkInInGeofence:false, checkInAt:'2026-07-01T08:00:00.000Z' });
-  const ex = attendanceExceptions([late, ooz] as any, inst as any, { from:'2026-07-01', to:'2026-07-31' });
-  assert.ok(ex.some(e=>e.kind==='late'));
-  assert.ok(ex.some(e=>e.kind==='out_of_zone'));
+const exceptionKinds = (over: object, o: { date?: string; place?: object } = {}) => {
+  const date = o.date ?? '2026-07-01';
+  const inst = new Map([['i1', { id:'i1', templateId:'t', location:'Site A', date, start:'08:00', end:'16:00', headcount:1, status:'scheduled' }]]);
+  const places = [{ name:'Site A', lat:'32.0853', lng:'34.7818', geofenceRadiusM:'100', ...o.place }];
+  const onTime = { date, checkInAt:`${date}T04:00:00.000Z`, checkOutAt:`${date}T14:00:00.000Z` };
+  return attendanceExceptions([att({ ...onTime, ...over })] as any, inst as any, places as any, { from: date, to: date }, 'Asia/Jerusalem').map((e) => e.kind);
+};
+test('attendanceExceptions: out of zone only when a check-in or check-out was really recorded outside it', () => {
+  const near = { checkInLat:'32.0854', checkInLng:'34.7818', checkOutLat:'32.0854', checkOutLng:'34.7818' };
+  assert.deepEqual(exceptionKinds(near), []);
+  assert.deepEqual(exceptionKinds({ ...near, checkInLat:'32.0900', checkInInGeofence:false }), ['out_of_zone']);
+  assert.deepEqual(exceptionKinds({ ...near, checkOutLat:'32.0900', checkOutInGeofence:false }), ['out_of_zone']);
+  assert.deepEqual(exceptionKinds({ checkInInGeofence:false, checkOutInGeofence:false, status:'corrected' }), [], 'entered by a manager: no location');
+  assert.deepEqual(exceptionKinds({ ...near, checkInInGeofence:false }, { place: { lat:'', lng:'' } }), [], 'the place has no coordinates, so no zone');
+  assert.deepEqual(exceptionKinds({ ...near, checkInInGeofence:false }), [], 'saved before the place had coordinates, and inside the zone');
+});
+test('attendanceExceptions: late is measured in the company time zone, over 15 minutes, in summer and winter', () => {
+  // 08:00 in Israel is 05:00 UTC in summer and 06:00 UTC in winter.
+  for (const [date, hour] of [['2026-07-01', '05'], ['2026-12-01', '06']]) {
+    assert.deepEqual(exceptionKinds({ checkInAt:`${date}T${hour}:15:00.000Z` }, { date }), [], `${date}: 15 minutes`);
+    assert.deepEqual(exceptionKinds({ checkInAt:`${date}T${hour}:16:00.000Z` }, { date }), ['late'], `${date}: 16 minutes`);
+  }
 });
 test('filterAttendanceForReport scopes by location and employee', () => {
   const att = [

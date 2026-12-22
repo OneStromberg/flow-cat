@@ -153,7 +153,7 @@ export async function POST(req: Request) {
     // The hours tables and the payroll count hours exactly like the spreadsheets: each visit through the one
     // calculation (the place's rounding, its Shabbat/holiday hours and coefficient). See hours-tables.ts.
     const needsHours = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
-    const places = needsHours ? await listPlaces(gw) : [];
+    const places = needsHours || type === 'exceptions' ? await listPlaces(gw) : [];
     const hoursContext = { attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ, compare: b.compare === true };
 
     if (type === 'hours_employee') {
@@ -162,7 +162,7 @@ export async function POST(req: Request) {
       ({ header, rows } = hoursBySiteTable(hoursContext));
     } else if (type === 'exceptions') {
       header = ['Worker', 'Date', 'Location', 'Issue'];
-      rows = attendanceExceptions(filteredAtt, instById, { from, to }).map(
+      rows = attendanceExceptions(filteredAtt, instById, places, { from, to }, COMPANY_TZ).map(
         ({ employeePhone, date, location, kind }) => [
           nameByPhone.get(employeePhone) ?? employeePhone,
           date,
