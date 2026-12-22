@@ -2,6 +2,7 @@ import { getGateway } from '../../../../lib/sheets';
 import { requireWorker } from '../../../../lib/session';
 import { setWorkerLang } from '@scourage/worklog-core';
 import { resolveLang } from '../../../../lib/i18n/strings';
+import { setLangCookie } from '../../../../lib/request-lang';
 
 export const runtime = 'nodejs';
 
@@ -21,6 +22,7 @@ export async function POST(req: Request) {
 
   try {
     await setWorkerLang(getGateway(), worker.phone, lang);
+    await setLangCookie(lang); // pages render it even while a server's read cache still has the old row
     return Response.json({ ok: true });
   } catch (err) {
     console.error('set lang failed:', err);

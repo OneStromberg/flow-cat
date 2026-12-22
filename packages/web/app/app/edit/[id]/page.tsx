@@ -4,7 +4,8 @@ import { requireWorker } from '../../../../lib/session';
 import { getRequestGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { loadQuestions, validateQuestions, getEntry, todayISO, normalizePhone, hoursApproved } from '@scourage/worklog-core';
 import { questionToWidget } from '../../../../lib/form-widgets';
-import { t, resolveLang } from '../../../../lib/i18n/strings';
+import { t } from '../../../../lib/i18n/strings';
+import { requestLang } from '../../../../lib/request-lang';
 import { EditForm } from './edit-form';
 
 export const runtime = 'nodejs';
@@ -14,7 +15,7 @@ export default async function EditPage({ params }: { params: Promise<{ id: strin
   const worker = await requireWorker();
   if (!worker || !worker.active) redirect('/login');
   const { id } = await params;
-  const lang = resolveLang(worker.lang);
+  const lang = await requestLang(worker);
 
   const gw = getRequestGateway();
   const [entry, questions] = await Promise.all([getEntry(gw, id), loadQuestions(gw)]);
