@@ -43,7 +43,7 @@ export default async function AttendancePage({
   }).map((r) => ({ ...r, workerName: phoneToName.get(r.phone) || r.phone }));
 
   return (
-    <main className="mx-auto max-w-6xl p-5">
+    <main className="p-5">
       <div className="mb-4">
         <h1 className="text-xl font-semibold">Attendance</h1>
         <p className="text-sm text-gray-500">
