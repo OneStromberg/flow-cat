@@ -1,5 +1,6 @@
 'use client';
 
+import { Time24 } from '../time24';
 import { FieldError, INPUT_CLASS } from './place-fields';
 import type { RestDayForm, RestForm } from '../../../lib/rest-form';
 
@@ -64,7 +65,7 @@ export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; set
                 <select id="rest-start-day" value={rest.startDay} onChange={(e) => setRest({ ...rest, startDay: e.target.value })} className={SMALL}>
                   {WEEKDAYS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
-                <input type="time" aria-label="Weekly rest starts at" value={rest.startTime} onChange={(e) => setRest({ ...rest, startTime: e.target.value })} className={SMALL} />
+                <Time24 ariaLabel="Weekly rest starts at" value={rest.startTime} onChange={(v) => setRest({ ...rest, startTime: v })} />
                 <FieldError message={errors.restWeeklyStart} />
               </div>
               <div>
@@ -72,7 +73,7 @@ export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; set
                 <select id="rest-end-day" value={rest.endDay} onChange={(e) => setRest({ ...rest, endDay: e.target.value })} className={SMALL}>
                   {WEEKDAYS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
-                <input type="time" aria-label="Weekly rest ends at" value={rest.endTime} onChange={(e) => setRest({ ...rest, endTime: e.target.value })} className={SMALL} />
+                <Time24 ariaLabel="Weekly rest ends at" value={rest.endTime} onChange={(v) => setRest({ ...rest, endTime: v })} />
                 <FieldError message={errors.restWeeklyEnd} />
               </div>
             </div>
@@ -113,12 +114,12 @@ export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; set
                   <div>
                     <label className="block text-xs text-gray-500">From</label>
                     <input type="date" aria-label={`Special day ${i + 1} starts on`} value={d.startDate} onChange={(e) => setDay(i, { startDate: e.target.value })} className={SMALL} />
-                    <input type="time" aria-label={`Special day ${i + 1} starts at`} value={d.startTime} onChange={(e) => setDay(i, { startTime: e.target.value })} className={SMALL} />
+                    <Time24 ariaLabel={`Special day ${i + 1} starts at`} value={d.startTime} onChange={(v) => setDay(i, { startTime: v })} />
                   </div>
                   <div>
                     <label className="block text-xs text-gray-500">Until</label>
                     <input type="date" aria-label={`Special day ${i + 1} ends on`} value={d.endDate} onChange={(e) => setDay(i, { endDate: e.target.value })} className={SMALL} />
-                    <input type="time" aria-label={`Special day ${i + 1} ends at`} value={d.endTime} onChange={(e) => setDay(i, { endTime: e.target.value })} className={SMALL} />
+                    <Time24 ariaLabel={`Special day ${i + 1} ends at`} value={d.endTime} onChange={(v) => setDay(i, { endTime: v })} />
                   </div>
                 </div>
                 <div>

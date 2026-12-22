@@ -1,5 +1,7 @@
 'use client';
 
+import { Time24 } from '../../time24';
+import { SearchSelect } from '../../search-select';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
@@ -153,19 +155,13 @@ export function AddTemplateForm({ places, workers }: Props) {
   }
 
   const inp = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base';
-  const smInp = 'rounded-lg border border-gray-300 px-2 py-2 text-base';
 
   return (
     <form className="mt-4 space-y-6" onSubmit={submit}>
       {/* Location */}
       <div>
         <label className="block text-sm font-medium text-gray-700">Location</label>
-        <select className={inp} value={location} onChange={(e) => setLocation(e.target.value)}>
-          <option value="">Choose…</option>
-          {places.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
+        <SearchSelect className={inp} ariaLabel="Location" options={places.map((p) => ({ value: p, label: p }))} value={location} onChange={setLocation} emptyLabel="Choose…" />
         {errors.location && <p className="mt-1 text-sm text-red-600">{errors.location}</p>}
       </div>
 
@@ -183,21 +179,9 @@ export function AddTemplateForm({ places, workers }: Props) {
         {/* Convenience: default times + apply */}
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 px-3 py-2">
           <span className="text-xs text-gray-500">Default:</span>
-          <input
-            type="time"
-            value={defStart}
-            onChange={(e) => setDefStart(e.target.value)}
-            className={smInp + ' w-28'}
-            aria-label="Default start time"
-          />
+          <Time24 value={defStart} onChange={setDefStart} ariaLabel="Default start time" />
           <span className="text-xs text-gray-400">–</span>
-          <input
-            type="time"
-            value={defEnd}
-            onChange={(e) => setDefEnd(e.target.value)}
-            className={smInp + ' w-28'}
-            aria-label="Default end time"
-          />
+          <Time24 value={defEnd} onChange={setDefEnd} ariaLabel="Default end time" />
           <button
             type="button"
             onClick={applyDefaults}
@@ -230,24 +214,10 @@ export function AddTemplateForm({ places, workers }: Props) {
                       <div className="w-14 shrink-0" />
                     )}
                     {/* start */}
-                    <input
-                      type="time"
-                      value={slot.start}
-                      disabled={!row.on}
-                      onChange={(e) => setSlotField(day, idx, 'start', e.target.value)}
-                      className={smInp + ' w-full disabled:opacity-40'}
-                      aria-label={`${day} shift ${idx + 1} start`}
-                    />
+                    <Time24 value={slot.start} disabled={!row.on} onChange={(v) => setSlotField(day, idx, 'start', v)} ariaLabel={`${day} shift ${idx + 1} start`} />
                     <span className="shrink-0 text-xs text-gray-400">–</span>
                     {/* end */}
-                    <input
-                      type="time"
-                      value={slot.end}
-                      disabled={!row.on}
-                      onChange={(e) => setSlotField(day, idx, 'end', e.target.value)}
-                      className={smInp + ' w-full disabled:opacity-40'}
-                      aria-label={`${day} shift ${idx + 1} end`}
-                    />
+                    <Time24 value={slot.end} disabled={!row.on} onChange={(v) => setSlotField(day, idx, 'end', v)} ariaLabel={`${day} shift ${idx + 1} end`} />
                     {/* remove slot — only when enabled and 2+ slots exist */}
                     {row.on && row.slots.length > 1 ? (
                       <button
@@ -381,12 +351,7 @@ export function AddTemplateForm({ places, workers }: Props) {
       {/* Assign a worker now (optional) */}
       <div>
         <label className="block text-sm font-medium text-gray-700">Assign worker (optional)</label>
-        <select className={inp} value={assignPhone} onChange={(e) => setAssignPhone(e.target.value)}>
-          <option value="">— No one yet —</option>
-          {workers.map((w) => (
-            <option key={w.phone} value={w.phone}>{w.name}</option>
-          ))}
-        </select>
+        <SearchSelect className={inp} ariaLabel="Assign worker" options={workers.map((w) => ({ value: w.phone, label: w.name }))} value={assignPhone} onChange={setAssignPhone} emptyLabel="— No one yet —" />
       </div>
 
       {/* Rate */}

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { SearchSelect } from '../search-select';
 import type { Worker, Leave } from '@scourage/worklog-core';
 
 interface LeaveWithName extends Leave {
@@ -86,17 +87,15 @@ export function LeaveClient({ leaves, workers, types }: Props) {
         <form onSubmit={handleAdd} className="space-y-3">
           <div>
             <label className="block text-xs text-gray-500 mb-1">Worker</label>
-            <select
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+            <SearchSelect
               className="w-full border rounded px-2 py-1.5 text-sm"
+              ariaLabel="Worker"
+              options={workers.map((w) => ({ value: w.phone, label: w.name }))}
+              value={phone}
+              onChange={setPhone}
+              emptyLabel="Select worker…"
               required
-            >
-              <option value="">Select worker…</option>
-              {workers.map((w) => (
-                <option key={w.phone} value={w.phone}>{w.name}</option>
-              ))}
-            </select>
+            />
             {fieldErrors.employeePhone && (
               <p className="text-red-600 text-xs mt-0.5">{fieldErrors.employeePhone}</p>
             )}

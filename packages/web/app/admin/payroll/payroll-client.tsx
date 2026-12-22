@@ -1,5 +1,6 @@
 'use client';
 
+import { SearchSelect } from '../search-select';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Worker } from '@scourage/worklog-core';
@@ -171,18 +172,14 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
         <form onSubmit={handleAddAdjustment} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs text-gray-600">Worker</label>
-            <select
-              value={adjPhone}
-              onChange={(e) => setAdjPhone(e.target.value)}
+            <SearchSelect
               className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
-            >
-              <option value="">— select worker —</option>
-              {workers.map((w) => (
-                <option key={w.phone} value={w.phone}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+              ariaLabel="Worker"
+              options={workers.map((w) => ({ value: w.phone, label: w.name }))}
+              value={adjPhone}
+              onChange={setAdjPhone}
+              emptyLabel="— select worker —"
+            />
             {fieldErrors.employeePhone && (
               <p className="mt-1 text-xs text-red-600">{fieldErrors.employeePhone}</p>
             )}

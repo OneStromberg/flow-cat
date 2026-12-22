@@ -27,9 +27,9 @@ export default async function PlacesPage() {
       <table className="mt-6 w-full text-sm">
         <thead>
           <tr className="border-b text-left text-gray-500">
-            <th className="py-2">Name</th>
-            <th>Client</th>
-            <th>Address</th>
+            <th className="py-2 pr-4">Name</th>
+            <th className="pr-4">Client</th>
+            <th className="pr-4">Address</th>
             <th>Navigate</th>
             <th></th>
           </tr>
@@ -39,11 +39,11 @@ export default async function PlacesPage() {
             const hasCoords = p.lat !== '' && p.lng !== '';
             return (
               <tr key={p.name} className="border-b">
-                <td className="py-2 font-medium">
+                <td className="py-2 pr-4 font-medium" dir="auto">
                   <a href={`/admin/places/${encodeURIComponent(p.name)}`} className="hover:underline text-blue-700">{p.name}</a>
                 </td>
-                <td className="text-gray-600">{p.client || '—'}</td>
-                <td className="text-gray-600">{p.address || '—'}</td>
+                <td className="pr-4 text-gray-600" dir="auto">{p.client || '—'}</td>
+                <td className="pr-4 text-gray-600" dir="auto">{p.address || '—'}</td>
                 <td>
                   {hasCoords ? (
                     <span className="flex gap-3">

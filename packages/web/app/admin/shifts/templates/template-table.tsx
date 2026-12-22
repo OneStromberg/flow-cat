@@ -7,7 +7,7 @@ type Row = Pick<ShiftTemplate, 'id' | 'location' | 'label' | 'days' | 'start' | 
 type Column = { label: string; sortKey?: TemplateSortKey; wrap?: boolean; cell: (t: Row) => ReactNode };
 
 const COLUMNS: (Column & { siteOnly?: boolean })[] = [
-  { label: 'Site', sortKey: 'site', siteOnly: true, cell: (t) => <bdi className="font-medium">{t.location}</bdi> },
+  { label: 'Site', sortKey: 'site', siteOnly: true, cell: (t) => <span dir="auto" className="block font-medium">{t.location}</span> },
   { label: 'Shift', sortKey: 'shift', cell: (t) => <bdi className="text-gray-700">{t.label || '—'}</bdi> },
   { label: 'Days', wrap: true, cell: (t) => <span className="text-gray-500">{t.days.join(', ')}</span> },
   { label: 'Time', sortKey: 'time', cell: (t) => <span className="text-gray-500">{t.start}–{t.end}</span> },
