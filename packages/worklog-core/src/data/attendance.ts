@@ -16,15 +16,21 @@ export interface Attendance {
   checkOutPhoto: string;
   checkOutInGeofence: boolean;
   hours: string;
+  /** open, closed, corrected. A record with status `deleted` is kept in storage and never returned. */
   status: string;
+  /** Phone of the manager who entered or last corrected the record; absent when nobody did. */
+  editedBy?: string;
 }
 
 const ATT_COLUMNS = [
   'id', 'instance_id', 'employee_phone', 'date',
   'check_in_at', 'check_in_lat', 'check_in_lng', 'check_in_photo', 'check_in_in_geofence',
   'check_out_at', 'check_out_lat', 'check_out_lng', 'check_out_photo', 'check_out_in_geofence',
-  'hours', 'status',
+  'hours', 'status', 'edited_by', 'edited_at', 'deleted_by', 'deleted_at',
 ];
+
+/** Deleted records stay in the table (who and when), but nothing may count them any more. */
+const isDeleted = (o: Record<string, string>): boolean => (o.status ?? '').trim() === 'deleted';
 
 // ── Header helper ─────────────────────────────────────────────────────────────
 
@@ -83,6 +89,7 @@ function toAttendance(o: Record<string, string>): Attendance {
     checkOutInGeofence: (o.check_out_in_geofence ?? '').trim() === 'yes',
     hours: (o.hours ?? '').trim(),
     status: (o.status ?? '').trim(),
+    ...((o.edited_by ?? '').trim() ? { editedBy: o.edited_by.trim() } : {}),
   };
 }
 
@@ -99,7 +106,7 @@ export async function listAttendance(
     : null;
   const objs = rowsToObjects(q ? await queryRows(gateway, 'Attendance', q) : await gateway.readTab('Attendance'));
   return objs
-    .filter((o) => (o.id ?? '').trim() !== '')
+    .filter((o) => (o.id ?? '').trim() !== '' && !isDeleted(o))
     .filter((o) => !filter.instanceId || (o.instance_id ?? '').trim() === filter.instanceId)
     .filter((o) => !filter.employeePhone || (o.employee_phone ?? '').trim() === filter.employeePhone)
     .filter((o) => {
@@ -135,7 +142,7 @@ export async function checkIn(
   const date = (instance.date ?? '').trim();
 
   // Reject if already checked in (open row exists for this instance+phone)
-  const attRows = rowsToObjects(await gateway.readTab('Attendance'));
+  const attRows = rowsToObjects(await gateway.readTab('Attendance')).filter((o) => !isDeleted(o));
   const existing = attRows.find(
     (o) =>
       (o.instance_id ?? '').trim() === params.instanceId &&
@@ -273,11 +280,13 @@ export async function adminCorrect(
   gateway: SheetsGateway,
   attendanceId: string,
   fields: { checkInAt?: string; checkOutAt?: string; hours?: string },
+  /** Phone of who corrects it, kept on the record. */
+  by?: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const rows = await gateway.readTab('Attendance');
   if (!rows.length) return { ok: false, error: 'attendance record not found' };
 
-  const header = rows[0].map((h) => h.trim());
+  const header = by ? await ensureAttHeader(gateway) : rows[0].map((h) => h.trim());
   const idxId = header.indexOf('id');
   const idxCheckInAt = header.indexOf('check_in_at');
   const idxCheckOutAt = header.indexOf('check_out_at');
@@ -285,7 +294,7 @@ export async function adminCorrect(
   const idxStatus = header.indexOf('status');
 
   const i = rows.findIndex(
-    (r, idx) => idx > 0 && (r[idxId] ?? '').trim() === attendanceId,
+    (r, idx) => idx > 0 && (r[idxId] ?? '').trim() === attendanceId && (r[idxStatus] ?? '').trim() !== 'deleted',
   );
 
   if (i < 0) return { ok: false, error: 'attendance record not found' };
@@ -305,18 +314,39 @@ export async function adminCorrect(
   }
 
   newRow[idxStatus] = 'corrected';
+  if (by) {
+    while (newRow.length < header.length) newRow.push('');
+    newRow[header.indexOf('edited_by')] = by;
+    newRow[header.indexOf('edited_at')] = new Date().toISOString();
+  }
 
   await gateway.updateRow('Attendance', i + 1, newRow);
+  return { ok: true };
+}
+
+/** Takes a record out of every list, report and payroll. The row stays with who deleted it and when. */
+export async function deleteAttendance(gateway: SheetsGateway, attendanceId: string, by: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const header = await ensureAttHeader(gateway);
+  const rows = await gateway.readTab('Attendance');
+  const col = (c: string) => header.indexOf(c);
+  const i = rows.findIndex((r, idx) => idx > 0 && (r[col('id')] ?? '').trim() === attendanceId && (r[col('status')] ?? '').trim() !== 'deleted');
+  if (!attendanceId || i < 0) return { ok: false, error: 'attendance record not found' };
+  const row = [...rows[i]];
+  while (row.length < header.length) row.push('');
+  row[col('status')] = 'deleted';
+  row[col('deleted_by')] = by;
+  row[col('deleted_at')] = new Date().toISOString();
+  await gateway.updateRow('Attendance', i + 1, row);
   return { ok: true };
 }
 
 /** A manager-entered visit for a worker who never checked in: both times, status 'corrected'. Refused if the worker already has a record for this shift. */
 export async function createCorrected(
   gateway: SheetsGateway,
-  params: { instanceId: string; employeePhone: string; date: string; checkInAt: string; checkOutAt: string },
+  params: { instanceId: string; employeePhone: string; date: string; checkInAt: string; checkOutAt: string; by?: string },
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const existing = rowsToObjects(await gateway.readTab('Attendance')).find(
-    (o) => (o.instance_id ?? '').trim() === params.instanceId && (o.employee_phone ?? '').trim() === params.employeePhone,
+    (o) => !isDeleted(o) && (o.instance_id ?? '').trim() === params.instanceId && (o.employee_phone ?? '').trim() === params.employeePhone,
   );
   if (existing) return { ok: false, error: `already has a record for this shift: ${(existing.id ?? '').trim()}` };
   const header = await ensureAttHeader(gateway);
@@ -325,6 +355,7 @@ export async function createCorrected(
     id, instance_id: params.instanceId, employee_phone: params.employeePhone, date: params.date,
     check_in_at: params.checkInAt, check_out_at: params.checkOutAt,
     hours: String(hoursBetween(params.checkInAt, params.checkOutAt)), status: 'corrected',
+    ...(params.by ? { edited_by: params.by, edited_at: new Date().toISOString() } : {}),
   }, header));
   return { ok: true, id };
 }
@@ -344,7 +375,7 @@ export async function closeOpenMany(
   for (const f of fixes) {
     const i = at.get(f.id);
     const row = i === undefined ? undefined : [...rows[i]];
-    if (!row || !row[iIn] || row[iOut] || !f.checkOutAt) { skipped.push(f.id); continue; }
+    if (!row || !row[iIn] || row[iOut] || !f.checkOutAt || row[iStatus] === 'deleted') { skipped.push(f.id); continue; }
     row[iOut] = f.checkOutAt;
     row[iHours] = String(hoursBetween(row[iIn], f.checkOutAt));
     row[iStatus] = 'corrected';

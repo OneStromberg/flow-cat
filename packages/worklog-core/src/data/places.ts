@@ -294,6 +294,23 @@ export async function setPlaceBriefing(
   return { ok: true };
 }
 
+/** Saves only who guards contact at a place. */
+export async function setPlaceContact(
+  gateway: SheetsGateway, name: string, contact: { name: string; phone: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const rows = await gateway.readTab('Places');
+  if (rows.length === 0) return { ok: false, error: 'Not found' };
+  const nameIdx = rows[0].map((h) => h.trim()).indexOf('place_name');
+  const i = rows.findIndex((r, idx) => idx > 0 && (r[nameIdx] ?? '').trim() === name);
+  if (i < 0) return { ok: false, error: 'Not found' };
+  const header = await ensurePlacesHeader(gateway, rows);
+  const record: Record<string, string> = Object.fromEntries(header.map((h, k) => [h, rows[i][k] ?? '']));
+  record.contact_name = contact.name.trim();
+  record.contact_phone = contact.phone.trim();
+  await gateway.updateRow('Places', i + 1, objectToRow(record, header));
+  return { ok: true };
+}
+
 export async function deletePlace(
   gateway: SheetsGateway,
   name: string,

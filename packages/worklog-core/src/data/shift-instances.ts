@@ -177,6 +177,20 @@ export async function applyTemplateEdit(
   let updated = 0;
   let cancelled = 0;
 
+  // A shift left behind by a changed start time is dropped when nobody is on it and nothing was recorded for it.
+  // Otherwise it stays exactly as it is, and a manager decides.
+  const inUse = new Set<string>([
+    ...(await listAssignments(gateway)).map((a) => a.instanceId),
+    ...rowsToObjects(await gateway.readTab('Attendance')).filter((o) => (o.status ?? '').trim() !== 'deleted').map((o) => (o.instance_id ?? '').trim()),
+  ]);
+  const dropLeftover = async (row: string[], i: number) => {
+    if (inUse.has((row[header.indexOf('id')] ?? '').trim())) return;
+    const next = [...row];
+    next[header.indexOf('status')] = 'cancelled';
+    cancelled++;
+    await gateway.updateRow('ShiftInstances', i + 1, next);
+  };
+
   // Pre-build a map of templateId|date → Set<start> for all currently-scheduled instances.
   // Used in the single-slot branch to detect whether propagating a new start would collide
   // with a sibling instance that already owns that start (stale-leftover scenario).
@@ -216,8 +230,7 @@ export async function applyTemplateEdit(
     } else if (daySlots.length === 1) {
       // Single slot for this weekday: propagate all fields (start may change).
       // Guard: if propagating dt.start would collide with a sibling scheduled instance
-      // that already owns that start, leave this (stale) instance completely untouched.
-      // This is consistent with the multi-slot contract ("changed-start leaves a stale instance").
+      // that already owns that start, this instance is a leftover (see dropLeftover).
       const dt = daySlots[0];
       const instanceStart = (row[header.indexOf('start')] ?? '').trim();
       const wouldCollide =
@@ -232,7 +245,7 @@ export async function applyTemplateEdit(
         updated++;
         await gateway.updateRow('ShiftInstances', i + 1, newRow); // updateRow is 1-based
       }
-      // else: stale leftover — leave completely untouched (no update, no cancel)
+      else await dropLeftover(row, i);
     } else {
       // Multiple slots for this weekday: match by the instance's stored start time.
       // This avoids mis-assigning one slot's edits to the wrong instance.
@@ -247,11 +260,34 @@ export async function applyTemplateEdit(
         updated++;
         await gateway.updateRow('ShiftInstances', i + 1, newRow); // updateRow is 1-based
       }
-      // No matching slot (slot removed or start changed): leave instance completely untouched
+      else await dropLeftover(row, i); // slot removed or its start changed
     }
   }
 
   return { updated, cancelled };
+}
+
+/**
+ * One shift on one day, without a weekly template (template_id stays empty). Its settings come from the place.
+ * Anything that looks for shifts "without a template" must leave these alone.
+ */
+export async function addOneOffShift(
+  gateway: SheetsGateway,
+  input: { location: string; date: string; start: string; end: string; headcount?: number },
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  if (!input.location.trim()) return { ok: false, error: 'Choose a site' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(Date.parse(`${input.date}T00:00:00Z`))) return { ok: false, error: 'Choose a day' };
+  if (!TIME_RE.test(input.start) || !TIME_RE.test(input.end)) return { ok: false, error: 'Use 24-hour times, like 08:05' };
+  if (input.start === input.end) return { ok: false, error: 'Start and end can’t be the same' };
+  const headcount = input.headcount ?? 1;
+  if (!Number.isInteger(headcount) || headcount < 1) return { ok: false, error: 'headcount must be a positive integer' };
+  const header = await ensureInstanceHeader(gateway);
+  const id = 'one_' + crypto.randomUUID().slice(0, 8);
+  await gateway.appendRow('ShiftInstances', objectToRow({
+    id, template_id: '', location: input.location.trim(), date: input.date, start: input.start, end: input.end,
+    headcount: String(headcount), status: 'scheduled', generated_at: new Date().toISOString(), premium: '',
+  }, header));
+  return { ok: true, id };
 }
 
 export async function cancelInstance(gateway: SheetsGateway, id: string): Promise<void> {
@@ -496,6 +532,7 @@ export async function seedTemplateInstances(
 export async function cancelFutureInstancesForTemplate(
   gateway: SheetsGateway, templateId: string, today: string,
 ): Promise<{ cancelled: number }> {
+  if (!templateId) return { cancelled: 0 }; // one-day shifts have no template: they are never "its" shifts
   const rows = await gateway.readTab('ShiftInstances');
   if (!rows.length) return { cancelled: 0 };
   const header = rows[0].map((h) => h.trim());

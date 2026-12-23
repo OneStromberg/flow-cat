@@ -22,38 +22,50 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+type Window = Pick<ShiftInstance, 'id' | 'location' | 'date' | 'start' | 'end'>;
+
+/** Active, registered guards who are not on this shift, not on another one at that time, and not on approved leave. */
+async function freeFor(gw: SheetsGateway, shift: Window): Promise<Worker[]> {
+  const [workers, assignments, near, leaves] = await Promise.all([
+    listWorkers(gw), listAssignments(gw), listInstances(gw, { from: addDays(shift.date, -1), to: addDays(shift.date, 1) }), listLeave(gw, { status: 'approved' }),
+  ]);
+  const byId = new Map(near.filter((i) => i.status !== 'cancelled').map((i) => [i.id, i]));
+  const busy = new Set(assignments.filter((a) => {
+    const other = byId.get(a.instanceId);
+    return a.instanceId === shift.id || (other && instancesOverlap(other, shift));
+  }).map((a) => normalizePhone(a.employeePhone)));
+  return workers.filter((w) => w.active && !w.onboarding && w.role !== 'admin' && !busy.has(normalizePhone(w.phone)) && !isOnLeave(leaves, w.phone, shift.date));
+}
+
 async function load(gw: SheetsGateway, instanceId: string, tz: string, now: number): Promise<{ ok: true; instance: ShiftInstance; workers: Worker[] } | Fail> {
   const instance = (await listInstances(gw, { from: '0000-01-01', to: '9999-12-31' })).find((i) => i.id === instanceId);
   if (!instance || instance.status === 'cancelled' || now >= shiftEndMs(instance.date, instance.start, instance.end, tz)) return { ok: false, error: 'shift gone' };
-  const [workers, assignments, near, leaves] = await Promise.all([
-    listWorkers(gw), listAssignments(gw), listInstances(gw, { from: addDays(instance.date, -1), to: addDays(instance.date, 1) }), listLeave(gw, { status: 'approved' }),
-  ]);
-  const byId = new Map(near.filter((i) => i.status !== 'cancelled').map((i) => [i.id, i]));
-  // On this shift already, or on another one at the same time.
-  const busy = new Set(assignments.filter((a) => {
-    const other = byId.get(a.instanceId);
-    return a.instanceId === instance.id || (other && instancesOverlap(other, instance));
-  }).map((a) => normalizePhone(a.employeePhone)));
-  return {
-    ok: true, instance,
-    workers: workers.filter((w) => w.active && !w.onboarding && w.role !== 'admin' && !busy.has(normalizePhone(w.phone)) && !isOnLeave(leaves, w.phone, instance.date)),
-  };
+  return { ok: true, instance, workers: await freeFor(gw, instance) };
 }
 
-/** Who could take this shift: those who know the site first, then those a message can reach, then the least worked this month. */
-export async function eligibleForCover(gw: SheetsGateway, instanceId: string, tz: string, now = Date.now()): Promise<{ ok: true; people: Candidate[] } | Fail> {
-  const r = await load(gw, instanceId, tz, now);
-  if (!r.ok) return r;
+/** Those who know the site first, then those a message can reach, then the least worked this month. */
+async function ranked(gw: SheetsGateway, shift: Window, workers: Worker[]): Promise<Candidate[]> {
   const worked = new Map<string, number>();
-  for (const a of await listAttendance(gw, { from: `${r.instance.date.slice(0, 7)}-01`, to: r.instance.date })) {
+  for (const a of await listAttendance(gw, { from: `${shift.date.slice(0, 7)}-01`, to: shift.date })) {
     const k = normalizePhone(a.employeePhone);
     worked.set(k, (worked.get(k) ?? 0) + (Number(a.hours) || 0));
   }
-  const people = r.workers.map((w): Candidate => ({
-    phone: w.phone, name: w.name || w.phone, knows: w.places.includes(r.instance.location), canMessage: !!chatOf(w),
+  return workers.map((w): Candidate => ({
+    phone: w.phone, name: w.name || w.phone, knows: w.places.includes(shift.location), canMessage: !!chatOf(w),
     hours: Math.round(worked.get(normalizePhone(w.phone)) ?? 0),
-  }));
-  return { ok: true, people: people.sort((a, b) => Number(b.knows) - Number(a.knows) || Number(b.canMessage) - Number(a.canMessage) || a.hours - b.hours || a.name.localeCompare(b.name)) };
+  })).sort((a, b) => Number(b.knows) - Number(a.knows) || Number(b.canMessage) - Number(a.canMessage) || a.hours - b.hours || a.name.localeCompare(b.name));
+}
+
+/** Who could take this shift. */
+export async function eligibleForCover(gw: SheetsGateway, instanceId: string, tz: string, now = Date.now()): Promise<{ ok: true; people: Candidate[] } | Fail> {
+  const r = await load(gw, instanceId, tz, now);
+  return r.ok ? { ok: true, people: await ranked(gw, r.instance, r.workers) } : r;
+}
+
+/** Who could take a shift that is only being planned. */
+export async function eligibleForNew(gw: SheetsGateway, shift: Omit<Window, 'id'>): Promise<Candidate[]> {
+  const window = { ...shift, id: '' };
+  return ranked(gw, window, await freeFor(gw, window));
 }
 
 /** Offers the shift to the chosen guards in Telegram. The first to tap the button gets it (telegram webhook → claimCover). */

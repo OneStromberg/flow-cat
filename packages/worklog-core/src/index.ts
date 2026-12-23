@@ -3,7 +3,7 @@ export { findWorker, findWorkerByToken, authenticateWorker, listWorkers, listBro
 export { createInvite, findWorkerByInviteCode, setInvitePassword, setOnboardingStep, updateWorkerCells } from './data/onboarding.ts';
 export { TRANSPORTATION, HEBREW_LEVEL, PAY_TYPE, SCHEDULE, GENDER, CITIES } from './data/worker-fields.ts';
 export { generateToken } from './data/tokens.ts';
-export { loadActivePlaces, listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace, renamePlace, copyPlaceRest, setPlaceBriefing, parseLegacyContact, formatContact } from './data/places.ts';
+export { loadActivePlaces, listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace, renamePlace, copyPlaceRest, setPlaceBriefing, setPlaceContact, parseLegacyContact, formatContact } from './data/places.ts';
 export type { Place, AddPlaceInput } from './data/places.ts';
 export {
   resolveRounding, effectiveWorkedTimes, splitPremiumHours, NO_ROUNDING,
@@ -42,8 +42,8 @@ export { createSession, readSession } from './session/session.ts';
 export { addWorker, type AddWorkerInput, updateWorker, type UpdateWorkerInput, setWorkerPhone, setWorkerLang, ageFromBirthdate, updateWorkerProfile, type WorkerProfileInput, setHoursApprovedUntil } from './data/add-worker.ts';
 export { listTemplates, sortTemplatesForDisplay, parseTemplateSort, type TemplateSort, type TemplateSortKey, addTemplate, updateTemplate, deleteTemplate, copyTemplate, parseTemplate, formatTemplateOffer, WEEKDAYS, type ShiftTemplate, type AddTemplateInput, type DayTime } from './data/shift-templates.ts';
 export { listRecurring, addRecurring, removeRecurring, listAssignments, assignManual, removeAssignment, repairDuplicateAssignments, type RecurringAssignment, type ShiftAssignment } from './data/shift-assignments.ts';
-export { generateInstances, seedTemplateInstances, listInstances, sortInstancesByTime, cancelInstance, updateInstance, applyTemplateEdit, applyTemplatePremium, cancelFutureInstancesForTemplate, unassignFromTemplate, type ShiftInstance } from './data/shift-instances.ts';
-export { distanceMeters, withinGeofence, hoursBetween, checkIn, checkOut, adminCorrect, closeOpenMany, createCorrected, listAttendance, type Attendance } from './data/attendance.ts';
+export { generateInstances, seedTemplateInstances, listInstances, sortInstancesByTime, addOneOffShift, cancelInstance, updateInstance, applyTemplateEdit, applyTemplatePremium, cancelFutureInstancesForTemplate, unassignFromTemplate, type ShiftInstance } from './data/shift-instances.ts';
+export { distanceMeters, withinGeofence, hoursBetween, checkIn, checkOut, adminCorrect, deleteAttendance, closeOpenMany, createCorrected, listAttendance, type Attendance } from './data/attendance.ts';
 export { instancesOverlap, findConflicts, findDuplicateAssignments, type ShiftWindow, type Conflict } from './data/conflicts.ts';
 export { PAY_STRUCTURE, resolveHourlyRate, resolveAssignmentRate, computePay, listAdjustments, addAdjustment, type WorkedItem, type Adjustment, type PayBreakdown } from './data/payroll.ts';
 export { findMissedCheckins, listSentAlerts, recordAlerts, lastAlertAtByKey, shouldRealert, type MissedEvent } from './data/missed-checkins.ts';
@@ -58,3 +58,7 @@ export { smsSegments, renderSms, checkSmsTemplate, getSmsTemplates, setSmsTempla
 export { setWaListen, listWaListen, setWaMatched, addListenedPerson, setWaNote, getWaStatus, saveWaStatus, waAlertDue, setWaGroup, listWaGroups, removeWaGroup, type WaListened, type WaStatus, type WaGroup, type WaGroupRef } from './data/whatsapp.ts';
 export { getWaSend, setWaSend, queueWa, claimWa, settleWa, waChecksDue, WA_DAILY_CAP, WaSettleError, type WaSettled } from './data/wa-outbox.ts';
 export { shiftAttendance, recordPerSchedule, type ShiftRow, type ShiftSource, type ManualEntry } from './data/shift-attendance.ts';
+export { findIdleShifts, cancelIdleShifts, type IdleShift, type IdleReason } from './data/idle-shifts.ts';
+export { listHolidays, addHoliday, removeHoliday, type Holiday } from './data/holidays.ts';
+export { addHelpRequest, listHelpRequests, type HelpRequest } from './data/help-requests.ts';
+export { hasHistory, archiveWorker, restoreWorker, type ArchiveResult } from './data/archive-worker.ts';

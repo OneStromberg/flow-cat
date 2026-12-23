@@ -41,7 +41,7 @@ export async function findMissedCheckins(
   const ids = instanceObjs.map((o) => (o.id ?? '').trim()).filter(Boolean);
   const [assignObjs, attObjs, places] = await Promise.all([
     queryRows(gateway, 'ShiftAssignments', { col: 'instance_id', in: ids }).then(rowsToObjects),
-    queryRows(gateway, 'Attendance', { col: 'instance_id', in: ids }).then(rowsToObjects),
+    queryRows(gateway, 'Attendance', { col: 'instance_id', in: ids }).then(rowsToObjects).then((rows) => rows.filter((o) => (o.status ?? '').trim() !== 'deleted')),
     listPlaces(gateway),
   ]);
 

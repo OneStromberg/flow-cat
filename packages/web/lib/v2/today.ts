@@ -6,8 +6,8 @@ import {
 } from '@scourage/worklog-core';
 import { formatHmInTz } from '../format-time';
 
-/** later/coming/late/on: this person covers a place. left/cant: they do not. overdue: never checked out. open: nobody. */
-export type SlotState = 'on' | 'late' | 'later' | 'coming' | 'open' | 'left' | 'cant' | 'overdue' | 'done' | 'missed';
+/** later/coming/late/on: this person covers a place. left/cant: they do not. overdue: never checked out. open: nobody. missed: over, no record. absent: over, they did not work it. */
+export type SlotState = 'on' | 'late' | 'later' | 'coming' | 'open' | 'left' | 'cant' | 'overdue' | 'done' | 'missed' | 'absent';
 export interface Person { phone: string; name: string }
 export interface Slot {
   key: string; instanceId: string; date: string; start: string; end: string; location: string; role: string;
@@ -16,6 +16,8 @@ export interface Slot {
   time: string;
   /** Minutes late. */
   mins: number;
+  /** For an open place: who left it empty, when somebody did. */
+  because?: Slot;
 }
 export type QueueItem =
   | { kind: 'late'; slot: Slot; urgent: boolean; asked: boolean; said: { time: string; text: string } | null }
@@ -49,39 +51,57 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+type SlotInput = Pick<TodayInput, 'now' | 'tz' | 'assignments' | 'attendance' | 'workers' | 'places' | 'templates' | 'covers'>;
+
+const same = (a: string, b: string) => normalizePhone(a) === normalizePhone(b);
+
+/** For one shift: everyone on it with their state, and an open place for each guard still missing. */
+export function slotMaker({ now, tz, assignments, attendance, workers, places, templates, covers }: SlotInput): (i: ShiftInstance) => Slot[] {
+  const names = new Map(workers.map((w) => [normalizePhone(w.phone), w.name]));
+  const placeByName = new Map(places.map((p) => [p.name, p]));
+  const roleOf = new Map(templates.map((x) => [x.id, x.label]));
+  const byShift = new Map<string, ShiftAssignment[]>();
+  for (const a of assignments) byShift.set(a.instanceId, [...(byShift.get(a.instanceId) ?? []), a]);
+
+  return (i) => {
+    const start = Date.parse(localWallClockToUTC(i.date, i.start, tz)), end = shiftEndMs(i.date, i.start, i.end, tz);
+    const slot = (key: string, person: Person | null, state: SlotState, more: Partial<Slot> = {}): Slot => ({
+      key: `${i.id}|${key}`, instanceId: i.id, date: i.date, start: i.start, end: i.end, location: i.location,
+      role: roleOf.get(i.templateId) ?? '', person, state, time: '', mins: 0, ...more,
+    });
+    const slots = (byShift.get(i.id) ?? []).map((a): Slot => {
+      const who = { phone: a.employeePhone, name: names.get(normalizePhone(a.employeePhone)) || a.employeePhone };
+      const at = (state: SlotState, more?: Partial<Slot>) => slot(a.employeePhone, who, state, more);
+      const mine = attendance.filter((x) => x.instanceId === i.id && same(x.employeePhone, a.employeePhone));
+      const record = mine.find((x) => x.status === 'open') ?? mine.sort((x, y) => y.checkInAt.localeCompare(x.checkInAt))[0];
+      if (record?.status === 'open') return at(now > end + EDGE_MINS * MIN ? 'overdue' : 'on', { time: formatHmInTz(record.checkInAt, tz) });
+      if (record) {
+        const early = now < end && Date.parse(record.checkOutAt) < end - EDGE_MINS * MIN;
+        return at(early ? 'left' : 'done', { time: record.checkOutAt ? formatHmInTz(record.checkOutAt, tz) : '' });
+      }
+      if (a.confirmed === 'no') return at(now > end ? 'absent' : 'cant');
+      if (now > end) return at('missed');
+      if (now <= start + placeGraceMins(placeByName.get(i.location)) * MIN) return at('later');
+      const cover = covers.find((c) => c.instanceId === i.id && c.status === 'filled' && same(c.filledBy, a.employeePhone));
+      if (cover && now - Date.parse(cover.filledAt) < COVER_TRAVEL_MINS * MIN) return at('coming');
+      return at('late', { mins: Math.floor((now - start) / MIN) });
+    });
+    if (now >= end) return slots;
+    const gone = slots.filter((s) => s.state === 'left' || s.state === 'cant');
+    const missing = Math.max(0, (Number(i.headcount) || 1) - (slots.length - gone.length));
+    for (let n = 0; n < missing; n++) slots.push(slot(`open${n}`, null, 'open', gone[n] ? { because: gone[n] } : {}));
+    return slots;
+  };
+}
+
 /** Who is where right now, and what a manager has to decide. Pure, so every case can be tested. */
 export function buildToday(input: TodayInput): TodayData {
-  const { now, tz, instances, assignments, attendance, workers, places, templates, leaves, calls, covers } = input;
+  const { now, tz, instances, assignments, workers, leaves, calls, covers } = input;
   const today = todayISO(tz, new Date(now));
   const tomorrow = addDays(today, 1);
   const names = new Map(workers.map((w) => [normalizePhone(w.phone), w.name]));
   const person = (phone: string): Person => ({ phone, name: names.get(normalizePhone(phone)) || phone });
-  const placeByName = new Map(places.map((p) => [p.name, p]));
-  const roleOf = new Map(templates.map((x) => [x.id, x.label]));
-  const same = (a: string, b: string) => normalizePhone(a) === normalizePhone(b);
-  const startOf = (i: ShiftInstance) => Date.parse(localWallClockToUTC(i.date, i.start, tz));
-  const endOf = (i: ShiftInstance) => shiftEndMs(i.date, i.start, i.end, tz);
-
-  function slotOf(i: ShiftInstance, a: ShiftAssignment): Slot {
-    const start = startOf(i), end = endOf(i);
-    const mine = attendance.filter((x) => x.instanceId === i.id && same(x.employeePhone, a.employeePhone));
-    const record = mine.find((x) => x.status === 'open') ?? mine.sort((x, y) => y.checkInAt.localeCompare(x.checkInAt))[0];
-    const base = {
-      key: `${i.id}|${a.employeePhone}`, instanceId: i.id, date: i.date, start: i.start, end: i.end, location: i.location,
-      role: roleOf.get(i.templateId) ?? '', person: person(a.employeePhone), time: '', mins: 0,
-    };
-    if (record?.status === 'open') return { ...base, state: now > end + EDGE_MINS * MIN ? 'overdue' : 'on', time: formatHmInTz(record.checkInAt, tz) };
-    if (record) {
-      const early = now < end && Date.parse(record.checkOutAt) < end - EDGE_MINS * MIN;
-      return { ...base, state: early ? 'left' : 'done', time: record.checkOutAt ? formatHmInTz(record.checkOutAt, tz) : '' };
-    }
-    if (now > end) return { ...base, state: 'missed' };
-    if (a.confirmed === 'no') return { ...base, state: 'cant' };
-    if (now <= start + placeGraceMins(placeByName.get(i.location)) * MIN) return { ...base, state: 'later' };
-    const cover = covers.find((c) => c.instanceId === i.id && c.status === 'filled' && same(c.filledBy, a.employeePhone));
-    if (cover && now - Date.parse(cover.filledAt) < COVER_TRAVEL_MINS * MIN) return { ...base, state: 'coming' };
-    return { ...base, state: 'late', mins: Math.floor((now - start) / MIN) };
-  }
+  const slotsOf = slotMaker(input);
 
   const counts = { on: 0, late: 0, open: 0, later: 0 };
   const queue: Array<QueueItem & { rank: number }> = [];
@@ -92,22 +112,13 @@ export function buildToday(input: TodayInput): TodayData {
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
 
   for (const i of open) {
-    const slots = assignments.filter((a) => a.instanceId === i.id).map((a) => slotOf(i, a));
+    const slots = slotsOf(i);
+    const end = shiftEndMs(i.date, i.start, i.end, tz);
     // Yesterday matters only while its shift still runs or somebody forgot to check out.
-    if (i.date < today && now > endOf(i) && !slots.some((s) => s.state === 'overdue')) continue;
-    const started = now >= startOf(i);
-
-    if (now < endOf(i)) {
-      const gone = slots.filter((s) => s.state === 'left' || s.state === 'cant');
-      const missing = Math.max(0, (Number(i.headcount) || 1) - (slots.length - gone.length));
-      for (let n = 0; n < missing; n++) {
-        const slot: Slot = {
-          key: `${i.id}|open${n}`, instanceId: i.id, date: i.date, start: i.start, end: i.end, location: i.location,
-          role: roleOf.get(i.templateId) ?? '', person: null, state: 'open', time: '', mins: 0,
-        };
-        slots.push(slot);
-        queue.push({ kind: 'open', slot, urgent: started, asked: asked(i.id), because: gone[n] ?? null, rank: started ? 0 : 3 });
-      }
+    if (i.date < today && now > end && !slots.some((s) => s.state === 'overdue')) continue;
+    const started = now >= Date.parse(localWallClockToUTC(i.date, i.start, tz));
+    for (const slot of slots) {
+      if (slot.state === 'open') queue.push({ kind: 'open', slot, urgent: started, asked: asked(i.id), because: slot.because ?? null, rank: started ? 0 : 3 });
     }
     for (const slot of slots) {
       if (slot.state === 'late') {
@@ -129,7 +140,7 @@ export function buildToday(input: TodayInput): TodayData {
       else if (s.state === 'open') counts.open++;
       else if (s.state === 'later' || s.state === 'coming') counts.later++;
     }
-    const shown = slots.filter((s) => !['done', 'missed', 'left', 'cant'].includes(s.state));
+    const shown = slots.filter((s) => !['done', 'missed', 'absent', 'left', 'cant'].includes(s.state));
     if (shown.length) sites.set(i.location, [...(sites.get(i.location) ?? []), ...shown]);
   }
 
