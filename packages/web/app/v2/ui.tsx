@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { clearClientCache } from '../../lib/clear-client-cache';
 
 const PATHS = {
   clock: 'M12 7v5l3.5 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
@@ -61,6 +62,21 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
       <h2 tabIndex={-1} autoFocus>{title}</h2>
       {children}
     </dialog>
+  );
+}
+
+/** Logs out like the current app does, and comes back to /v2 after the next login. */
+export function LogOut({ label }: { label: string }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button type="button" className="btn out" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try {
+        await fetch('/api/logout', { method: 'POST' });
+        await clearClientCache();
+        window.location.href = '/login?next=/v2';
+      } catch { setBusy(false); } // no connection: still logged in
+    }}>{label}</button>
   );
 }
 

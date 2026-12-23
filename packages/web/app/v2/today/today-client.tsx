@@ -1,20 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import Link from 'next/link';
 import useSWR from 'swr';
 import type { QueueItem, Slot, TodayData } from '../../../lib/v2/today';
 import { swrFetcher, UnauthorizedError } from '../../../lib/swr-fetcher';
-import { Cat, Icon, Sheet, telHref, type IconName } from '../ui';
+import { ManagerShell, type Me } from '../manager-shell';
+import { Cat, Icon, telHref, type IconName } from '../ui';
 import { CoverSheet, type CoverFor } from './cover-sheet';
 
-export type Data = TodayData & { testMode: boolean };
-/** Managers' screens are in English for now, like the current admin pages. */
-const TABS: Array<[string, IconName, string]> = [['/v2/today', 'today', 'Today'], ['/admin/shifts', 'cal', 'Schedule'], ['/admin', 'team', 'Team'], ['/admin/attendance', 'wallet', 'Hours']];
 const WAIT_MINS = 15;
 const WAIT_KEY = 'v2-wait';
 
-const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('');
 const day = (iso: string, o: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) => new Intl.DateTimeFormat('en-GB', { ...o, timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
 const days = (from: string, to: string) => (from === to ? day(from) : from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))}–${day(to)}` : `${day(from)} – ${day(to)}`);
 const lateText = (mins: number) => (mins < 60 ? `${mins} min late` : `${Math.floor(mins / 60)} h ${mins % 60} min late`);
@@ -46,14 +42,13 @@ function useWait(): [Record<string, number>, (key: string, until: number | null)
   return [wait, set];
 }
 
-export function TodayClient({ name, role, first }: { name: string; role: string; first: Data }) {
-  const { data = first, error, mutate } = useSWR<Data>('/api/v2/today', swrFetcher, {
+export function TodayClient({ me, first }: { me: Me; first: TodayData }) {
+  const { data = first, error, mutate } = useSWR<TodayData>('/api/v2/today', swrFetcher, {
     fallbackData: first,
     refreshInterval: 60_000,
-    onError: (e) => { if (e instanceof UnauthorizedError) window.location.href = '/login'; },
+    onError: (e) => { if (e instanceof UnauthorizedError) window.location.href = '/login?next=/v2'; },
   });
   const [cover, setCover] = useState<CoverFor | null>(null);
-  const [account, setAccount] = useState(false);
   const [toast, setToast] = useState('');
   const [saving, setSaving] = useState('');
   const [wait, setWait] = useWait();
@@ -100,7 +95,7 @@ export function TodayClient({ name, role, first }: { name: string; role: string;
       return (
         <Card key={s.key} title={<><bdi>{s.person!.name}</bdi> hasn’t checked out</>} pill={<Pill look="next" icon="alert">Ended {s.end}</Pill>} text={<>{place}. Checked in at {s.time}.</>}>
           {call(s.person!.phone, 'pri')}
-          <Link className="btn out" href="/admin/attendance">Fix the hours</Link>
+          <a className="btn out" href="/admin/attendance" target="_blank" rel="noreferrer">Fix the hours</a>
         </Card>
       );
     }
@@ -131,12 +126,7 @@ export function TodayClient({ name, role, first }: { name: string; role: string;
   };
 
   return (
-    <div className="mgr" lang="en">
-      <main className="main">
-        <div className="head">
-          <div><h1>Today</h1><p>{day(data.today, { weekday: 'long', day: 'numeric', month: 'short' })}, {data.clock}</p></div>
-          <button type="button" className="av" onClick={() => setAccount(true)} aria-label={`${name}: account`}>{initials(name)}</button>
-        </div>
+    <ManagerShell me={me} tab="today" sub={<>{day(data.today, { weekday: 'long', day: 'numeric', month: 'short' })}, {data.clock}</>}>
         {error && <div className="line now" role="alert" style={{ marginBottom: 12 }}><Icon name="alert" /><span>Not updated since {data.clock}. Check the connection.</span><button type="button" className="lk" onClick={() => void mutate()}>Try again</button></div>}
         <div className="cols">
           <div className="col">
@@ -167,27 +157,9 @@ export function TodayClient({ name, role, first }: { name: string; role: string;
             )}
           </div>
         </div>
-      </main>
-
-      <div className="rail">
-        <div className="rail-top"><Cat fill="var(--brand)" eye="#fff" />FlowCat</div>
-        <nav className="tabs" aria-label="Main">{TABS.map(([href, icon, label]) => <Link key={href} href={href} aria-current={href === '/v2/today' ? 'page' : undefined}><span><Icon name={icon} /></span>{label}</Link>)}</nav>
-        <button type="button" className="rail-me" onClick={() => setAccount(true)}><span className="av">{initials(name)}</span><span><b><bdi>{name}</bdi></b><small>{role}</small></span></button>
-      </div>
-
-      {account && (
-        <Sheet title={<bdi>{name}</bdi>} onClose={() => setAccount(false)}>
-          {data.testMode && <p className="held">Test mode: messages from the new design reach testers only. Everything else you do here is real.</p>}
-          <div className="list">
-            <Link className="row" href="/v2/shift"><span className="ic"><Icon name="clock" /></span><span className="t"><b>My own shifts</b><small>The guard’s view</small></span><Icon name="chev" /></Link>
-            <Link className="row" href="/admin"><span className="ic"><Icon name="swap" /></span><span className="t"><b>Current FlowCat</b><small>Notifications and settings are still there</small></span><Icon name="chev" /></Link>
-          </div>
-          <button type="button" className="btn out" onClick={() => setAccount(false)}>Close</button>
-        </Sheet>
-      )}
-      {cover && <CoverSheet want={cover} testMode={data.testMode} onClose={() => { setCover(null); void mutate(); }} />}
+      {cover && <CoverSheet want={cover} testMode={me.testMode} onClose={() => { setCover(null); void mutate(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
-    </div>
+    </ManagerShell>
   );
 }
 
@@ -195,7 +167,7 @@ function Card({ title, pill, text, extra, children }: { title: ReactNode; pill: 
   return <article className="q"><div className="h"><h3>{title}</h3>{pill}</div><p>{text}</p>{extra}<div className="b">{children}</div></article>;
 }
 
-function Live({ data }: { data: Data }) {
+function Live({ data }: { data: TodayData }) {
   const red = data.queue.some((q) => q.kind === 'open' && q.urgent) ? 'var(--now)' : 'var(--next-ink)';
   const lateRed = data.queue.some((q) => q.kind === 'late' && q.urgent) ? 'var(--now)' : 'var(--next)';
   const cells: Array<[string, number, string]> = [['On site', data.counts.on, 'var(--ok)'], ['Late', data.counts.late, lateRed], ['No guard', data.counts.open, red], ['Later', data.counts.later, 'var(--edge)']];

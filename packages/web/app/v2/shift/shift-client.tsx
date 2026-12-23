@@ -11,6 +11,7 @@ import { fmtDay, formatHmInTz, minusMinutes } from '../../../lib/format-time';
 import { compressImage } from '../../../lib/image-compress';
 import { swrFetcher } from '../../../lib/swr-fetcher';
 import { useHydrated } from '../../../lib/swr-session-cache';
+import { DebugGeoPanel } from '../../app/checkin/debug-geo-panel';
 import { GeoPoller } from '../../app/checkin/geo-poller';
 import { Cat, Icon, Sheet, telHref, type IconName } from '../ui';
 import { GuardTabs } from './guard-tabs';
@@ -173,6 +174,8 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
 
   return (
     <div className="guard" dir={lang === 'he' ? 'rtl' : 'ltr'} lang={lang}>
+      {/* Local development only: pretend to be at the site or away from it. Never in a production build. */}
+      {process.env.NODE_ENV !== 'production' && <DebugGeoPanel site={first?.site ?? null} onChange={locate} />}
       <Hero view={view} lang={lang} clock={time(new Date(now).toISOString())} day={fmtDay(data.today, lang)} next={next} />
 
       <main className="body">

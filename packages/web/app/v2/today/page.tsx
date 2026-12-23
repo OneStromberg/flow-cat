@@ -12,6 +12,6 @@ export default async function TodayPage() {
   const worker = await requireV2Worker();
   if (!isManager(worker)) redirect('/v2/shift');
   // The first answer comes with the page, so there is nothing to wait for; the client then keeps it fresh.
-  const first = { ...(await loadToday(getRequestGateway(), COMPANY_TZ)), testMode: !messagesToAll() };
-  return <TodayClient name={worker.name} role={worker.role === 'admin' ? 'Admin' : 'Manager'} first={first} />;
+  const first = await loadToday(getRequestGateway(), COMPANY_TZ);
+  return <TodayClient me={{ name: worker.name, role: worker.role === 'admin' ? 'Admin' : 'Manager', testMode: !messagesToAll() }} first={first} />;
 }

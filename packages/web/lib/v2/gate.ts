@@ -11,7 +11,7 @@ export const isManager = (w: Worker): boolean => w.role === 'manager' || w.role 
 /** Every /v2 page starts here (a layout alone is not enough: Next can render a page without its layout). */
 export async function requireV2Worker(): Promise<Worker> {
   const worker = await requireWorker();
-  if (!worker || !worker.active) redirect('/login');
+  if (!worker || !worker.active) redirect('/login?next=/v2');
   if (!isTester(worker.phone)) notFound();
   if (worker.onboarding) redirect('/onboarding');
   return worker;
