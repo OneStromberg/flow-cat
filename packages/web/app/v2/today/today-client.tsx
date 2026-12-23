@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { QueueItem, TodayData, Slot } from '../../../lib/v2/today';
+import Link from 'next/link';
+import type { Person, QueueItem, TodayData, Slot } from '../../../lib/v2/today';
 import { ManagerShell, type Me } from '../manager-shell';
-import { callTo, days, lateText, longDay, Offline, Pill, StatePill, useServer, useToast } from '../parts';
+import { callTo, days, lateText, longDay, Offline, Pill, post, StatePill, useServer, useToast } from '../parts';
 import { Cat, Icon } from '../ui';
 import { CoverSheet, type CoverFor } from './cover-sheet';
 
@@ -45,6 +46,14 @@ export function TodayClient({ me, first }: { me: Me; first: TodayData }) {
     setSaving('');
   }
 
+  async function checkInFor(id: string, instanceId: string, p: Person) {
+    setSaving(id);
+    const r = await post('/api/v2/checkin-for', { instanceId, phone: p.phone });
+    setToast(r.ok ? `${p.name} is checked in. The record has your name.` : r.error);
+    await mutate();
+    setSaving('');
+  }
+
   const now = Date.now();
   const waiting = (q: QueueItem) => q.kind === 'late' && (wait[q.slot.key] ?? 0) > now;
   const queue = data.queue.filter((q) => !waiting(q));
@@ -57,6 +66,19 @@ export function TodayClient({ me, first }: { me: Me; first: TodayData }) {
           text={<>{q.reason && <><bdi>{q.reason}</bdi>. </>}{`${q.shifts || 'No'} shift${q.shifts === 1 ? '' : 's'} on ${q.from === q.to ? 'that day' : 'those days'}.`}</>}>
           <button type="button" className="btn pri" disabled={saving === q.id} onClick={() => void decide(q, 'approved')}>Approve</button>
           <button type="button" className="btn out" disabled={saving === q.id} onClick={() => void decide(q, 'denied')}>Decline</button>
+        </Card>
+      );
+    }
+    if (q.kind === 'help') {
+      const why = q.why === 'noshift' ? 'Is at work, but has no shift today.'
+        : q.why === 'zone' ? `The phone shows ${q.meters ? `${q.meters} m from the site` : 'another place'}.`
+          : q.why === 'denied' ? 'The app is not allowed to see the location.' : q.why === 'nosignal' ? 'The phone has no location signal.' : 'The check-in did not work.';
+      return (
+        <Card key={q.id} title={<><bdi>{q.person.name}</bdi>{q.slot ? ' can’t check in' : ' needs a shift'}</>} pill={<Pill look="now" icon="alert">Now</Pill>}
+          text={<>{q.slot && <><bdi>{q.slot.location}</bdi>, <span className="nw">{q.slot.start}–{q.slot.end}</span>. </>}{why} Asked at {q.time}.</>}>
+          {q.slot && <button type="button" className="btn pri" disabled={saving === q.id} onClick={() => void checkInFor(q.id, q.slot!.instanceId, q.person)}>Check in for them</button>}
+          <a className={`btn ${q.slot ? 'out' : 'pri'}`} href={callTo(q.person.phone)}><Icon name="phone" /><span>Call</span></a>
+          {!q.slot && <Link className="btn out" href="/v2/schedule">Open schedule</Link>}
         </Card>
       );
     }
@@ -79,7 +101,7 @@ export function TodayClient({ me, first }: { me: Me; first: TodayData }) {
     const asked = q.asked && <p>Offered to guards. The first yes gets the shift.</p>;
     if (q.kind === 'late') {
       return (
-        <Card key={s.key} title={<bdi>{s.person!.name}</bdi>} pill={<StatePill slot={s} />} text={<>{place}. Not checked in.</>} extra={<>{q.said && <div className="say"><Icon name="phone" /><span>Called at {q.said.time}: <bdi>“{q.said.text}”</bdi></span></div>}{asked}</>}>
+        <Card key={s.key} title={<bdi>{s.person!.name}</bdi>} pill={<StatePill slot={s} />} text={<>{place}. Not checked in.</>} extra={<>{q.said && <div className="say"><Icon name={q.said.call ? 'phone' : 'msg'} /><span>{q.said.call ? <>Called at {q.said.time}: <bdi>“{q.said.text}”</bdi></> : `Wrote at ${q.said.time}: ${Number(q.said.text) >= 60 ? 'an hour or more' : `${q.said.text} min`} late.`}</span></div>}{asked}</>}>
           {call(s.person!.phone, 'pri')}
           {findCover('Find cover', 'soft', s)}
           <button type="button" className="btn out" onClick={() => { setWait(s.key, Date.now() + WAIT_MINS * 60_000); setToast(`${s.person!.name} comes back here in ${WAIT_MINS} minutes if there is still no check-in.`); }}>Wait {WAIT_MINS} min</button>

@@ -245,6 +245,25 @@
 
 .v2 .rb { display: flex; gap: 12px; align-items: center; flex: 1; text-align: start; min-height: 46px; }
 .v2 .sheet h3 { font-size: 17px; }
+.v2 .tin textarea { width: 100%; border: 0; background: none; outline: 0; font-size: 17px; resize: vertical; color: var(--ink); }
+.v2 .back-chev .i { transform: scaleX(-1); }
+.v2 [dir=rtl] .back-chev .i { transform: none; }
+.v2 .fsrow b { color: var(--away-ink); }
+/* One edge to scan down, whatever the language of the name. */
+.v2 .tb td[dir=auto] { text-align: left; }
+.v2 .tb td .lk { padding-inline: 0; }
+.v2 .guard section:not(.card) { display: grid; gap: 8px; }
+.v2 .langs button { flex: 1; min-height: 46px; border: 1.5px solid var(--edge); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 15px; font-weight: 600; }
+.v2 .langs button[aria-pressed=true] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.v2 .more:not([open]) { display: block; padding-block: 6px; }
+.v2 .more:not([open]) > * + * { margin-top: 0; }
+.v2 .more summary { justify-content: space-between; list-style: none; }
+.v2 .more summary::-webkit-details-marker { display: none; }
+.v2 .more[open] summary .i { transform: rotate(90deg); }
+.v2 .more button[type=submit] { background: var(--brand); border-radius: 14px; font-size: 16px; padding-block: 14px; }
+/* iPhone: an empty date field has no height and its text sits in the middle. */
+.v2 .tin input[type=date] { -webkit-appearance: none; appearance: none; width: 100%; min-height: 26px; text-align: start; }
+.v2 .tin input[type=date]::-webkit-date-and-time-value { text-align: start; min-height: 1.4em; }
 /* Hours */
 .v2 .monthbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .v2 .monthbar b { flex: 1; text-align: center; font-weight: 600; font-size: 18px; }

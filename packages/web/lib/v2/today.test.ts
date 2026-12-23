@@ -41,7 +41,7 @@ test('what a late guard said on the phone today is shown with them', () => {
   const call = { workerPhone: '2', isSpam: false, createdAt: '2026-12-22T08:05:00Z', summary: 'Bus is stuck' } as Call;
   const old = { ...call, createdAt: '2026-12-21T08:05:00Z', summary: 'Yesterday' };
   const d = build({ instances: [inst('b', '08:00', '16:00')], assignments: [asg('b', '2')], calls: [old, call] });
-  assert.deepEqual(d.queue[0].kind === 'late' && d.queue[0].said, { time: '08:05', text: 'Bus is stuck' });
+  assert.deepEqual(d.queue[0].kind === 'late' && d.queue[0].said, { time: '08:05', text: 'Bus is stuck', call: true });
 });
 
 test('missing people: headcount not filled, today and tomorrow', () => {
@@ -128,4 +128,28 @@ test('a leave that ends far ahead still counts the shifts it touches', async () 
   });
   const q = (await loadToday(gw, 'UTC', NOW)).queue.find((x) => x.kind === 'leave');
   assert.equal(q?.kind === 'leave' && q.shifts, 1);
+});
+
+test('a call for help from the app comes first and replaces the late card; checking in ends it', () => {
+  const help = (o: object) => ({ id: 'h', instanceId: 'b', phone: '2', kind: 'zone', problem: '', meters: '240', at: '2026-12-22T08:10:00Z', ...o });
+  const o = { instances: [inst('a', '08:00', '16:00'), inst('b', '08:00', '16:00')], assignments: [asg('a', '1'), asg('b', '2')] };
+  const d = build({ ...o, helps: [help({})] });
+  assert.deepEqual(d.queue.map((q) => q.kind), ['help', 'late']);
+  assert.deepEqual(d.queue[0].kind === 'help' && [d.queue[0].person.name, d.queue[0].time, d.queue[0].meters], ['Bob', '08:10', '240']);
+  assert.equal(d.counts.late, 2); // the counts still say how it is
+  assert.deepEqual(build({ ...o, helps: [help({})], attendance: [att('b', '2', '08:11')] }).queue.map((q) => q.kind), ['late']);
+  assert.deepEqual(build({ ...o, helps: [help({ at: '2026-12-22T05:00:00Z' })] }).queue.map((q) => q.kind), ['late', 'late']);
+});
+
+test('"I am late" from the app is shown on the late card, unless they called after it', () => {
+  const o = { instances: [inst('b', '08:00', '16:00')], assignments: [asg('b', '2')], helps: [{ id: 'h', instanceId: 'b', phone: '2', kind: 'late', problem: '20', meters: '', at: '2026-12-22T08:06:00Z' }] };
+  const said = (x: object) => { const q = build({ ...o, ...x }).queue[0]; return q.kind === 'late' && q.said; };
+  assert.deepEqual(said({}), { time: '08:06', text: '20', call: false });
+  assert.deepEqual(said({ calls: [{ workerPhone: '2', isSpam: false, createdAt: '2026-12-22T08:09:00Z', summary: 'Here soon' } as Call] }), { time: '08:09', text: 'Here soon', call: true });
+});
+
+test('someone at work without a shift is listed once', () => {
+  const h = { instanceId: '', phone: '2', kind: 'noshift', problem: '', meters: '' };
+  const d = build({ helps: [{ ...h, id: 'n', at: '2026-12-22T08:10:00Z' }, { ...h, id: 'o', at: '2026-12-22T07:50:00Z' }] });
+  assert.deepEqual(d.queue.map((q) => q.kind === 'help' && [q.id, q.slot]), [['n', null]]);
 });

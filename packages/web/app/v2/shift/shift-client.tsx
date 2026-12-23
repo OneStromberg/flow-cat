@@ -42,7 +42,9 @@ function useNow(): number {
 }
 
 export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean }) {
-  const { data, error, mutate } = useSWR<CheckinData>('/api/worker/checkin', swrFetcher);
+  const [told, setTold] = useState<Record<string, 'sending' | 'sent' | 'failed'>>({});
+  // After a call for help the manager may check them in: look every 20 seconds until something changes.
+  const { data, error, mutate } = useSWR<CheckinData>('/api/worker/checkin', swrFetcher, { refreshInterval: Object.values(told).includes('sent') ? 20_000 : 0 });
   const hydrated = useHydrated();
   const now = useNow();
   const first = data?.items[0];
@@ -54,7 +56,6 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
   const [busy, setBusy] = useState(false);
   const [offsite, setOffsite] = useState(false);
   const [toast, setToast] = useState('');
-  const [told, setTold] = useState<Record<string, 'sending' | 'sent' | 'failed'>>({});
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(''), 4000);
@@ -102,12 +103,12 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
     setTold((s) => ({ ...s, [key]: result === 'failed' ? 'failed' : 'sent' }));
     return result;
   }
-  const tellButton = (id: string, who: Contact, body: () => unknown) => (
+  const tellButton = (id: string, body: () => unknown) => (
     told[id] === 'sent'
       ? <div className="line ok" role="status"><Icon name="check" /><span>{plain(t('checkin.toldManager', lang))}</span></div>
       : <>
         <button type="button" className="btn out" disabled={told[id] === 'sending'} onClick={() => void tell(id, body())}>
-          <Icon name="msg" /><span>{told[id] === 'sending' ? t('checkin.saving', lang) : who.name ? tf('checkin.tellNamed', lang, { name: who.name }) : t('checkin.tellManager', lang)}</span>
+          <Icon name="msg" /><span>{told[id] === 'sending' ? t('checkin.saving', lang) : t('checkin.tellManager', lang)}</span>
         </button>
         {told[id] === 'failed' && <div className="line now" role="alert"><Icon name="alert" /><span>{t('checkin.network', lang)}</span></div>}
       </>
@@ -184,7 +185,7 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
           return (
             <div key={st.instanceId} className="card">
               <p>{say('checkin.stale', c, { date: `${st.date.slice(8, 10)}.${st.date.slice(5, 7)}`, location: st.location || '–' })}</p>
-              {tellButton(st.instanceId, c, () => ({ instanceId: st.instanceId, kind: 'other', problem: `Не отметил(а) уход: ${st.date} ${st.location}` }))}
+              {tellButton(st.instanceId, () => ({ instanceId: st.instanceId, kind: 'other', problem: `Не отметил(а) уход: ${st.date} ${st.location}` }))}
               {callButton(c)}
             </div>
           );
@@ -208,7 +209,7 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
         )}
         {view.kind === 'missed' && (
           <>
-            {tellButton(view.item.instance.id, who, () => ({ instanceId: view.item.instance.id, kind: 'other', problem: `Смена прошла без отметки: ${view.item.instance.date} ${view.item.instance.start}–${view.item.instance.end}` }))}
+            {tellButton(view.item.instance.id, () => ({ instanceId: view.item.instance.id, kind: 'other', problem: `Смена прошла без отметки: ${view.item.instance.date} ${view.item.instance.start}–${view.item.instance.end}` }))}
             {callButton(who)}
           </>
         )}
@@ -228,7 +229,7 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
         {view.kind === 'off' && (
           <div className="card">
             <p>{say(next ? 'checkin.noShiftHelp' : 'checkin.noShiftsHelp', who)}</p>
-            {tellButton('noshift', who, () => ({ kind: 'noshift', noneAhead: !next }))}
+            {tellButton('noshift', () => ({ kind: 'noshift', noneAhead: !next }))}
             {!next && callButton(who)}
           </div>
         )}
@@ -260,7 +261,7 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
         <Sheet title={g('howLate', lang)} onClose={() => setOpen(null)}>
           {[10, 20, 30, 60].map((m) => (
             <button key={m} type="button" className="btn soft" disabled={told.late === 'sending'} onClick={async () => {
-              const result = await tell('late', { instanceId: open.item.instance.id, kind: 'other', problem: m === 60 ? 'Опаздывает на час или больше' : `Опаздывает на ${m} мин` });
+              const result = await tell('late', { instanceId: open.item.instance.id, kind: 'other', lateMins: m, problem: m === 60 ? 'Опаздывает на час или больше' : `Опаздывает на ${m} мин` });
               setOpen(null);
               setToast(result === 'failed' ? t('checkin.network', lang) : g(result === 'repeat' ? 'lateRepeat' : 'lateSent', lang));
             }}>{m === 60 ? g('hourOrMore', lang) : fmtMins(m, lang)}</button>
@@ -299,7 +300,7 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
             }}>
               {p.kind === 'zone' && <Icon name="pin" />}<span>{p.kind === 'zone' ? g('checkAgain', lang) : t('checkin.retry', lang)}</span>
             </button>
-            {p.kind !== 'offline' && tellButton(`${p.item.instance.id}:${p.kind}`, c, () => p.kind === 'other'
+            {p.kind !== 'offline' && tellButton(`${p.item.instance.id}:${p.kind}`, () => p.kind === 'other'
               ? { instanceId: p.item.instance.id, kind: 'other', problem: `${p.text}${p.code ? ` (${p.code})` : ''}` }
               : { instanceId: p.item.instance.id, kind: p.kind, lat: p.lat, lng: p.lng })}
             {callButton(c)}

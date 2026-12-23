@@ -129,6 +129,8 @@ export async function checkIn(
     lng: string;
     photo: string;
     inGeofence: boolean;
+    /** Phone of the manager who checks someone in for them. */
+    by?: string;
   },
 ): Promise<{ ok: true; id: string; over?: { workers: number; headcount: number } } | { ok: false; error: string }> {
   // Look up the ShiftInstance to get the date
@@ -212,6 +214,7 @@ export async function checkIn(
     check_out_in_geofence: '',
     hours: '',
     status: 'open',
+    ...(params.by ? { edited_by: params.by, edited_at: new Date().toISOString() } : {}),
   };
 
   await gateway.appendRow('Attendance', objectToRow(record, header));

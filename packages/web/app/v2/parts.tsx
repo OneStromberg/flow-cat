@@ -8,7 +8,11 @@ import { typeTime } from '../../lib/v2/time';
 import { Icon, Sheet, telHref, type IconName } from './ui';
 
 // ── Words and numbers on managers' screens ──
-const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { ...o, timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
+/** An untidy stored date is shown as it is: it must not take the whole screen down. */
+const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat('en-GB', { ...o, timeZone: 'UTC' }).format(d);
+};
 export const day = (iso: string) => fmt(iso, { day: 'numeric', month: 'short' });
 export const weekDay = (iso: string) => fmt(iso, { weekday: 'short' });
 export const longDay = (iso: string) => fmt(iso, { weekday: 'long', day: 'numeric', month: 'short' });

@@ -1,8 +1,8 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
-  listAssignments, listAttendance, listCalls, listCoverRequests, listInstances, listLeave, listPlaces, listTemplates, listWorkers,
+  listAssignments, listAttendance, listCalls, listCoverRequests, listHelpRequests, listInstances, listLeave, listPlaces, listTemplates, listWorkers,
   localWallClockToUTC, normalizePhone, placeGraceMins, shiftEndMs, todayISO,
-  type Attendance, type Call, type CoverRequest, type Leave, type Place, type ShiftAssignment, type ShiftInstance, type ShiftTemplate, type Worker,
+  type Attendance, type Call, type CoverRequest, type HelpRequest, type Leave, type Place, type ShiftAssignment, type ShiftInstance, type ShiftTemplate, type Worker,
 } from '@scourage/worklog-core';
 import { formatHmInTz } from '../format-time';
 
@@ -20,9 +20,11 @@ export interface Slot {
   because?: Slot;
 }
 export type QueueItem =
-  | { kind: 'late'; slot: Slot; urgent: boolean; asked: boolean; said: { time: string; text: string } | null }
+  | { kind: 'late'; slot: Slot; urgent: boolean; asked: boolean; said: { time: string; text: string; /** On the phone; otherwise minutes late, from the app. */ call: boolean } | null }
   | { kind: 'open'; slot: Slot; urgent: boolean; asked: boolean; because: Slot | null }
   | { kind: 'overdue'; slot: Slot }
+  /** Asked for help from the app. `slot` is null for someone at work without a shift. */
+  | { kind: 'help'; id: string; person: Person; slot: Slot | null; time: string; why: string; meters: string; problem: string }
   | { kind: 'leave'; id: string; person: Person; from: string; to: string; reason: string; shifts: number };
 
 export interface TodayData {
@@ -35,7 +37,7 @@ export interface TodayData {
 
 export interface TodayInput {
   now: number; tz: string; instances: ShiftInstance[]; assignments: ShiftAssignment[]; attendance: Attendance[]; workers: Worker[];
-  places: Place[]; templates: Pick<ShiftTemplate, 'id' | 'label'>[]; leaves: Leave[]; calls: Call[]; covers: CoverRequest[];
+  places: Place[]; templates: Pick<ShiftTemplate, 'id' | 'label'>[]; leaves: Leave[]; calls: Call[]; covers: CoverRequest[]; helps?: HelpRequest[];
 }
 
 const MIN = 60_000;
@@ -44,6 +46,8 @@ const EDGE_MINS = 15;
 /** Someone who took a shift that already started gets this long to arrive before they count as late. */
 const COVER_TRAVEL_MINS = 60;
 const URGENT_LATE_MINS = 15;
+/** An older call for help is history. */
+const HELP_HOURS = 2;
 
 function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
@@ -97,6 +101,7 @@ export function slotMaker({ now, tz, assignments, attendance, workers, places, t
 /** Who is where right now, and what a manager has to decide. Pure, so every case can be tested. */
 export function buildToday(input: TodayInput): TodayData {
   const { now, tz, instances, assignments, workers, leaves, calls, covers } = input;
+  const helps = (input.helps ?? []).filter((h) => now - Date.parse(h.at) < HELP_HOURS * 60 * MIN);
   const today = todayISO(tz, new Date(now));
   const tomorrow = addDays(today, 1);
   const names = new Map(workers.map((w) => [normalizePhone(w.phone), w.name]));
@@ -121,13 +126,21 @@ export function buildToday(input: TodayInput): TodayData {
       if (slot.state === 'open') queue.push({ kind: 'open', slot, urgent: started, asked: asked(i.id), because: slot.because ?? null, rank: started ? 0 : 3 });
     }
     for (const slot of slots) {
+      // Someone standing at the gate who can't check in comes before everything else.
+      const help = ['later', 'late', 'coming'].includes(slot.state) && helps.find((h) => h.kind !== 'late' && h.instanceId === i.id && same(h.phone, slot.person!.phone));
+      if (help) {
+        queue.push({ kind: 'help', id: help.id, person: slot.person!, slot, time: formatHmInTz(help.at, tz), why: help.kind, meters: help.meters, problem: help.problem, rank: -1 });
+        continue;
+      }
       if (slot.state === 'late') {
         const said = calls
           .filter((c) => !c.isSpam && c.workerPhone && same(c.workerPhone, slot.person!.phone) && todayISO(tz, new Date(c.createdAt)) === today)
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        const told = helps.find((h) => h.kind === 'late' && h.instanceId === i.id && same(h.phone, slot.person!.phone));
+        const word = told && (!said || told.at > said.createdAt) ? { time: formatHmInTz(told.at, tz), text: told.problem, call: false } : said ? { time: formatHmInTz(said.createdAt, tz), text: said.summary, call: true } : null;
         queue.push({
           kind: 'late', slot, urgent: slot.mins > URGENT_LATE_MINS, asked: asked(i.id),
-          said: said ? { time: formatHmInTz(said.createdAt, tz), text: said.summary } : null, rank: 1,
+          said: word, rank: 1,
         });
       }
       if (slot.state === 'overdue') queue.push({ kind: 'overdue', slot, rank: 2 });
@@ -142,6 +155,12 @@ export function buildToday(input: TodayInput): TodayData {
     }
     const shown = slots.filter((s) => !['done', 'missed', 'absent', 'left', 'cant'].includes(s.state));
     if (shown.length) sites.set(i.location, [...(sites.get(i.location) ?? []), ...shown]);
+  }
+
+  const working = new Set([...sites.values()].flat().map((s) => s.person && normalizePhone(s.person.phone)));
+  for (const h of helps) {
+    if (h.kind !== 'noshift' || working.has(h.phone) || helps.find((x) => x.kind === 'noshift' && x.phone === h.phone) !== h) continue;
+    queue.push({ kind: 'help', id: h.id, person: person(h.phone), slot: null, time: formatHmInTz(h.at, tz), why: h.kind, meters: '', problem: '', rank: -1 });
   }
 
   for (const l of [...leaves].sort((a, b) => a.from.localeCompare(b.from))) {
@@ -165,11 +184,11 @@ export async function loadToday(gw: SheetsGateway, tz: string, now = Date.now())
   const today = todayISO(tz, new Date(now));
   const leaves = await listLeave(gw, { status: 'pending' });
   const last = leaves.map((l) => (l.to < addDays(today, LEAVE_DAYS) ? l.to : addDays(today, LEAVE_DAYS))).sort().pop() ?? today;
-  const [instances, assignments, attendance, workers, places, templates, calls, covers] = await Promise.all([
+  const [instances, assignments, attendance, workers, places, templates, calls, covers, helps] = await Promise.all([
     listInstances(gw, { from: addDays(today, -1), to: last > addDays(today, 1) ? last : addDays(today, 1) }),
     listAssignments(gw), listAttendance(gw, { from: addDays(today, -1), to: today }), listWorkers(gw), listPlaces(gw), listTemplates(gw),
     // Calls and covers are extras: a missing table must not take the page down.
-    listCalls(gw).catch(() => []), listCoverRequests(gw).catch(() => []),
+    listCalls(gw).catch(() => []), listCoverRequests(gw).catch(() => []), listHelpRequests(gw, now - HELP_HOURS * 60 * MIN),
   ]);
-  return buildToday({ now, tz, instances, assignments, attendance, workers, places, templates, leaves, calls, covers });
+  return buildToday({ now, tz, instances, assignments, attendance, workers, places, templates, leaves, calls, covers, helps });
 }

@@ -60,6 +60,6 @@ export async function loadPerson(gw: SheetsGateway, phone: string, tz: string, n
   return {
     coming: coming.slice(0, 7).map((i) => ({ id: i.id, date: i.date, location: i.location, start: i.start, end: i.end })), comingTotal: coming.length,
     templates: new Set(regular.filter((r) => r.active && normalizePhone(r.employeePhone) === p).map((r) => r.templateId)).size,
-    history, approvedUntil: w.hoursApprovedUntil ?? '', telegram: !!(w.telegramChatId ?? '').trim(), lastSeen: w.lastSeen ?? '', places: w.places,
+    history, approvedUntil: w.hoursApprovedUntil ?? '', telegram: !!(w.telegramChatId ?? '').trim(), lastSeen: (w.lastSeen ?? '').slice(0, 10), places: w.places,
   };
 }
