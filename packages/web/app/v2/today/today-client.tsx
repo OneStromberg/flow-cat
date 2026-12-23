@@ -8,7 +8,7 @@ import { swrFetcher, UnauthorizedError } from '../../../lib/swr-fetcher';
 import { Cat, Icon, Sheet, telHref, type IconName } from '../ui';
 import { CoverSheet, type CoverFor } from './cover-sheet';
 
-type Data = TodayData & { testMode: boolean };
+export type Data = TodayData & { testMode: boolean };
 /** Managers' screens are in English for now, like the current admin pages. */
 const TABS: Array<[string, IconName, string]> = [['/v2/today', 'today', 'Today'], ['/admin/shifts', 'cal', 'Schedule'], ['/admin', 'team', 'Team'], ['/admin/attendance', 'wallet', 'Hours']];
 const WAIT_MINS = 15;
@@ -46,8 +46,9 @@ function useWait(): [Record<string, number>, (key: string, until: number | null)
   return [wait, set];
 }
 
-export function TodayClient({ name, role }: { name: string; role: string }) {
-  const { data, error, mutate } = useSWR<Data>('/api/v2/today', swrFetcher, {
+export function TodayClient({ name, role, first }: { name: string; role: string; first: Data }) {
+  const { data = first, error, mutate } = useSWR<Data>('/api/v2/today', swrFetcher, {
+    fallbackData: first,
     refreshInterval: 60_000,
     onError: (e) => { if (e instanceof UnauthorizedError) window.location.href = '/login'; },
   });
@@ -78,8 +79,8 @@ export function TodayClient({ name, role }: { name: string; role: string }) {
 
   const now = Date.now();
   const waiting = (q: QueueItem) => q.kind === 'late' && (wait[q.slot.key] ?? 0) > now;
-  const queue = data?.queue.filter((q) => !waiting(q)) ?? [];
-  const onHold = data?.queue.filter(waiting) as Extract<QueueItem, { kind: 'late' }>[] | undefined;
+  const queue = data.queue.filter((q) => !waiting(q));
+  const onHold = data.queue.filter(waiting) as Extract<QueueItem, { kind: 'late' }>[];
 
   const card = (q: QueueItem) => {
     if (q.kind === 'leave') {
@@ -118,7 +119,7 @@ export function TodayClient({ name, role }: { name: string; role: string }) {
       );
     }
     const gone = q.because;
-    const when = q.urgent ? 'Now' : s.date !== data!.today ? 'Tomorrow' : s.start >= '18:00' ? 'Tonight' : 'Today';
+    const when = q.urgent ? 'Now' : s.date !== data.today ? 'Tomorrow' : s.start >= '18:00' ? 'Tonight' : 'Today';
     return (
       <Card key={s.key} title={<><bdi>{s.location}</bdi> needs a guard</>} pill={<Pill look={q.urgent ? 'now' : 'next'} icon={q.urgent ? 'alert' : undefined}>{when}</Pill>}
         text={<><span className="nw">{s.start}–{s.end}</span>. {gone ? <><bdi>{gone.person!.name}</bdi> {gone.state === 'left' ? `left at ${gone.time}` : 'can’t come'}.</> : 'Nobody is assigned.'}</>} extra={asked}>
@@ -132,41 +133,39 @@ export function TodayClient({ name, role }: { name: string; role: string }) {
     <div className="mgr" lang="en">
       <main className="main">
         <div className="head">
-          <div><h1>Today</h1><p>{data ? `${day(data.today, { weekday: 'long', day: 'numeric', month: 'short' })}, ${data.clock}` : '\u00a0'}</p></div>
+          <div><h1>Today</h1><p>{day(data.today, { weekday: 'long', day: 'numeric', month: 'short' })}, {data.clock}</p></div>
           <button type="button" className="av" onClick={() => setAccount(true)} aria-label={`${name}: account`}>{initials(name)}</button>
         </div>
-        {error && <div className="line now" role="alert" style={{ marginBottom: 12 }}><Icon name="alert" /><span>{data ? 'Not updated. Check the connection.' : 'The page could not load. Check the connection.'}</span><button type="button" className="lk" onClick={() => void mutate()}>Try again</button></div>}
-        {!data ? <p aria-busy={!error} role="status">{!error && 'Loading…'}</p> : (
-          <div className="cols">
-            <div className="col">
-              {queue.length > 0 && <h2 className="lab">Needs you <span>{queue.length} to decide</span></h2>}
-              {queue.map(card)}
-              {onHold?.map((q) => (
-                <div key={q.slot.key} className="wait"><span>Waiting for <bdi>{q.slot.person!.name}</bdi>, {lateText(q.slot.mins)}</span><button type="button" className="lk" onClick={() => setWait(q.slot.key, null)}>Show now</button></div>
-              ))}
-              {!queue.length && !onHold?.length && <div className="clear"><Cat mood="rest" fill="var(--ok)" eye="#fff" /><span>Every shift is covered. Nothing needs you.</span></div>}
-            </div>
-            <div className="col">
-              <Live data={data} />
-              {data.sites.length > 0 && <h2 className="lab">Sites</h2>}
-              {data.sites.length > 0 && (
-                <div className="list">
-                  {data.sites.map((s) => (
-                    <div key={s.name} className="row"><div className="t">
-                      <b><bdi>{s.name}</bdi></b>
-                      {s.slots.map((x) => (
-                        <div key={x.key} className="slot"><span className="t"><bdi>{x.person?.name ?? `${x.start}–${x.end}`}</bdi></span><StatePill slot={x} />
-                          {x.person && <a className="ic" href={callTo(x.person.phone)} aria-label={`Call ${x.person.name}`}><Icon name="phone" /></a>}
-                          {!x.person && <button type="button" className="ic" onClick={() => setCover({ slot: x, replace: null, stays: false })} aria-label={`Find a guard for ${x.location}`}><Icon name="user" /></button>}
-                        </div>
-                      ))}
-                    </div></div>
-                  ))}
-                </div>
-              )}
-            </div>
+        {error && <div className="line now" role="alert" style={{ marginBottom: 12 }}><Icon name="alert" /><span>Not updated since {data.clock}. Check the connection.</span><button type="button" className="lk" onClick={() => void mutate()}>Try again</button></div>}
+        <div className="cols">
+          <div className="col">
+            {queue.length > 0 && <h2 className="lab">Needs you <span>{queue.length} to decide</span></h2>}
+            {queue.map(card)}
+            {onHold.map((q) => (
+              <div key={q.slot.key} className="wait"><span>Waiting for <bdi>{q.slot.person!.name}</bdi>, {lateText(q.slot.mins)}</span><button type="button" className="lk" onClick={() => setWait(q.slot.key, null)}>Show now</button></div>
+            ))}
+            {!queue.length && !onHold.length && <div className="clear"><Cat mood="rest" fill="var(--ok)" eye="#fff" /><span>Every shift is covered. Nothing needs you.</span></div>}
           </div>
-        )}
+          <div className="col">
+            <Live data={data} />
+            {data.sites.length > 0 && <h2 className="lab">Sites</h2>}
+            {data.sites.length > 0 && (
+              <div className="list">
+                {data.sites.map((s) => (
+                  <div key={s.name} className="row"><div className="t">
+                    <b><bdi>{s.name}</bdi></b>
+                    {s.slots.map((x) => (
+                      <div key={x.key} className="slot"><span className="t"><bdi>{x.person?.name ?? `${x.start}–${x.end}`}</bdi></span><StatePill slot={x} />
+                        {x.person && <a className="ic" href={callTo(x.person.phone)} aria-label={`Call ${x.person.name}`}><Icon name="phone" /></a>}
+                        {!x.person && <button type="button" className="ic" onClick={() => setCover({ slot: x, replace: null, stays: false })} aria-label={`Find a guard for ${x.location}`}><Icon name="user" /></button>}
+                      </div>
+                    ))}
+                  </div></div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </main>
 
       <div className="rail">
@@ -177,7 +176,7 @@ export function TodayClient({ name, role }: { name: string; role: string }) {
 
       {account && (
         <Sheet title={<bdi>{name}</bdi>} onClose={() => setAccount(false)}>
-          {data?.testMode && <p className="held">Test mode: messages from the new design reach testers only. Everything else you do here is real.</p>}
+          {data.testMode && <p className="held">Test mode: messages from the new design reach testers only. Everything else you do here is real.</p>}
           <div className="list">
             <Link className="row" href="/v2/shift"><span className="ic"><Icon name="clock" /></span><span className="t"><b>My own shifts</b><small>The guard’s view</small></span><Icon name="chev" /></Link>
             <Link className="row" href="/admin"><span className="ic"><Icon name="swap" /></span><span className="t"><b>Current FlowCat</b><small>Notifications and settings are still there</small></span><Icon name="chev" /></Link>
@@ -185,7 +184,7 @@ export function TodayClient({ name, role }: { name: string; role: string }) {
           <button type="button" className="btn out" onClick={() => setAccount(false)}>Close</button>
         </Sheet>
       )}
-      {cover && <CoverSheet want={cover} testMode={!!data?.testMode} onClose={() => { setCover(null); void mutate(); }} />}
+      {cover && <CoverSheet want={cover} testMode={data.testMode} onClose={() => { setCover(null); void mutate(); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );

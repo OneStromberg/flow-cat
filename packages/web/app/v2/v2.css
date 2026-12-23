@@ -154,7 +154,7 @@
 
 @media (min-width: 840px) {
   .v2 .mgr { display: grid; grid-template-columns: 208px minmax(0, 1fr); }
-  .v2 .rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--surface); border-inline-end: 1px solid var(--line); padding: 18px 12px; order: 0; bottom: auto; }
+  .v2 .rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--surface); border-inline-end: 1px solid var(--line); padding: 18px 12px; order: -1; bottom: auto; }
   .v2 .rail-top { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 18px; padding: 0 10px 18px; }
   .v2 .rail-top .cat { width: 32px; height: 29px; }
   .v2 .rail-me { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: auto; padding: 12px 6px 0; border-top: 1px solid var(--line); text-align: start; }
