@@ -1,4 +1,5 @@
 import type { Worker } from '@scourage/worklog-core';
+import { chatHeld } from './v2/held';
 
 /** No bot token (local dev): print what would have gone to Telegram, so flows can be checked in the server log. */
 function devLog(...parts: unknown[]): void {
@@ -22,6 +23,7 @@ export async function tgPost(url: string, body: unknown, doFetch: typeof fetch =
 }
 
 export async function sendTelegram(chatId: string, text: string): Promise<void> {
+  if (chatHeld(chatId)) return devLog('held (/v2)', chatId, text);
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) return devLog('send', chatId, text);
   try {
@@ -48,7 +50,8 @@ export function splitForTelegram(text: string, max = 4000): string[] {
 }
 
 /** Best-effort send to multiple chat IDs; returns count of sends attempted. Never throws. */
-export async function sendToChatIds(chatIds: string[], text: string): Promise<number> {
+export async function sendToChatIds(allChatIds: string[], text: string): Promise<number> {
+  const chatIds = allChatIds.filter((id) => !chatHeld(id));
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token || chatIds.length === 0) return 0;
   const url = buildSendUrl(token);
@@ -82,6 +85,7 @@ export async function notifyAdmins(text: string, chatIds: string[]): Promise<voi
 
 /** Send message with inline keyboard markup. Best-effort; never throws. */
 export async function sendWithMarkup(chatId: string, text: string, replyMarkup: unknown): Promise<void> {
+  if (chatHeld(chatId)) return devLog('held (/v2)', chatId, text);
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token) return devLog('send+buttons', chatId, text, JSON.stringify(replyMarkup));
   try {
@@ -92,7 +96,8 @@ export async function sendWithMarkup(chatId: string, text: string, replyMarkup: 
 }
 
 /** Best-effort send with markup to multiple chat IDs; returns count of sends attempted. Never throws. */
-export async function sendOfferToChatIds(chatIds: string[], text: string, replyMarkup: unknown): Promise<number> {
+export async function sendOfferToChatIds(allChatIds: string[], text: string, replyMarkup: unknown): Promise<number> {
+  const chatIds = allChatIds.filter((id) => !chatHeld(id));
   const token = process.env.TELEGRAM_BOT_TOKEN ?? '';
   if (!token || chatIds.length === 0) return 0;
   for (const id of chatIds) {

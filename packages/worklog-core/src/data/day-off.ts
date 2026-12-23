@@ -124,7 +124,7 @@ export async function decideCallDayOff(gw: SheetsGateway, callId: string, approv
   return { ok: true, phone, dates, covers };
 }
 
-async function addCoverRequest(gw: SheetsGateway, instanceId: string, freedPhone: string, source: string): Promise<CoverRequest> {
+export async function addCoverRequest(gw: SheetsGateway, instanceId: string, freedPhone: string, source: string): Promise<CoverRequest> {
   const id = 'cv_' + crypto.randomUUID().slice(0, 8);
   const rows = await gw.readTab(COVER_TAB);
   const existing = rows[0] && rows[0].length ? rows[0].map((h) => h.trim()) : [];

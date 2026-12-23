@@ -3,6 +3,7 @@ import type { Worker } from '@scourage/worklog-core';
 import { notifyRecipients } from './push';
 import { sendTelegram, sendWithMarkup } from './telegram';
 import type { Lang } from './i18n/strings';
+import { heldTesters } from './v2/held';
 
 /** Hebrew names/places make Telegram flip a line right-to-left; a leading LRM keeps every line left-aligned. */
 export const ltr = (text: string): string => text.split('\n').map((l) => (l ? '\u200E' + l : l)).join('\n');
@@ -20,6 +21,8 @@ export async function tellManagers(
   build: (lang: Lang) => string,
   opts?: { url?: string; replyMarkup?: unknown },
 ): Promise<void> {
+  const testers = heldTesters();
+  if (testers) return void (await notifyRecipients(gw, testers, build, opts));
   const group = process.env.TELEGRAM_CALLS_CHAT_ID?.trim();
   if (group && opts?.replyMarkup) await sendWithMarkup(group, ltr(build('ru')), opts.replyMarkup);
   else if (group) await sendTelegram(group, ltr(build('ru')));
