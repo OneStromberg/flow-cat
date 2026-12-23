@@ -243,6 +243,8 @@
 .v2 .chip.next { background: var(--next-soft); border-color: var(--next); color: var(--next-ink); }
 .v2 .chip.ok span, .v2 .chip.next span { color: inherit; }
 
+.v2 .rb { display: flex; gap: 12px; align-items: center; flex: 1; text-align: start; min-height: 46px; }
+.v2 .sheet h3 { font-size: 17px; }
 /* Hours */
 .v2 .monthbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .v2 .monthbar b { flex: 1; text-align: center; font-weight: 600; font-size: 18px; }
@@ -289,7 +291,7 @@
   .v2 .rail-top .cat { width: 32px; height: 29px; }
   .v2 .rail-me { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: auto; padding: 12px 6px 0; border-top: 1px solid var(--line); text-align: start; }
   .v2 .rail-me b { display: block; font-weight: 600; font-size: 15px; }
-  .v2 .head .av { display: none; }
+  .v2 .head > .av { display: none; }
   .v2 .mgr .tabs { flex-direction: column; gap: 4px; border: 0; padding: 0; background: none; }
   .v2 .mgr .tabs a { flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 12px; min-height: 48px; padding: 0 12px; font-size: 16px; }
   .v2 .mgr .tabs span { width: auto; height: auto; }
