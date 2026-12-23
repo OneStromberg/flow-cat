@@ -132,6 +132,13 @@ test('archive: past hours stay, coming shifts open up, weekly templates let go',
   assert.equal((await listWorkers(gw)).find((w) => w.phone === P)?.active, true);
 });
 
+test('archive: when a table can not be read, the person is archived and never deleted', async () => {
+  const gw = team();
+  const shaky = { ...gw, readTab: (tab: string) => (tab === 'WorkLogs' ? Promise.reject(new Error('unavailable')) : gw.readTab(tab)) };
+  assert.deepEqual(await archiveWorker(shaky, '972500000002', 'UTC', NOW), { ok: true, deleted: false, freed: 0 });
+  assert.equal((await listWorkers(gw)).find((w) => w.phone === '972500000002')?.active, false);
+});
+
 test('archive: someone with no history at all is deleted, and does not turn up as a broken row', async () => {
   const gw = team();
   assert.equal(await hasHistory(gw, '972500000002'), false);

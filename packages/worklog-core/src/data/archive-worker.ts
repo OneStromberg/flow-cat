@@ -12,11 +12,14 @@ const HISTORY: Array<[tab: string, column: string]> = [
   ['Attendance', 'employee_phone'], ['ShiftAssignments', 'employee_phone'], ['WorkLogs', 'phone'], ['Leave', 'employee_phone'], ['Adjustments', 'employee_phone'],
 ];
 
+/** A table that can't be read counts as history: when in doubt a person is archived, never deleted. */
 export async function hasHistory(gw: SheetsGateway, phone: string): Promise<boolean> {
   const p = normalizePhone(phone);
   for (const [tab, col] of HISTORY) {
     // A phone may be stored in either form, so the whole table is read.
-    const rows = rowsToObjects(await gw.readTab(tab).catch(() => [] as string[][]));
+    const table = await gw.readTab(tab).catch(() => null);
+    if (!table) return true;
+    const rows = rowsToObjects(table);
     if (rows.some((o) => normalizePhone(o[col] ?? '') === p)) return true;
   }
   return false;

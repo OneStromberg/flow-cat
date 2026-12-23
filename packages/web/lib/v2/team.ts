@@ -1,16 +1,13 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
   buildReportShifts, hasHistory, listAssignments, listAttendance, listCoverRequests, listInstances, listPlaces, listRecurring, listTemplates, listWorkers, normalizePhone, shiftEndMs, todayISO,
-  type Worker,
 } from '@scourage/worklog-core';
 import { addDays } from './schedule';
 import { slotMaker, type Slot, type SlotState } from './today';
 
-export interface TeamPerson { phone: string; name: string; role: string; hours: number; today: { state: SlotState; location: string; start: string; time: string } | null }
+export interface TeamPerson { phone: string; name: string; role: string; hours: number; /** Got an invitation and has not finished signing up. */ invited: boolean; today: { state: SlotState; location: string; start: string; time: string } | null }
 export interface TeamSite { name: string; address: string; contactName: string; contactPhone: string; shifts: number; open: number; late: number }
 export interface TeamData { today: string; people: TeamPerson[]; archived: Array<{ phone: string; name: string }>; sites: TeamSite[] }
-
-const active = (w: Worker) => w.active && !w.onboarding;
 
 export async function loadTeam(gw: SheetsGateway, tz: string, now = Date.now()): Promise<TeamData> {
   const today = todayISO(tz, new Date(now)), from = `${today.slice(0, 7)}-01`;
@@ -32,7 +29,7 @@ export async function loadTeam(gw: SheetsGateway, tz: string, now = Date.now()):
   const count = (site: string, state: Slot['state']) => slots.filter((s) => s.location === site && s.state === state).length;
   return {
     today,
-    people: workers.filter(active).map((w) => ({ phone: w.phone, name: w.name || w.phone, role: w.role ?? 'worker', hours: Math.round((hours.get(w.phone) ?? 0) * 10) / 10, today: todayOf(w.phone) })),
+    people: workers.filter((w) => w.active).map((w) => ({ phone: w.phone, name: w.name || w.phone, role: w.role ?? 'worker', invited: !!w.onboarding, hours: Math.round((hours.get(w.phone) ?? 0) * 10) / 10, today: todayOf(w.phone) })),
     archived: workers.filter((w) => !w.active).map((w) => ({ phone: w.phone, name: w.name || w.phone })),
     sites: places.filter((p) => p.active).map((p) => ({
       name: p.name, address: p.address, contactName: p.contactName, contactPhone: p.contactPhone,

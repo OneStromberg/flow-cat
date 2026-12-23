@@ -264,6 +264,9 @@
 /* iPhone: an empty date field has no height and its text sits in the middle. */
 .v2 .tin input[type=date] { -webkit-appearance: none; appearance: none; width: 100%; min-height: 26px; text-align: start; }
 .v2 .tin input[type=date]::-webkit-date-and-time-value { text-align: start; min-height: 1.4em; }
+.v2 .more form :is(input, select, button) { min-height: 46px; }
+/* A phone held sideways: two columns would cut the tables. */
+@media (min-width: 840px) and (max-width: 999.98px) { .v2 .main .cols { grid-template-columns: minmax(0, 1fr); } }
 /* Hours */
 .v2 .monthbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .v2 .monthbar b { flex: 1; text-align: center; font-weight: 600; font-size: 18px; }

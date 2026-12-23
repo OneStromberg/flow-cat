@@ -14,6 +14,7 @@ const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2)
 
 function todayText(p: TeamPerson) {
   const t = p.today;
+  if (p.invited) return 'Invited, not signed up yet';
   if (!t) return 'Free today';
   const at = <bdi>{t.location}</bdi>;
   switch (t.state) {
