@@ -1,8 +1,12 @@
-import { ManagerSoon } from '../manager-soon';
+import { requireV2Manager } from '../../../lib/v2/gate';
+import { getRequestGateway, COMPANY_TZ } from '../../../lib/sheets';
+import { loadSchedule } from '../../../lib/v2/schedule';
+import { ScheduleClient } from './schedule-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default function Page() {
-  return <ManagerSoon tab="schedule" comes="The new schedule comes in release 2, with one-day shifts and clean-up." links={[['/admin/shifts', 'Open the current schedule']]} />;
+export default async function SchedulePage() {
+  const me = await requireV2Manager();
+  return <ScheduleClient me={me} first={await loadSchedule(getRequestGateway(), COMPANY_TZ)} />;
 }

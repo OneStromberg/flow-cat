@@ -1,33 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import useSWR from 'swr';
-import type { QueueItem, Slot, TodayData } from '../../../lib/v2/today';
-import { swrFetcher, UnauthorizedError } from '../../../lib/swr-fetcher';
+import type { QueueItem, TodayData, Slot } from '../../../lib/v2/today';
 import { ManagerShell, type Me } from '../manager-shell';
-import { Cat, Icon, telHref, type IconName } from '../ui';
+import { callTo, days, lateText, longDay, Offline, Pill, StatePill, useServer, useToast } from '../parts';
+import { Cat, Icon } from '../ui';
 import { CoverSheet, type CoverFor } from './cover-sheet';
 
 const WAIT_MINS = 15;
 const WAIT_KEY = 'v2-wait';
-
-const day = (iso: string, o: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) => new Intl.DateTimeFormat('en-GB', { ...o, timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
-const days = (from: string, to: string) => (from === to ? day(from) : from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))}–${day(to)}` : `${day(from)} – ${day(to)}`);
-const lateText = (mins: number) => (mins < 60 ? `${mins} min late` : `${Math.floor(mins / 60)} h ${mins % 60} min late`);
-const callTo = (phone: string) => telHref(`+${phone.replace(/\D/g, '')}`);
-
-const Pill = ({ look = '', icon, children }: { look?: string; icon?: IconName; children: ReactNode }) => <span className={`pill ${look}`}>{icon && <Icon name={icon} />}{children}</span>;
-
-function StatePill({ slot }: { slot: Slot }) {
-  switch (slot.state) {
-    case 'on': return <Pill look="ok" icon="check">In {slot.time}</Pill>;
-    case 'late': return <Pill look={slot.mins > 15 ? 'now' : 'next'} icon="clock">{lateText(slot.mins)}</Pill>;
-    case 'open': return <Pill look="next" icon="user">Needs a guard</Pill>;
-    case 'coming': return <Pill look="next">On the way</Pill>;
-    case 'overdue': return <Pill look="next" icon="alert">No check-out</Pill>;
-    default: return <Pill>Starts {slot.start}</Pill>;
-  }
-}
 
 /** "Wait 15 min" hides a late guard for a while, on this phone only. */
 function useWait(): [Record<string, number>, (key: string, until: number | null) => void] {
@@ -43,21 +24,12 @@ function useWait(): [Record<string, number>, (key: string, until: number | null)
 }
 
 export function TodayClient({ me, first }: { me: Me; first: TodayData }) {
-  const { data = first, error, mutate } = useSWR<TodayData>('/api/v2/today', swrFetcher, {
-    fallbackData: first,
-    refreshInterval: 60_000,
-    onError: (e) => { if (e instanceof UnauthorizedError) window.location.href = '/login?next=/v2'; },
-  });
+  const { data = first, error, mutate } = useServer<TodayData>('/api/v2/today', first);
+  useEffect(() => { const id = setInterval(() => { if (document.visibilityState === 'visible') void mutate(); }, 60_000); return () => clearInterval(id); }, [mutate]);
   const [cover, setCover] = useState<CoverFor | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useToast();
   const [saving, setSaving] = useState('');
   const [wait, setWait] = useWait();
-  useEffect(() => {
-    if (!toast) return;
-    const id = setTimeout(() => setToast(''), 5000);
-    return () => clearTimeout(id);
-  }, [toast]);
-
   async function decide(q: Extract<QueueItem, { kind: 'leave' }>, status: 'approved' | 'denied') {
     setSaving(q.id);
     try {
@@ -126,8 +98,8 @@ export function TodayClient({ me, first }: { me: Me; first: TodayData }) {
   };
 
   return (
-    <ManagerShell me={me} tab="today" sub={<>{day(data.today, { weekday: 'long', day: 'numeric', month: 'short' })}, {data.clock}</>}>
-        {error && <div className="line now" role="alert" style={{ marginBottom: 12 }}><Icon name="alert" /><span>Not updated since {data.clock}. Check the connection.</span><button type="button" className="lk" onClick={() => void mutate()}>Try again</button></div>}
+    <ManagerShell me={me} tab="today" sub={<>{longDay(data.today)}, {data.clock}</>}>
+      <Offline error={error} retry={() => void mutate()} />
         <div className="cols">
           <div className="col">
             {queue.length > 0 && <h2 className="lab">Needs you <span>{queue.length} to decide</span></h2>}
@@ -158,7 +130,7 @@ export function TodayClient({ me, first }: { me: Me; first: TodayData }) {
           </div>
         </div>
       {cover && <CoverSheet want={cover} testMode={me.testMode} onClose={() => { setCover(null); void mutate(); }} />}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {toast}
     </ManagerShell>
   );
 }

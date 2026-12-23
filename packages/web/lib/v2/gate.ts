@@ -4,7 +4,7 @@ import type { Worker } from '@scourage/worklog-core';
 import { requireWorker } from '../session';
 import { getGateway } from '../sheets';
 import { asV2 } from './held';
-import { isTester } from './testers';
+import { isTester, messagesToAll } from './testers';
 
 export const isManager = (w: Worker): boolean => w.role === 'manager' || w.role === 'admin';
 
@@ -15,6 +15,13 @@ export async function requireV2Worker(): Promise<Worker> {
   if (!isTester(worker.phone)) notFound();
   if (worker.onboarding) redirect('/onboarding');
   return worker;
+}
+
+/** What a manager's page needs to know about who is looking. Guards are sent to their own screen. */
+export async function requireV2Manager(): Promise<{ name: string; phone: string; role: string; testMode: boolean }> {
+  const worker = await requireV2Worker();
+  if (!isManager(worker)) redirect('/v2/shift');
+  return { name: worker.name, phone: worker.phone, role: worker.role === 'admin' ? 'Admin' : 'Manager', testMode: !messagesToAll() };
 }
 
 /**

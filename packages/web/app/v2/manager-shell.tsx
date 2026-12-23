@@ -11,13 +11,14 @@ const TABS: Array<[Tab, IconName, string]> = [['today', 'today', 'Today'], ['sch
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('');
 
 /** The frame of every manager page: title, tabs (a side bar on a computer) and the account panel. */
-export function ManagerShell({ me, tab, sub, children }: { me: Me; tab: Tab; sub?: ReactNode; children: ReactNode }) {
+export function ManagerShell({ me, tab, sub, actions, children }: { me: Me; tab: Tab; sub?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   const [account, setAccount] = useState(false);
   return (
     <div className="mgr" lang="en">
       <main className="main">
         <div className="head">
           <div><h1>{TABS.find(([id]) => id === tab)![2]}</h1>{sub && <p>{sub}</p>}</div>
+          {actions && <div className="hb">{actions}</div>}
           <button type="button" className="av" onClick={() => setAccount(true)} aria-label={`${me.name}: account`}>{initials(me.name)}</button>
         </div>
         {children}

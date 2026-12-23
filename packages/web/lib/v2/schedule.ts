@@ -3,6 +3,7 @@ import {
   listAssignments, listAttendance, listCoverRequests, listHolidays, listInstances, listPlaces, listTemplates, listWorkers, todayISO,
   type ShiftInstance, type ShiftTemplate,
 } from '@scourage/worklog-core';
+import { formatHmInTz } from '../format-time';
 import { slotMaker, type Slot } from './today';
 
 export interface ScheduleShift {
@@ -12,6 +13,8 @@ export interface ScheduleShift {
 export interface SiteOption { name: string; times: Array<{ start: string; end: string }> }
 export interface ScheduleData {
   today: string;
+  /** Company time now, HH:MM. */
+  clock: string;
   days: Array<{ date: string; holiday: string; shifts: ScheduleShift[] }>;
   sites: SiteOption[];
 }
@@ -59,7 +62,7 @@ export async function loadSchedule(gw: SheetsGateway, tz: string, week?: string,
   const role = new Map(templates.map((t) => [t.id, t.label]));
   const live = instances.filter((i) => i.status !== 'cancelled').sort((a, b) => a.start.localeCompare(b.start) || a.location.localeCompare(b.location, 'he'));
   return {
-    today,
+    today, clock: formatHmInTz(new Date(now).toISOString(), tz),
     days: Array.from({ length: 7 }, (_, n) => addDays(from, n)).map((date) => ({
       date, holiday: holidays.find((h) => h.date === date)?.name ?? '',
       shifts: live.filter((i) => i.date === date).map((i) => ({
