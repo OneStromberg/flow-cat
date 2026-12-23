@@ -22,7 +22,7 @@
 .v2 .btn { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 48px; padding: 8px 14px; border-radius: 14px; font-weight: 600; line-height: 1.2; text-align: center; transition: transform .12s var(--ease); }
 .v2 .btn:active { transform: scale(.97); }
 .v2 .btn[disabled] { opacity: .55; transform: none; }
-.v2 .btn small { color: inherit; white-space: nowrap; font-weight: 500; }
+.v2 .btn small { display: inline-block; color: inherit; white-space: nowrap; font-weight: 500; }
 .v2 .pri { background: var(--brand); color: #fff; }
 .v2 .soft { background: var(--brand-soft); color: var(--brand-ink); }
 .v2 .out { border: 1.5px solid var(--edge); background: var(--surface); }
@@ -168,6 +168,6 @@
   .v2 .mgr .tabs .i { font-size: 16px; }
   .v2 .rail-top { font-size: 0; padding-bottom: 8px; }
 }
-@keyframes v2-up { from { transform: translateY(40%); opacity: .4; } }
+@keyframes v2-up { from { transform: translateY(100%); } }
 @keyframes v2-in { from { opacity: 0; transform: translateY(12px); } }
 @media (prefers-reduced-motion: reduce) { .v2 *, .v2 *::before, .v2 *::after { animation: none !important; transition: none !important; } }

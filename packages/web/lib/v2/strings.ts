@@ -70,3 +70,7 @@ export function fmtMeters(meters: number, lang: Lang): string {
 
 /** The shared texts carry emoji (✅ ❌ 📍 ✓); the new design uses its own icons. */
 export const plain = (s: string): string => s.replace(/[\p{Extended_Pictographic}\uFE0F✓]/gu, '').trim();
+
+/** Keeps a name or a time range in its own direction inside Hebrew text. */
+export const isolate = (s: string): string => `\u2068${s}\u2069`;
+export const ltr = (s: string): string => `\u2066${s}\u2069`;
