@@ -1,10 +1,10 @@
 import 'server-only';
 import { notFound, redirect } from 'next/navigation';
-import { listWorkers, type Worker } from '@scourage/worklog-core';
+import type { Worker } from '@scourage/worklog-core';
 import { requireWorker } from '../session';
 import { getGateway } from '../sheets';
-import { withHeldMessages } from './held';
-import { isTester, messagesToAll } from './testers';
+import { asV2 } from './held';
+import { isTester } from './testers';
 
 export const isManager = (w: Worker): boolean => w.role === 'manager' || w.role === 'admin';
 
@@ -26,8 +26,6 @@ export function v2Route(handler: (req: Request) => Promise<Response>) {
     const worker = await requireWorker();
     if (!worker || !worker.active) return Response.json({ error: 'unauthorized' }, { status: 401 });
     if (!isTester(worker.phone)) return Response.json({ error: 'not found' }, { status: 404 });
-    if (messagesToAll()) return handler(req);
-    const testers = (await listWorkers(getGateway())).filter((w) => w.active && isTester(w.phone));
-    return withHeldMessages(testers, () => handler(req));
+    return asV2(getGateway(), () => handler(req));
   };
 }

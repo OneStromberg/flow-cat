@@ -1,0 +1,118 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Attendance, Call, CoverRequest, Leave, Place, ShiftAssignment, ShiftInstance, Worker } from '@scourage/worklog-core';
+import { buildToday, type TodayInput } from './today';
+
+const NOW = Date.parse('2026-12-22T08:12:00Z');
+const inst = (id: string, start: string, end: string, over: Partial<ShiftInstance> = {}): ShiftInstance =>
+  ({ id, templateId: 't', location: 'Mall', date: '2026-12-22', start, end, headcount: 1, status: 'scheduled', ...over });
+const asg = (instanceId: string, employeePhone: string, confirmed: '' | 'yes' | 'no' = ''): ShiftAssignment =>
+  ({ instanceId, employeePhone, source: 'manual', status: 'assigned', rate: '', confirmed });
+const att = (instanceId: string, employeePhone: string, inAt: string, outAt = ''): Attendance =>
+  ({ id: instanceId + employeePhone, instanceId, employeePhone, date: '2026-12-22', checkInAt: `2026-12-22T${inAt}:00Z`, checkOutAt: outAt && `2026-12-22T${outAt}:00Z`, status: outAt ? 'closed' : 'open', hours: '' }) as Attendance;
+const worker = (phone: string, name: string): Worker => ({ phone, name, greeting: '', places: [], active: true, teudatZeut: '' });
+const build = (o: Partial<TodayInput>, now = NOW) => buildToday({
+  now, tz: 'UTC', instances: [], assignments: [], attendance: [], workers: [worker('1', 'Ann'), worker('2', 'Bob')],
+  places: [], templates: [], leaves: [], calls: [], covers: [], ...o,
+});
+
+test('on time, late and later: counted, and only the late one needs a decision', () => {
+  const d = build({
+    instances: [inst('a', '07:00', '15:00'), inst('b', '08:00', '16:00'), inst('c', '15:00', '23:00')],
+    assignments: [asg('a', '1'), asg('b', '2'), asg('c', '1')],
+    attendance: [att('a', '1', '07:03')],
+  });
+  assert.deepEqual(d.counts, { on: 1, late: 1, open: 0, later: 1 });
+  assert.equal(d.queue.length, 1);
+  assert.equal(d.queue[0].kind, 'late');
+  assert.equal(d.queue[0].kind === 'late' && d.queue[0].slot.mins, 12);
+  assert.equal(d.queue[0].kind === 'late' && d.queue[0].slot.person?.name, 'Bob');
+});
+
+test('late starts after the grace period of the site', () => {
+  const o = { instances: [inst('b', '08:00', '16:00')], assignments: [asg('b', '2')] };
+  assert.equal(build(o, Date.parse('2026-12-22T08:09:00Z')).counts.late, 0);
+  assert.equal(build({ ...o, places: [{ name: 'Mall', graceMins: '20' } as Place] }).counts.late, 0);
+  assert.equal(build({ ...o, places: [{ name: 'Mall', graceMins: '5' } as Place] }).counts.late, 1);
+});
+
+test('what a late guard said on the phone today is shown with them', () => {
+  const call = { workerPhone: '2', isSpam: false, createdAt: '2026-12-22T08:05:00Z', summary: 'Bus is stuck' } as Call;
+  const old = { ...call, createdAt: '2026-12-21T08:05:00Z', summary: 'Yesterday' };
+  const d = build({ instances: [inst('b', '08:00', '16:00')], assignments: [asg('b', '2')], calls: [old, call] });
+  assert.deepEqual(d.queue[0].kind === 'late' && d.queue[0].said, { time: '08:05', text: 'Bus is stuck' });
+});
+
+test('missing people: headcount not filled, today and tomorrow', () => {
+  const d = build({
+    instances: [inst('a', '20:00', '08:00', { headcount: 2 }), inst('b', '09:00', '17:00', { date: '2026-12-23' }), inst('x', '09:00', '17:00', { status: 'cancelled' })],
+    assignments: [asg('a', '1')],
+  });
+  assert.equal(d.counts.open, 1); // tomorrow is in the queue but not in today's counts
+  assert.equal(d.counts.later, 1);
+  assert.deepEqual(d.queue.map((q) => q.kind === 'open' && [q.slot.instanceId, q.slot.date, q.urgent]), [['a', '2026-12-22', false], ['b', '2026-12-23', false]]);
+});
+
+test('someone who said they cannot come leaves an open place, with the reason', () => {
+  const d = build({ instances: [inst('b', '09:00', '17:00', { date: '2026-12-23' })], assignments: [asg('b', '2', 'no')] });
+  const q = d.queue[0];
+  assert.ok(q.kind === 'open');
+  assert.equal(q.because?.state, 'cant');
+  assert.equal(q.because?.person?.name, 'Bob');
+});
+
+test('leaving early leaves the site without a guard until the end of the shift', () => {
+  const o = { instances: [inst('b', '06:00', '16:00')], assignments: [asg('b', '2')], attendance: [att('b', '2', '06:00', '08:00')] };
+  const d = build(o);
+  assert.deepEqual(d.counts, { on: 0, late: 0, open: 1, later: 0 });
+  assert.ok(d.queue[0].kind === 'open' && d.queue[0].urgent && d.queue[0].because?.state === 'left');
+  assert.equal(build(o, Date.parse('2026-12-22T16:30:00Z')).queue.length, 0); // over: nothing to cover any more
+  // A few minutes before the end is not "early".
+  assert.equal(build({ ...o, instances: [inst('b', '06:00', '08:15')] }).queue.length, 0);
+});
+
+test('an extra guard already covers for the one who left', () => {
+  const d = build({ instances: [inst('b', '06:00', '16:00')], assignments: [asg('b', '1'), asg('b', '2')], attendance: [att('b', '2', '06:00', '08:00'), att('b', '1', '08:05')] });
+  assert.equal(d.counts.open, 0);
+  assert.equal(d.counts.on, 1);
+});
+
+test('forgotten check-out is in the queue, a night shift from yesterday is still on', () => {
+  const night = inst('n', '23:00', '09:00', { date: '2026-12-21' });
+  const day = inst('d', '00:00', '07:00');
+  const d = build({ instances: [night, day], assignments: [asg('n', '1'), asg('d', '2')], attendance: [att('n', '1', '00:00'), att('d', '2', '00:00')] });
+  assert.equal(d.counts.on, 1);
+  assert.deepEqual(d.queue.map((q) => q.kind), ['overdue']);
+});
+
+test('cover that said yes is on the way, not late; a request still open is marked', () => {
+  const cover = (o: Partial<CoverRequest>): CoverRequest => ({ id: 'cv', instanceId: 'b', freedPhone: '2', source: 'v2', status: 'open', filledBy: '', filledAt: '', ...o });
+  const o = { instances: [inst('b', '08:00', '16:00')] };
+  const coming = build({ ...o, assignments: [asg('b', '1')], covers: [cover({ status: 'filled', filledBy: '1', filledAt: '2026-12-22T08:10:00Z' })] });
+  assert.equal(coming.counts.later, 1);
+  assert.equal(coming.queue.length, 0);
+  assert.equal(coming.sites[0].slots[0].state, 'coming');
+  const waiting = build({ ...o, assignments: [asg('b', '2')], covers: [cover({})] });
+  assert.equal(waiting.queue[0].kind === 'late' && waiting.queue[0].asked, true);
+});
+
+test('leave requests come last, with the number of shifts on those days', () => {
+  const leave = (o: Partial<Leave>): Leave => ({ id: 'l', employeePhone: '1', type: 'vacation', from: '2026-12-23', to: '2026-12-24', status: 'pending', reason: 'Family', ...o });
+  const d = build({
+    instances: [inst('b', '08:00', '16:00'), inst('c', '09:00', '17:00', { date: '2026-12-23' }), inst('e', '09:00', '17:00', { date: '2026-12-24' })],
+    assignments: [asg('b', '2'), asg('c', '1'), asg('e', '1')],
+    leaves: [leave({}), leave({ id: 'past', from: '2026-12-01', to: '2026-12-02' })],
+  });
+  assert.deepEqual(d.queue.map((q) => q.kind), ['late', 'leave']);
+  assert.equal(d.queue[1].kind === 'leave' && d.queue[1].shifts, 2);
+});
+
+test('sites: finished shifts are left out, the same phone written differently still matches', () => {
+  const d = build({
+    instances: [inst('a', '05:00', '07:00'), inst('b', '07:00', '15:00', { location: 'Tower' })],
+    assignments: [asg('a', '1'), asg('b', '972501234567')],
+    attendance: [att('a', '1', '05:00', '07:00'), att('b', '0501234567', '07:00')],
+    workers: [worker('972501234567', 'Cat')],
+  });
+  assert.deepEqual(d.sites.map((s) => [s.name, s.slots.map((x) => x.state)]), [['Tower', ['on']]]);
+});

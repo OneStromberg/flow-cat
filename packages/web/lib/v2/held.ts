@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Worker } from '@scourage/worklog-core';
+import type { SheetsGateway } from '@scourage/sheets-helper';
+import { listWorkers, type Worker } from '@scourage/worklog-core';
+import { isTester, messagesToAll } from './testers';
 
 /**
  * While the new design is tried on real data, nothing done in /v2 may message a real guard or the managers' group.
@@ -10,6 +12,12 @@ const holding = new AsyncLocalStorage<Worker[]>();
 
 export function withHeldMessages<T>(testers: Worker[], fn: () => Promise<T>): Promise<T> {
   return holding.run(testers, fn);
+}
+
+/** Runs `fn` the way /v2 does: messages reach testers only, until V2_MESSAGES=all. */
+export async function asV2<T>(gw: SheetsGateway, fn: () => Promise<T>): Promise<T> {
+  if (messagesToAll()) return fn();
+  return withHeldMessages((await listWorkers(gw)).filter((w) => w.active && isTester(w.phone)), fn);
 }
 
 /** The only people who may get messages now, or null when messages are not held. */

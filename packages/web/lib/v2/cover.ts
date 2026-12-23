@@ -1,0 +1,101 @@
+import type { SheetsGateway } from '@scourage/sheets-helper';
+import {
+  addCoverRequest, claimCover, instancesOverlap, isOnLeave, listAssignments, listAttendance, listCoverRequests, listInstances, listLeave, listWorkers,
+  normalizePhone, removeAssignment, shiftEndMs, type CoverRequest, type ShiftInstance, type Worker,
+} from '@scourage/worklog-core';
+import { sendOfferToChatIds } from '../telegram';
+import { chatHeld } from './held';
+
+export interface Candidate { phone: string; name: string; knows: boolean; canMessage: boolean; hours: number }
+export type CoverError = 'shift gone' | 'not free' | 'nobody reachable' | 'taken';
+type Fail = { ok: false; error: CoverError };
+
+/** Marks requests made in the new design; the older day-off flow keeps its own handling. */
+const SOURCE = 'v2';
+export const isV2Cover = (c: Pick<CoverRequest, 'source'>): boolean => c.source === SOURCE;
+
+const same = (a: string, b: string) => normalizePhone(a) === normalizePhone(b);
+const chatOf = (w: Worker) => (w.telegramChatId ?? '').trim();
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+async function load(gw: SheetsGateway, instanceId: string, tz: string, now: number): Promise<{ ok: true; instance: ShiftInstance; workers: Worker[] } | Fail> {
+  const instance = (await listInstances(gw, { from: '0000-01-01', to: '9999-12-31' })).find((i) => i.id === instanceId);
+  if (!instance || instance.status === 'cancelled' || now >= shiftEndMs(instance.date, instance.start, instance.end, tz)) return { ok: false, error: 'shift gone' };
+  const [workers, assignments, near, leaves] = await Promise.all([
+    listWorkers(gw), listAssignments(gw), listInstances(gw, { from: addDays(instance.date, -1), to: addDays(instance.date, 1) }), listLeave(gw, { status: 'approved' }),
+  ]);
+  const byId = new Map(near.filter((i) => i.status !== 'cancelled').map((i) => [i.id, i]));
+  // On this shift already, or on another one at the same time.
+  const busy = new Set(assignments.filter((a) => {
+    const other = byId.get(a.instanceId);
+    return a.instanceId === instance.id || (other && instancesOverlap(other, instance));
+  }).map((a) => normalizePhone(a.employeePhone)));
+  return {
+    ok: true, instance,
+    workers: workers.filter((w) => w.active && !w.onboarding && w.role !== 'admin' && !busy.has(normalizePhone(w.phone)) && !isOnLeave(leaves, w.phone, instance.date)),
+  };
+}
+
+/** Offers from the new design still waiting for a yes, for this place on this shift. */
+const openRequests = async (gw: SheetsGateway, instanceId: string, replace: string) =>
+  (await listCoverRequests(gw)).filter((c) => c.instanceId === instanceId && c.status === 'open' && isV2Cover(c) && same(c.freedPhone, replace));
+
+/** Who could take this shift: those who know the site first, then those a message can reach, then the least worked this month. */
+export async function eligibleForCover(gw: SheetsGateway, instanceId: string, tz: string, now = Date.now()): Promise<{ ok: true; people: Candidate[] } | Fail> {
+  const r = await load(gw, instanceId, tz, now);
+  if (!r.ok) return r;
+  const worked = new Map<string, number>();
+  for (const a of await listAttendance(gw, { from: `${r.instance.date.slice(0, 7)}-01`, to: r.instance.date })) {
+    const k = normalizePhone(a.employeePhone);
+    worked.set(k, (worked.get(k) ?? 0) + (Number(a.hours) || 0));
+  }
+  const people = r.workers.map((w): Candidate => ({
+    phone: w.phone, name: w.name || w.phone, knows: w.places.includes(r.instance.location), canMessage: !!chatOf(w),
+    hours: Math.round(worked.get(normalizePhone(w.phone)) ?? 0),
+  }));
+  return { ok: true, people: people.sort((a, b) => Number(b.knows) - Number(a.knows) || Number(b.canMessage) - Number(a.canMessage) || a.hours - b.hours || a.name.localeCompare(b.name)) };
+}
+
+/** Offers the shift to the chosen guards in Telegram. The first to tap the button gets it (telegram webhook → claimCover). */
+export async function askCover(gw: SheetsGateway, p: { instanceId: string; replace: string; phones: string[]; tz: string }): Promise<{ ok: true; sent: number } | Fail> {
+  const r = await load(gw, p.instanceId, p.tz, Date.now());
+  if (!r.ok) return r;
+  const chats = r.workers.filter((w) => p.phones.some((x) => same(x, w.phone))).map(chatOf).filter((c) => c && !chatHeld(c));
+  if (!chats.length) return { ok: false, error: 'nobody reachable' };
+  // Asking more people reuses the offer that is still open, so one place can only be taken once.
+  const cover = (await openRequests(gw, p.instanceId, p.replace))[0] ?? await addCoverRequest(gw, p.instanceId, p.replace, SOURCE);
+  const { location, date, start, end } = r.instance;
+  const sent = await sendOfferToChatIds(chats, `🆘 Нужна замена\n📍 ${location}\n📅 ${date.slice(8, 10)}.${date.slice(5, 7)} ${start}–${end}`,
+    { inline_keyboard: [[{ text: '✅ Беру смену', callback_data: `cover:${cover.id}` }]] });
+  return { ok: true, sent };
+}
+
+/** Puts one guard on the shift now. Goes through a cover request too, so "who replaced whom" is kept in one place. */
+export async function assignCover(gw: SheetsGateway, p: { instanceId: string; replace: string; phone: string; by: string; tz: string }): Promise<{ ok: true } | Fail> {
+  const r = await load(gw, p.instanceId, p.tz, Date.now());
+  if (!r.ok) return r;
+  const worker = r.workers.find((w) => same(w.phone, p.phone));
+  if (!worker) return { ok: false, error: 'not free' };
+  // Earlier offers for this shift stop here: a tap on them now answers "already taken".
+  const waiting = await openRequests(gw, p.instanceId, p.replace);
+  const requests = waiting.length ? waiting : [await addCoverRequest(gw, p.instanceId, p.replace, SOURCE)];
+  let done: CoverRequest | null = null;
+  for (const c of requests) {
+    const claim = await claimCover(gw, c.id, worker.phone, p.by);
+    if (claim.ok) done = claim.cover;
+  }
+  if (!done) return { ok: false, error: 'taken' };
+  await finishCover(gw, done);
+  return { ok: true };
+}
+
+/** Someone took the shift: the guard they replace comes off it, unless that guard did check in (their hours stay). */
+export async function finishCover(gw: SheetsGateway, cover: Pick<CoverRequest, 'instanceId' | 'freedPhone'>): Promise<void> {
+  if (!cover.freedPhone) return;
+  const came = (await listAttendance(gw, { instanceId: cover.instanceId })).some((a) => same(a.employeePhone, cover.freedPhone));
+  if (!came) await removeAssignment(gw, cover.instanceId, cover.freedPhone);
+}

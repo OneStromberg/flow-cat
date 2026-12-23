@@ -11,6 +11,8 @@ import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPl
 import { decideAction } from '../../../../lib/agent/actions';
 import { isForHermes, forwardToHermes, isTelegramSecret } from '../../../../lib/hermes-forward';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
+import { finishCover, isV2Cover } from '../../../../lib/v2/cover';
+import { asV2 } from '../../../../lib/v2/held';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -161,7 +163,11 @@ export async function POST(req: Request) {
             if (r.ok) {
               const inst = (await listInstances(gw, { from: '0000-01-01', to: '9999-12-31' })).find((i) => i.id === r.instanceId);
               await answerCallbackQuery(cq.id, 'Смена ваша! Спасибо.', true);
-              await tellManagers(gw, `👍 ${worker.name || worker.phone} берёт смену ${inst ? shiftLine(inst) : r.instanceId}`);
+              const tell = () => tellManagers(gw, `👍 ${worker.name || worker.phone} берёт смену ${inst ? shiftLine(inst) : r.instanceId}`);
+              if (isV2Cover(r.cover)) {
+                await finishCover(gw, r.cover);
+                await asV2(gw, tell);
+              } else await tell();
             } else {
               await answerCallbackQuery(cq.id, r.reason === 'taken' ? 'Смену уже взял кто-то другой' : 'Предложение не найдено', true);
             }
