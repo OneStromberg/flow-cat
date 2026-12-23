@@ -244,6 +244,13 @@
 .v2 .chip.ok span, .v2 .chip.next span { color: inherit; }
 
 /* Hours */
+.v2 .monthbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.v2 .monthbar b { flex: 1; text-align: center; font-weight: 600; font-size: 18px; }
+.v2 .monthbar small { display: block; font-weight: 400; }
+.v2 .monthbar .ic:disabled { opacity: .35; }
+.v2 .tb small { display: block; font-size: 13px; }
+@media (max-width: 839.98px) { .v2 .only-wide-cell { display: none; } }
+@media (min-width: 840px) { .v2 .only-phone-cell { display: none !important; } .v2 .monthbar { max-width: 420px; } .v2 .main > .sw2 { max-width: 360px; } }
 .v2 .lab.fs { color: var(--away-ink); }
 .v2 .list.fs { background: var(--away-soft); border-color: transparent; }
 .v2 .list.fs .row { border-color: #d9c9f7; }
@@ -302,7 +309,6 @@
   .v2 .tb table { font-size: 15px; }
   .v2 .tb th { padding: 12px 14px 10px 0; }
   .v2 .tb td { padding: 8px 14px 8px 0; }
-  .v2 .tb td[dir=auto] { padding: 8px 0 8px 0; padding-inline-end: 14px; }
 }
 /* A phone on its side: the bar keeps only icons */
 @media (min-width: 840px) and (max-height: 520px) {

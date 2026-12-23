@@ -1,8 +1,11 @@
-import { ManagerSoon } from '../manager-soon';
+import { todayISO } from '@scourage/worklog-core';
+import { requireV2Manager } from '../../../lib/v2/gate';
+import { COMPANY_TZ } from '../../../lib/sheets';
+import { HoursClient } from './hours-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default function Page() {
-  return <ManagerSoon tab="hours" comes="Records come in release 2; approval and reports in release 3." links={[['/admin/attendance', 'Open current attendance'], ['/admin/payroll', 'Open current payroll']]} />;
+export default async function HoursPage() {
+  return <HoursClient me={await requireV2Manager()} today={todayISO(COMPANY_TZ)} />;
 }
