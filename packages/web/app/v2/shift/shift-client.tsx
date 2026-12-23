@@ -90,12 +90,16 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
     return c && <a className="btn soft" href={telHref(c.phone)}><Icon name="phone" /><span>{c.label}{c.shown && <> <small dir="ltr">{c.shown}</small></>}</span></a>;
   };
 
-  async function tell(key: string, body: unknown): Promise<boolean> {
+  async function tell(key: string, body: unknown): Promise<'sent' | 'repeat' | 'failed'> {
     setTold((s) => ({ ...s, [key]: 'sending' }));
-    let ok = false;
-    try { ok = (await post('/api/v2/help', body)).ok; } catch { /* shown below */ }
-    setTold((s) => ({ ...s, [key]: ok ? 'sent' : 'failed' }));
-    return ok;
+    let result: 'sent' | 'repeat' | 'failed' = 'failed';
+    try {
+      const res = await post('/api/v2/help', body);
+      // The server passes on one message per shift every 10 minutes and says when it kept one back.
+      if (res.ok) result = ((await res.json().catch(() => ({}))) as { repeat?: boolean }).repeat ? 'repeat' : 'sent';
+    } catch { /* shown below */ }
+    setTold((s) => ({ ...s, [key]: result === 'failed' ? 'failed' : 'sent' }));
+    return result;
   }
   const tellButton = (id: string, who: Contact, body: () => unknown) => (
     told[id] === 'sent'
@@ -253,9 +257,9 @@ export function ShiftClient({ lang, manager }: { lang: Lang; manager: boolean })
         <Sheet title={g('howLate', lang)} onClose={() => setOpen(null)}>
           {[10, 20, 30, 60].map((m) => (
             <button key={m} type="button" className="btn soft" disabled={told.late === 'sending'} onClick={async () => {
-              const ok = await tell('late', { instanceId: open.item.instance.id, kind: 'other', problem: m === 60 ? 'Опаздывает на час или больше' : `Опаздывает на ${m} мин` });
+              const result = await tell('late', { instanceId: open.item.instance.id, kind: 'other', problem: m === 60 ? 'Опаздывает на час или больше' : `Опаздывает на ${m} мин` });
               setOpen(null);
-              setToast(ok ? g('lateSent', lang) : t('checkin.network', lang));
+              setToast(result === 'failed' ? t('checkin.network', lang) : g(result === 'repeat' ? 'lateRepeat' : 'lateSent', lang));
             }}>{m === 60 ? g('hourOrMore', lang) : fmtMins(m, lang)}</button>
           ))}
           <button type="button" className="btn out" onClick={() => setOpen(null)}>{t('common.cancel', lang)}</button>

@@ -1,7 +1,7 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
   addCoverRequest, claimCover, instancesOverlap, isOnLeave, listAssignments, listAttendance, listCoverRequests, listInstances, listLeave, listWorkers,
-  normalizePhone, removeAssignment, shiftEndMs, type CoverRequest, type ShiftInstance, type Worker,
+  normalizePhone, removeAssignment, shiftEndMs, type CoverClaim, type CoverRequest, type ShiftInstance, type Worker,
 } from '@scourage/worklog-core';
 import { sendOfferToChatIds } from '../telegram';
 import { chatHeld } from './held';
@@ -40,10 +40,6 @@ async function load(gw: SheetsGateway, instanceId: string, tz: string, now: numb
   };
 }
 
-/** Offers from the new design still waiting for a yes, for this place on this shift. */
-const openRequests = async (gw: SheetsGateway, instanceId: string, replace: string) =>
-  (await listCoverRequests(gw)).filter((c) => c.instanceId === instanceId && c.status === 'open' && isV2Cover(c) && same(c.freedPhone, replace));
-
 /** Who could take this shift: those who know the site first, then those a message can reach, then the least worked this month. */
 export async function eligibleForCover(gw: SheetsGateway, instanceId: string, tz: string, now = Date.now()): Promise<{ ok: true; people: Candidate[] } | Fail> {
   const r = await load(gw, instanceId, tz, now);
@@ -66,8 +62,7 @@ export async function askCover(gw: SheetsGateway, p: { instanceId: string; repla
   if (!r.ok) return r;
   const chats = r.workers.filter((w) => p.phones.some((x) => same(x, w.phone))).map(chatOf).filter((c) => c && !chatHeld(c));
   if (!chats.length) return { ok: false, error: 'nobody reachable' };
-  // Asking more people reuses the offer that is still open, so one place can only be taken once.
-  const cover = (await openRequests(gw, p.instanceId, p.replace))[0] ?? await addCoverRequest(gw, p.instanceId, p.replace, SOURCE);
+  const cover = await addCoverRequest(gw, p.instanceId, p.replace, SOURCE);
   const { location, date, start, end } = r.instance;
   const sent = await sendOfferToChatIds(chats, `🆘 Нужна замена\n📍 ${location}\n📅 ${date.slice(8, 10)}.${date.slice(5, 7)} ${start}–${end}`,
     { inline_keyboard: [[{ text: '✅ Беру смену', callback_data: `cover:${cover.id}` }]] });
@@ -80,22 +75,46 @@ export async function assignCover(gw: SheetsGateway, p: { instanceId: string; re
   if (!r.ok) return r;
   const worker = r.workers.find((w) => same(w.phone, p.phone));
   if (!worker) return { ok: false, error: 'not free' };
-  // Earlier offers for this shift stop here: a tap on them now answers "already taken".
-  const waiting = await openRequests(gw, p.instanceId, p.replace);
-  const requests = waiting.length ? waiting : [await addCoverRequest(gw, p.instanceId, p.replace, SOURCE)];
-  let done: CoverRequest | null = null;
-  for (const c of requests) {
-    const claim = await claimCover(gw, c.id, worker.phone, p.by);
-    if (claim.ok) done = claim.cover;
-  }
-  if (!done) return { ok: false, error: 'taken' };
-  await finishCover(gw, done);
+  const cover = await addCoverRequest(gw, p.instanceId, p.replace, SOURCE);
+  const claim = await claimCover(gw, cover.id, worker.phone, p.by);
+  if (!claim.ok) return { ok: false, error: 'taken' };
+  await finishCover(gw, claim.cover, p.by);
   return { ok: true };
 }
 
-/** Someone took the shift: the guard they replace comes off it, unless that guard did check in (their hours stay). */
-export async function finishCover(gw: SheetsGateway, cover: Pick<CoverRequest, 'instanceId' | 'freedPhone'>): Promise<void> {
-  if (!cover.freedPhone) return;
-  const came = (await listAttendance(gw, { instanceId: cover.instanceId })).some((a) => same(a.employeePhone, cover.freedPhone));
-  if (!came) await removeAssignment(gw, cover.instanceId, cover.freedPhone);
+/** A guard taps "take the shift" on an offer from the new design: only while the place still needs someone. */
+export async function takeCover(gw: SheetsGateway, cover: CoverRequest, phone: string, tz: string, now = Date.now()): Promise<CoverClaim | { ok: false; reason: 'not_needed' }> {
+  if (cover.status === 'open' && !(await placeOpen(gw, cover.instanceId, cover.freedPhone, tz, now))) return { ok: false, reason: 'not_needed' };
+  const claim = await claimCover(gw, cover.id, phone);
+  if (claim.ok) await finishCover(gw, claim.cover);
+  return claim;
+}
+
+/** Does this shift still need a person? `leaving` does not count unless they checked in after all. */
+async function placeOpen(gw: SheetsGateway, instanceId: string, leaving: string, tz: string, now: number): Promise<boolean> {
+  const instance = (await listInstances(gw, { from: '0000-01-01', to: '9999-12-31' })).find((i) => i.id === instanceId);
+  if (!instance || instance.status === 'cancelled' || now >= shiftEndMs(instance.date, instance.start, instance.end, tz)) return false;
+  const [assignments, records] = await Promise.all([listAssignments(gw, { instanceId }), listAttendance(gw, { instanceId })]);
+  const covering = assignments.filter((a) => {
+    const mine = records.filter((x) => same(x.employeePhone, a.employeePhone));
+    if (mine.length) return mine.some((x) => x.status === 'open'); // here now, or already gone
+    return a.confirmed !== 'no' && !(leaving && same(a.employeePhone, leaving));
+  });
+  return covering.length < (Number(instance.headcount) || 1);
+}
+
+/**
+ * Someone took the shift. The guard they replace comes off it, unless that guard did check in (their hours stay).
+ * When nobody is missing any more, every other open offer for the shift is closed, whoever made it.
+ */
+export async function finishCover(gw: SheetsGateway, cover: CoverRequest, by?: string): Promise<void> {
+  if (cover.freedPhone) {
+    const came = (await listAttendance(gw, { instanceId: cover.instanceId })).some((a) => same(a.employeePhone, cover.freedPhone));
+    if (!came) await removeAssignment(gw, cover.instanceId, cover.freedPhone);
+  }
+  if (await placeOpen(gw, cover.instanceId, '', 'UTC', 0)) return;
+  for (const c of await listCoverRequests(gw)) {
+    // Claimed for the guard who is on the shift already, so it changes nothing but the offer.
+    if (c.instanceId === cover.instanceId && c.status === 'open') await claimCover(gw, c.id, cover.filledBy, by);
+  }
 }

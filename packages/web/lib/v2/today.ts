@@ -153,7 +153,7 @@ const LEAVE_DAYS = 60;
 export async function loadToday(gw: SheetsGateway, tz: string, now = Date.now()): Promise<TodayData> {
   const today = todayISO(tz, new Date(now));
   const leaves = await listLeave(gw, { status: 'pending' });
-  const last = leaves.map((l) => l.to).filter((d) => d > today && d <= addDays(today, LEAVE_DAYS)).sort().pop() ?? today;
+  const last = leaves.map((l) => (l.to < addDays(today, LEAVE_DAYS) ? l.to : addDays(today, LEAVE_DAYS))).sort().pop() ?? today;
   const [instances, assignments, attendance, workers, places, templates, calls, covers] = await Promise.all([
     listInstances(gw, { from: addDays(today, -1), to: last > addDays(today, 1) ? last : addDays(today, 1) }),
     listAssignments(gw), listAttendance(gw, { from: addDays(today, -1), to: today }), listWorkers(gw), listPlaces(gw), listTemplates(gw),

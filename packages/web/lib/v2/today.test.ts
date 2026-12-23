@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Attendance, Call, CoverRequest, Leave, Place, ShiftAssignment, ShiftInstance, Worker } from '@scourage/worklog-core';
-import { buildToday, type TodayInput } from './today';
+import { createMemoryGateway } from '@scourage/sheets-helper';
+import { buildToday, loadToday, type TodayInput } from './today';
 
 const NOW = Date.parse('2026-12-22T08:12:00Z');
 const inst = (id: string, start: string, end: string, over: Partial<ShiftInstance> = {}): ShiftInstance =>
@@ -115,4 +116,16 @@ test('sites: finished shifts are left out, the same phone written differently st
     workers: [worker('972501234567', 'Cat')],
   });
   assert.deepEqual(d.sites.map((s) => [s.name, s.slots.map((x) => x.state)]), [['Tower', ['on']]]);
+});
+
+test('a leave that ends far ahead still counts the shifts it touches', async () => {
+  const gw = createMemoryGateway({
+    Workers: [['phone', 'name'], ['972500000001', 'Ann']], Places: [['place_name', 'active']], ShiftTemplates: [['id', 'location']],
+    ShiftInstances: [['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status'], ['i', 't', 'Mall', '2027-01-05', '08:00', '16:00', '1', 'scheduled']],
+    ShiftAssignments: [['instance_id', 'employee_phone', 'status'], ['i', '972500000001', 'assigned']],
+    Leave: [['id', 'employee_phone', 'type', 'from', 'to', 'status'], ['l', '972500000001', 'vacation', '2026-12-28', '2027-03-20', 'pending']],
+    Attendance: [['id']],
+  });
+  const q = (await loadToday(gw, 'UTC', NOW)).queue.find((x) => x.kind === 'leave');
+  assert.equal(q?.kind === 'leave' && q.shifts, 1);
 });

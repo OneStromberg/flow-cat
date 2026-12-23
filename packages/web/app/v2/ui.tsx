@@ -52,7 +52,12 @@ export function Sheet({ title, onClose, children }: { title: ReactNode; onClose:
     if (d && !d.open) d.showModal();
   }, []);
   return (
-    <dialog ref={ref} className="sheet" onClose={onClose} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <dialog ref={ref} className="sheet" onClose={onClose} onClick={(e) => {
+      // The dialog's own padding and gaps count as the dialog too: close only for a tap outside its box.
+      const box = e.currentTarget.getBoundingClientRect();
+      const outside = e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom;
+      if (e.target === e.currentTarget && outside) onClose();
+    }}>
       <h2 tabIndex={-1} autoFocus>{title}</h2>
       {children}
     </dialog>

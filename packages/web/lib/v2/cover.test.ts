@@ -1,8 +1,8 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway } from '@scourage/sheets-helper';
-import { addCoverRequest, claimCover, listAssignments, listCoverRequests, todayISO, type Worker } from '@scourage/worklog-core';
-import { askCover, assignCover, eligibleForCover, finishCover, isV2Cover } from './cover';
+import { addCoverRequest, claimCover, listAssignments, listCoverRequests, setShiftConfirmation, type Worker } from '@scourage/worklog-core';
+import { askCover, assignCover, eligibleForCover, isV2Cover, takeCover } from './cover';
 import { withHeldMessages } from './held';
 
 const DAY = '2030-01-10'; // far ahead, so nothing here depends on the clock
@@ -70,15 +70,15 @@ test('ask: one offer per chosen guard, never to someone who is not eligible', as
   assert.ok(isV2Cover(cover));
 });
 
-test('ask: asking more people later keeps one offer, so only one guard can take the place', async () => {
+test('ask: asking more people later still means only one guard can take the place', async () => {
   telegramOn();
   const gw = seed();
   await askCover(gw, { instanceId: 'i1', replace: LATE, phones: ['972500000001'], tz: 'UTC' });
   await askCover(gw, { instanceId: 'i1', replace: LATE, phones: ['972500000002'], tz: 'UTC' });
-  const covers = await listCoverRequests(gw);
-  assert.equal(covers.length, 1);
-  assert.equal((await claimCover(gw, covers[0].id, '972500000002')).ok, true);
-  assert.equal((await claimCover(gw, covers[0].id, '972500000001')).ok, false);
+  const [first, second] = await listCoverRequests(gw);
+  assert.equal((await takeCover(gw, second, '972500000002', 'UTC')).ok, true);
+  assert.equal((await takeCover(gw, first, '972500000001', 'UTC')).ok, false);
+  assert.deepEqual((await listAssignments(gw, { instanceId: 'i1' })).map((a) => a.employeePhone), ['972500000002']);
 });
 
 test('ask: when nobody can be reached, no request is left open', async () => {
@@ -96,21 +96,36 @@ test('the first yes takes the shift, and the guard who never came comes off it',
   const gw = seed();
   const cover = await addCoverRequest(gw, 'i1', LATE, 'v2');
   assert.deepEqual((await listAssignments(gw, { instanceId: 'i1' })).map((a) => a.employeePhone), [LATE]); // still on it while waiting
-  const r = await claimCover(gw, cover.id, '972500000001');
-  assert.ok(r.ok);
-  await finishCover(gw, r.cover);
+  assert.ok((await takeCover(gw, cover, '972500000001', 'UTC')).ok);
   assert.deepEqual((await listAssignments(gw, { instanceId: 'i1' })).map((a) => a.employeePhone), ['972500000001']);
   assert.equal((await claimCover(gw, cover.id, '972500000002')).ok, false);
 });
 
-test('a guard who did check in stays on the shift when cover arrives', async () => {
+test('the offer ends when the late guard arrives after all, or the shift is over', async () => {
   const gw = seed();
   await gw.appendRow('Attendance', ['a1', 'i1', LATE, DAY, `${DAY}T08:00:00Z`, '', '', 'open']);
   const cover = await addCoverRequest(gw, 'i1', LATE, 'v2');
-  const r = await claimCover(gw, cover.id, '972500000001');
-  assert.ok(r.ok);
-  await finishCover(gw, r.cover);
+  assert.deepEqual(await takeCover(gw, cover, '972500000001', 'UTC'), { ok: false, reason: 'not_needed' });
+  assert.deepEqual((await listAssignments(gw, { instanceId: 'i1' })).map((a) => a.employeePhone), [LATE]);
+  const other = seed();
+  const late = await addCoverRequest(other, 'i1', LATE, 'v2');
+  assert.deepEqual(await takeCover(other, late, '972500000001', 'UTC', Date.parse(`${DAY}T16:01:00Z`)), { ok: false, reason: 'not_needed' });
+});
+
+test('a guard who left early keeps the hours and the shift, next to the cover', async () => {
+  const gw = seed();
+  await gw.appendRow('Attendance', ['a1', 'i1', LATE, DAY, `${DAY}T08:00:00Z`, `${DAY}T10:00:00Z`, '2', 'closed']);
+  const cover = await addCoverRequest(gw, 'i1', LATE, 'v2');
+  assert.ok((await takeCover(gw, cover, '972500000001', 'UTC')).ok);
   assert.equal((await listAssignments(gw, { instanceId: 'i1' })).length, 2);
+});
+
+test('put back on a shift after "I can\'t": the old answer is gone', async () => {
+  const gw = seed();
+  await setShiftConfirmation(gw, 'i1', LATE, 'no');
+  assert.ok((await assignCover(gw, { instanceId: 'i1', replace: LATE, phone: '972500000001', by: 'boss', tz: 'UTC' })).ok);
+  assert.ok((await assignCover(gw, { instanceId: 'i1', replace: '972500000001', phone: LATE, by: 'boss', tz: 'UTC' })).ok);
+  assert.deepEqual((await listAssignments(gw, { instanceId: 'i1' })).map((a) => [a.employeePhone, a.confirmed]), [[LATE, '']]);
 });
 
 test('assign: puts the guard on the shift at once, records who did it, refuses someone busy', async () => {
@@ -122,12 +137,12 @@ test('assign: puts the guard on the shift at once, records who did it, refuses s
   const rows = await gw.readTab('ShiftAssignments');
   assert.equal(rows.at(-1)![rows[0].indexOf('assigned_by')], 'boss');
   assert.equal((await listCoverRequests(gw))[0].filledBy, '972500000003');
+  assert.equal((await assignCover(gw, { instanceId: 'i1', replace: '972500000003', phone: '972500000001', by: 'boss', tz: 'UTC' })).ok, true); // a second change works too
 });
 
-test('assign: closes the requests still open for that shift, so nobody else can take it', async () => {
+test('assign: closes every offer still open for that shift, also from the day-off flow, so nobody else can take it', async () => {
   const gw = seed();
-  const waiting = await addCoverRequest(gw, 'i1', '', 'v2');
-  assert.ok((await assignCover(gw, { instanceId: 'i1', replace: '', phone: '972500000001', by: 'boss', tz: 'UTC' })).ok);
+  const waiting = await addCoverRequest(gw, 'i1', '972500000005', 'call:c1');
+  assert.ok((await assignCover(gw, { instanceId: 'i1', replace: LATE, phone: '972500000001', by: 'boss', tz: 'UTC' })).ok);
   assert.deepEqual(await claimCover(gw, waiting.id, '972500000002'), { ok: false, reason: 'taken' });
-  assert.equal(todayISO('UTC') < DAY, true);
 });

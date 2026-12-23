@@ -1,5 +1,5 @@
 import { deliverInvites, type InvitePerson } from '../../../../lib/sms-invite';
-import { getGateway } from '../../../../lib/sheets';
+import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { getSigningKey } from '../../../../lib/session';
 import { verifyLinkToken } from '../../../../lib/telegram-link';
 import { sendTelegram, answerCallbackQuery, finishCard } from '../../../../lib/telegram';
@@ -7,11 +7,11 @@ import { notifyRecipients, notifyPhone } from '../../../../lib/push';
 import { t, tf, resolveLang } from '../../../../lib/i18n/strings';
 import { confirmShift } from '../../../../lib/shift-confirm';
 import { isManagerTap } from '../../../../lib/manager-tap';
-import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listInstances, listCalls, createInvite, loadReadiness, inviteToApp } from '@scourage/worklog-core';
+import { linkTelegramChat, findWorker, findWorkerByChatId, listTemplates, listPlaces, listWorkers, toE164, claimCover, listCoverRequests, listInstances, listCalls, createInvite, loadReadiness, inviteToApp } from '@scourage/worklog-core';
 import { decideAction } from '../../../../lib/agent/actions';
 import { isForHermes, forwardToHermes, isTelegramSecret } from '../../../../lib/hermes-forward';
 import { applyCallDayOffDecision, tellManagers, shiftLine } from '../../../../lib/call-day-off';
-import { finishCover, isV2Cover } from '../../../../lib/v2/cover';
+import { isV2Cover, takeCover } from '../../../../lib/v2/cover';
 import { asV2 } from '../../../../lib/v2/held';
 
 export const runtime = 'nodejs';
@@ -159,17 +159,16 @@ export async function POST(req: Request) {
           if (!worker) {
             await answerCallbackQuery(cq.id, 'Номер не привязан к FlowCat', true);
           } else {
-            const r = await claimCover(gw, data.slice('cover:'.length), worker.phone);
+            const coverId = data.slice('cover:'.length);
+            const v2 = (await listCoverRequests(gw)).find((c) => c.id === coverId && isV2Cover(c));
+            const r = v2 ? await takeCover(gw, v2, worker.phone, COMPANY_TZ) : await claimCover(gw, coverId, worker.phone);
             if (r.ok) {
               const inst = (await listInstances(gw, { from: '0000-01-01', to: '9999-12-31' })).find((i) => i.id === r.instanceId);
               await answerCallbackQuery(cq.id, 'Смена ваша! Спасибо.', true);
               const tell = () => tellManagers(gw, `👍 ${worker.name || worker.phone} берёт смену ${inst ? shiftLine(inst) : r.instanceId}`);
-              if (isV2Cover(r.cover)) {
-                await finishCover(gw, r.cover);
-                await asV2(gw, tell);
-              } else await tell();
+              await (v2 ? asV2(gw, tell) : tell());
             } else {
-              await answerCallbackQuery(cq.id, r.reason === 'taken' ? 'Смену уже взял кто-то другой' : 'Предложение не найдено', true);
+              await answerCallbackQuery(cq.id, r.reason === 'not_needed' ? 'Замена уже не нужна. Спасибо!' : r.reason === 'taken' ? 'Смену уже взял кто-то другой' : 'Предложение не найдено', true);
             }
           }
         } else if (!(await forwardToHermes(update))) {

@@ -11,7 +11,7 @@ const EN = {
   onShift: 'On shift', left: '{x} left', since: 'Started {s}', sincePaid: 'Started {s}. Paid from {p}', timeUp: 'Shift ended at {e}', canFinish: 'You can finish now',
   done: 'Shift finished', recorded: '{x} recorded', off: 'No shift today', nextOne: 'Next: {day}, {time}',
   over: 'Shift is over', cancelled: 'Shift cancelled',
-  directions: 'Directions', openDirections: 'Open directions', imLate: 'I’m late', howLate: 'How late will you be?', hourOrMore: 'An hour or more', lateSent: 'Your message was sent',
+  directions: 'Directions', openDirections: 'Open directions', imLate: 'I’m late', howLate: 'How late will you be?', hourOrMore: 'An hour or more', lateSent: 'Your message was sent', lateRepeat: 'Not sent: you wrote a few minutes ago. Call to give the new time.',
   coming: 'I’m coming', cant: 'I can’t', contactHere: 'Contact for this site', takePhoto: 'Take photo', alsoToday: 'Also today', close: 'Close', loadFail: 'The page could not load. Check the connection.',
   h: 'h', m: 'min', meters: 'm', km: 'km',
 };
@@ -27,7 +27,7 @@ const RU: Texts = {
   onShift: 'Вы на смене', left: 'Ещё {x}', since: 'Начало {s}', sincePaid: 'Начало {s}. Часы идут с {p}', timeUp: 'Смена закончилась в {e}', canFinish: 'Можно завершать',
   done: 'Смена завершена', recorded: 'Записано {x}', off: 'Сегодня смены нет', nextOne: 'Следующая: {day}, {time}',
   over: 'Смена уже прошла', cancelled: 'Смена отменена',
-  directions: 'Маршрут', openDirections: 'Открыть маршрут', imLate: 'Опаздываю', howLate: 'На сколько вы опоздаете?', hourOrMore: 'Час или больше', lateSent: 'Сообщение отправлено',
+  directions: 'Маршрут', openDirections: 'Открыть маршрут', imLate: 'Опаздываю', howLate: 'На сколько вы опоздаете?', hourOrMore: 'Час или больше', lateSent: 'Сообщение отправлено', lateRepeat: 'Не отправлено: вы уже писали несколько минут назад. Позвоните и сообщите новое время.',
   coming: 'Приду', cant: 'Не смогу', contactHere: 'Контакт объекта', takePhoto: 'Сделать фото', alsoToday: 'Ещё сегодня', close: 'Закрыть', loadFail: 'Страница не загрузилась. Проверьте связь.',
   h: 'ч', m: 'мин', meters: 'м', km: 'км',
 };
@@ -42,7 +42,7 @@ const HE: Texts = {
   onShift: 'במשמרת', left: 'נשארו {x}', since: 'התחלה {s}', sincePaid: 'התחלה {s}. השעות נספרות מ-{p}', timeUp: 'המשמרת הסתיימה ב-{e}', canFinish: 'אפשר לסיים',
   done: 'המשמרת הסתיימה', recorded: 'נרשמו {x}', off: 'אין לך משמרת היום', nextOne: 'הבאה: {day}, {time}',
   over: 'המשמרת כבר עברה', cancelled: 'המשמרת בוטלה',
-  directions: 'ניווט', openDirections: 'פתיחת ניווט', imLate: 'אני מאחר/ת', howLate: 'בכמה זמן תאחר/י?', hourOrMore: 'שעה או יותר', lateSent: 'ההודעה נשלחה',
+  directions: 'ניווט', openDirections: 'פתיחת ניווט', imLate: 'אני מאחר/ת', howLate: 'בכמה זמן תאחר/י?', hourOrMore: 'שעה או יותר', lateSent: 'ההודעה נשלחה', lateRepeat: 'לא נשלח: כבר שלחת הודעה לפני כמה דקות. יש להתקשר ולעדכן את השעה החדשה.',
   coming: 'אגיע', cant: 'לא אוכל', contactHere: 'איש קשר באתר', takePhoto: 'לצלם', alsoToday: 'עוד היום', close: 'סגירה', loadFail: 'הדף לא נטען. יש לבדוק את החיבור.',
   h: 'שע׳', m: 'דק׳', meters: 'מ׳', km: 'ק״מ',
 };

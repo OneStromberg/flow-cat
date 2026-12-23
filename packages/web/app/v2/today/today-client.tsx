@@ -67,7 +67,8 @@ export function TodayClient({ name, role, first }: { name: string; role: string;
     setSaving(q.id);
     try {
       const res = await fetch('/api/v2/leave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'setStatus', id: q.id, status }) });
-      const body = await res.json().catch(() => ({})) as { message?: string };
+      const body = await res.json().catch(() => ({})) as { message?: string; error?: string };
+      if (body.error === 'phone leave') { setToast('This request came by phone. Deciding it sends messages to guards, so in test mode decide it in the current FlowCat, under Leave.'); return setSaving(''); }
       if (!res.ok) throw new Error(String(res.status));
       // Leave asked for by phone also frees the shifts (the server answers with a message); other leave does not.
       setToast(status === 'denied' ? 'Declined.' : body.message ? 'Approved. The shifts on those days are free now.'
