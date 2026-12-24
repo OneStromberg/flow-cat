@@ -24,7 +24,8 @@ export function LoginForm({ lang }: { lang: Lang }) {
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        router.replace('/');
+        // Testers of the new design come back to it; everyone else goes to their usual start page.
+        router.replace(new URLSearchParams(location.search).get('next') === '/v2' ? '/v2' : '/');
         router.refresh();
       } else {
         setError(t(res.status === 401 ? 'login.mismatch' : res.status === 503 ? 'login.unavailable' : 'login.failed', lang));

@@ -8,6 +8,7 @@ import {
   type Worker,
 } from '@scourage/worklog-core';
 import { sendTelegramWithLink, sendWithMarkup, appUrl } from './telegram';
+import { phoneHeld } from './v2/held';
 import { resolveLang, t, type Lang } from './i18n/strings';
 
 export interface PushPayload {
@@ -123,6 +124,7 @@ export async function sendPushToPhone(
     ) => Promise<{ statusCode?: number }>;
   },
 ): Promise<number> {
+  if (phoneHeld(phone)) return 0;
   const vapidDetails = ensureVapidConfigured();
   if (!vapidDetails) return 0;
 
@@ -179,6 +181,7 @@ export async function notifyPhone(
   opts?: { url?: string; title?: string; urgent?: boolean; /** shift instance id: add Yes/No "coming?" buttons */ confirm?: string },
   deps?: Parameters<typeof sendPushToPhone>[3],
 ): Promise<'push' | 'telegram' | 'push+telegram' | 'none'> {
+  if (phoneHeld(worker.phone)) return 'none';
   try {
     const lang = resolveLang(worker.lang);
     const hasPush = await hasPushSubscription(gw, worker.phone);

@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { t, type Lang } from '../../../lib/i18n/strings';
 
 // ponytail: foreground-only; browsers can't poll GPS in the background — timers pause when the tab is suspended.
-export function GeoPoller({ instanceId, lang, onZone }: { instanceId: string; lang: Lang; onZone?: (inZone: boolean) => void }) {
+export function GeoPoller({ instanceId, lang, onZone, url = '/api/geo/ping' }: { instanceId: string; lang: Lang; onZone?: (inZone: boolean) => void; url?: string }) {
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -20,7 +20,7 @@ export function GeoPoller({ instanceId, lang, onZone }: { instanceId: string; la
           if (cancelled) return;
           let nextPollMs = 1_800_000;
           try {
-            const res = await fetch('/api/geo/ping', {
+            const res = await fetch(url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -54,7 +54,7 @@ export function GeoPoller({ instanceId, lang, onZone }: { instanceId: string; la
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [instanceId]);
+  }, [instanceId, url]);
 
   return <p className="mt-2 text-sm text-gray-500">{t('checkin.geoOn', lang)}</p>;
 }

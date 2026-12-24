@@ -6,6 +6,7 @@ import {
 } from '@scourage/worklog-core';
 import { sendTelegram, sendOfferToChatIds } from './telegram';
 import { notifyRecipients } from './push';
+import { heldTesters } from './v2/held';
 
 const ddmm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 export const shiftLine = (i: ShiftInstance) => `${i.location} ${ddmm(i.date)} ${i.start}–${i.end}`;
@@ -26,6 +27,8 @@ export function dayOffButtons(callId: string) {
 
 /** Where manager-facing messages go: the calls group if configured, else every admin. */
 export async function tellManagers(gw: SheetsGateway, text: string, workers?: Worker[]): Promise<void> {
+  const testers = heldTesters();
+  if (testers) return void (await notifyRecipients(gw, testers, () => text, { title: 'FlowCat' }));
   const group = process.env.TELEGRAM_CALLS_CHAT_ID?.trim();
   if (group) return sendTelegram(group, text);
   const admins = (workers ?? (await listWorkers(gw))).filter((w) => w.admin);

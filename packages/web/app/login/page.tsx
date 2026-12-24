@@ -7,10 +7,11 @@ import { LoginScreen } from './login-screen';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ lang?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ lang?: string; next?: string }> }) {
   const worker = await requireWorker();
-  if (worker) redirect('/'); // role-router sends admins to /admin, workers to /app
-  const lang = resolveLang((await searchParams).lang); // nobody is known yet: ?lang, else Russian
+  const { lang: picked, next } = await searchParams;
+  if (worker) redirect(next === '/v2' ? '/v2' : '/'); // role-router sends admins to /admin, workers to /app
+  const lang = resolveLang(picked); // nobody is known yet: ?lang, else Russian
   return (
     <main className="mx-auto max-w-sm p-6">
       <LargeUi />

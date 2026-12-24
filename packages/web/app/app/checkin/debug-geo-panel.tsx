@@ -17,7 +17,7 @@ const MODES: { value: Mode; label: string }[] = [
 const KEY = 'debugGeoMode';
 type Site = { lat: number; lng: number; radiusM: number } | null;
 
-export function DebugGeoPanel({ site }: { site: Site }) {
+export function DebugGeoPanel({ site, onChange }: { site: Site; onChange?: () => void }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>('real');
 
@@ -42,11 +42,12 @@ export function DebugGeoPanel({ site }: { site: Site }) {
           else ok({ coords: { ...coords, accuracy: 10 }, timestamp: Date.now() } as GeolocationPosition);
         }, 400);
       },
-      watchPosition: () => 0,
+      watchPosition(ok: PositionCallback, fail?: PositionErrorCallback | null) { fake.getCurrentPosition(ok, fail); return 0; },
       clearWatch: () => {},
     };
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: fake });
-  }, [mode, site]);
+    onChange?.();
+  }, [mode, site, onChange]);
 
   const choose = (m: Mode) => { localStorage.setItem(KEY, m); setMode(m); setOpen(false); };
 

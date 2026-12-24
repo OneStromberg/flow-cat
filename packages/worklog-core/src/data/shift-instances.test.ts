@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryGateway, rowsToObjects } from '@scourage/sheets-helper';
-import { generateInstances, sortInstancesByTime, listInstances, cancelInstance, updateInstance, applyTemplateEdit, seedTemplateInstances, cancelFutureInstancesForTemplate } from './shift-instances.ts';
+import { generateInstances, sortInstancesByTime, listInstances, cancelInstance, updateInstance, applyTemplateEdit, seedTemplateInstances, cancelFutureInstancesForTemplate, addOneOffShift } from './shift-instances.ts';
 import { listAssignments } from './shift-assignments.ts';
 
 function seed() {
@@ -258,7 +258,7 @@ test('generateInstances: edited start does not create a duplicate on re-run', as
 });
 
 // ── FIX 2 regression: single-slot branch must not rewrite start into a collision ─
-test('applyTemplateEdit: single-slot branch leaves stale instance untouched when start would collide', async () => {
+test('applyTemplateEdit: a leftover shift is dropped when empty, and kept as it is when a guard or a record is on it', async () => {
   // Template Mon now has ONE slot 06:00-14:00
   // Pre-seed TWO Mon instances for 2026-07-06: one at 06:00 (correct) and one at 14:00 (stale leftover)
   const g = createMemoryGateway({
@@ -270,7 +270,11 @@ test('applyTemplateEdit: single-slot branch leaves stale instance untouched when
       ['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status', 'generated_at'],
       ['i1', 't1', 'Site A', '2026-07-06', '06:00', '14:00', '1', 'scheduled', ''],
       ['i2', 't1', 'Site A', '2026-07-06', '14:00', '22:00', '1', 'scheduled', ''],
+      ['i3', 't1', 'Site A', '2026-07-06', '15:00', '22:00', '1', 'scheduled', ''],
+      ['i4', 't1', 'Site A', '2026-07-06', '16:00', '22:00', '1', 'scheduled', ''],
     ],
+    ShiftAssignments: [['instance_id', 'employee_phone', 'status'], ['i3', '972500000001', 'assigned'], ['i2', '972500000001', 'removed']],
+    Attendance: [['id', 'instance_id', 'employee_phone', 'status'], ['a1', 'i4', '972500000001', 'closed'], ['a2', 'i2', '972500000001', 'deleted']],
   });
 
   await applyTemplateEdit(g, 't1', '2026-07-01');
@@ -284,9 +288,10 @@ test('applyTemplateEdit: single-slot branch leaves stale instance untouched when
   assert.equal(i1?.status, 'scheduled');
 
   // i2 (start=14:00, stale leftover) must NOT be rewritten to 06:00
-  // because i1 already owns that start → left completely untouched
+  // because i1 already owns that start. Nobody is on it, so it is dropped.
   assert.equal(i2?.start, '14:00', 'stale instance start must not be rewritten to 06:00');
-  assert.equal(i2?.status, 'scheduled', 'stale instance must remain scheduled (not changed)');
+  assert.equal(i2?.status, 'cancelled');
+  assert.deepEqual(inst.filter((o) => ['i3', 'i4'].includes(o.id)).map((o) => [o.start, o.status]), [['15:00', 'scheduled'], ['16:00', 'scheduled']]);
 });
 
 test('applyTemplateEdit updates the matching slot only (multi-shift day)', async () => {
@@ -302,7 +307,7 @@ test('applyTemplateEdit updates the matching slot only (multi-shift day)', async
       ['id', 'template_id', 'location', 'date', 'start', 'end', 'headcount', 'status', 'generated_at'],
       ['t1_i1', 't1', 'Site A', '2026-07-06', '06:00', '14:00', '2', 'scheduled', ''], // matches 06:00-14:00 slot → end unchanged
       ['t1_i2', 't1', 'Site A', '2026-07-06', '14:00', '22:00', '2', 'scheduled', ''], // matches 14:00-23:00 slot → end updated
-      ['t1_i3', 't1', 'Site A', '2026-07-06', '20:00', '22:00', '2', 'scheduled', ''], // no matching slot → untouched
+      ['t1_i3', 't1', 'Site A', '2026-07-06', '20:00', '22:00', '2', 'scheduled', ''], // no matching slot, nobody on it → dropped
     ],
   });
 
@@ -314,10 +319,10 @@ test('applyTemplateEdit updates the matching slot only (multi-shift day)', async
   assert.equal(bySlot['06:00'], '14:00'); // matched slot, end unchanged
   assert.equal(bySlot['14:00'], '23:00'); // matched slot, end updated from 22:00 to 23:00
 
-  // Instance with start 20:00 has no matching Mon slot → left completely untouched
+  // Instance with start 20:00 has no matching Mon slot and nobody on it → cancelled, times kept
   assert.equal(bySlot['20:00'], '22:00');
   const unmatched = inst.find((o) => o.start === '20:00');
-  assert.equal(unmatched?.status, 'scheduled');
+  assert.equal(unmatched?.status, 'cancelled');
 });
 
 test('cancelFutureInstancesForTemplate cancels only future scheduled instances of the template', async () => {
@@ -395,4 +400,22 @@ test('sortInstancesByTime orders by date, then start time, without mutating the 
   const xs = [mk('d2-07', '2026-12-14', '07:00'), mk('d1-15', '2026-12-13', '15:00'), mk('d2-06', '2026-12-14', '06:00'), mk('d1-07', '2026-12-13', '07:00')];
   assert.deepEqual(sortInstancesByTime(xs).map((i) => i.id), ['d1-07', 'd1-15', 'd2-06', 'd2-07']);
   assert.equal(xs[0].id, 'd2-07');
+});
+
+test('cancelFutureInstancesForTemplate: an empty template id never touches one-day shifts', async () => {
+  const g = createMemoryGateway({});
+  const r = await addOneOffShift(g, { location: 'Site A', date: '2026-07-06', start: '08:00', end: '16:00' });
+  assert.ok(r.ok);
+  assert.deepEqual(await cancelFutureInstancesForTemplate(g, '', '2026-07-01'), { cancelled: 0 });
+  assert.equal((await listInstances(g, { from: '2026-07-01', to: '2026-07-31' }))[0].status, 'scheduled');
+});
+
+test('addOneOffShift: checks what it is given and leaves the generator alone', async () => {
+  const g = createMemoryGateway({});
+  const base = { location: 'Site A', date: '2026-07-06', start: '08:00', end: '16:00' };
+  for (const bad of [{ location: ' ' }, { date: '2026-13-01' }, { start: '8:00' }, { end: '08:00' }, { headcount: 0 }]) assert.equal((await addOneOffShift(g, { ...base, ...bad })).ok, false);
+  assert.ok((await addOneOffShift(g, { ...base, end: '02:00', headcount: 2 })).ok);
+  await generateInstances(g, '2026-07-01');
+  const list = await listInstances(g, { from: '2026-07-01', to: '2026-07-31' });
+  assert.deepEqual(list.map((i) => [i.templateId, i.start, i.end, i.headcount, i.status]), [['', '08:00', '02:00', 2, 'scheduled']]);
 });

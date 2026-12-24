@@ -22,6 +22,8 @@ export interface CoverRequest {
   source: string;
   status: 'open' | 'filled';
   filledBy: string;
+  /** ISO time someone took it; '' while open. */
+  filledAt: string;
 }
 
 const ISO = /(\d{4})-(\d{2})-(\d{2})/;
@@ -124,7 +126,7 @@ export async function decideCallDayOff(gw: SheetsGateway, callId: string, approv
   return { ok: true, phone, dates, covers };
 }
 
-async function addCoverRequest(gw: SheetsGateway, instanceId: string, freedPhone: string, source: string): Promise<CoverRequest> {
+export async function addCoverRequest(gw: SheetsGateway, instanceId: string, freedPhone: string, source: string): Promise<CoverRequest> {
   const id = 'cv_' + crypto.randomUUID().slice(0, 8);
   const rows = await gw.readTab(COVER_TAB);
   const existing = rows[0] && rows[0].length ? rows[0].map((h) => h.trim()) : [];
@@ -133,7 +135,7 @@ async function addCoverRequest(gw: SheetsGateway, instanceId: string, freedPhone
   if (existing.length === 0 || header.length !== existing.length) await gw.writeHeaderRow(COVER_TAB, header);
   const record = { id, instance_id: instanceId, freed_phone: freedPhone, source, status: 'open', filled_by: '', created_at: new Date().toISOString(), filled_at: '' };
   await gw.appendRow(COVER_TAB, objectToRow(record, header));
-  return { id, instanceId, freedPhone, source, status: 'open', filledBy: '' };
+  return { id, instanceId, freedPhone, source, status: 'open', filledBy: '', filledAt: '' };
 }
 
 export async function listCoverRequests(gw: SheetsGateway): Promise<CoverRequest[]> {
@@ -146,6 +148,7 @@ export async function listCoverRequests(gw: SheetsGateway): Promise<CoverRequest
       source: (o.source ?? '').trim(),
       status: o.status === 'filled' ? 'filled' : 'open',
       filledBy: (o.filled_by ?? '').trim(),
+      filledAt: (o.filled_at ?? '').trim(),
     }));
 }
 
@@ -184,19 +187,20 @@ export type CoverClaim =
   | { ok: false; reason: 'not_found' | 'taken' };
 
 /** First worker to tap "take the shift" wins; they're assigned to the instance. */
-export async function claimCover(gw: SheetsGateway, coverId: string, phone: string): Promise<CoverClaim> {
+export async function claimCover(gw: SheetsGateway, coverId: string, phone: string, assignedBy = 'telegram-cover'): Promise<CoverClaim> {
   const rows = await gw.readTab(COVER_TAB);
   const header = (rows[0] ?? []).map((h) => h.trim());
   const idx = rows.findIndex((r, i) => i > 0 && (r[header.indexOf('id')] ?? '').trim() === coverId);
   if (idx < 0) return { ok: false, reason: 'not_found' };
   const cover = (await listCoverRequests(gw)).find((c) => c.id === coverId)!;
   if (cover.status === 'filled' || !(await gw.tryClaim(`cover|${coverId}`, Infinity))) return { ok: false, reason: 'taken' };
-  await assignManual(gw, cover.instanceId, phone, 'telegram-cover');
+  await assignManual(gw, cover.instanceId, phone, assignedBy);
   const row = [...rows[idx]];
   while (row.length < header.length) row.push('');
   row[header.indexOf('status')] = 'filled';
   row[header.indexOf('filled_by')] = phone;
-  row[header.indexOf('filled_at')] = new Date().toISOString();
+  const filledAt = new Date().toISOString();
+  row[header.indexOf('filled_at')] = filledAt;
   await gw.updateRow(COVER_TAB, idx + 1, row);
-  return { ok: true, cover: { ...cover, status: 'filled', filledBy: phone }, instanceId: cover.instanceId };
+  return { ok: true, cover: { ...cover, status: 'filled', filledBy: phone, filledAt }, instanceId: cover.instanceId };
 }

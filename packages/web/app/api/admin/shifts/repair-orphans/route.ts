@@ -1,6 +1,6 @@
 import { getGateway, COMPANY_TZ } from '../../../../../lib/sheets';
 import { requireManagerOrAdmin } from '../../../../../lib/session';
-import { listTemplates, listInstances, cancelFutureInstancesForTemplate, listPlaces, todayISO } from '@scourage/worklog-core';
+import { listTemplates, listInstances, cancelFutureInstancesForTemplate, cancelInstance, listPlaces, todayISO } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,11 @@ export async function POST() {
   const orphanTemplateIds = new Set<string>();
   for (const inst of future) {
     if (inst.status !== 'scheduled') continue;
+    if (!inst.templateId) {
+      // A one-day shift has no template on purpose: only a closed site makes it an orphan.
+      if (!activePlaceNames.has(inst.location)) { await cancelInstance(gw, inst.id); cancelled++; }
+      continue;
+    }
     const orphanByTemplate = !activeTemplateIds.has(inst.templateId);
     const orphanByPlace = !activePlaceNames.has(inst.location);
     if (orphanByTemplate || orphanByPlace) orphanTemplateIds.add(inst.templateId);

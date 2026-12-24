@@ -147,6 +147,8 @@ export async function assignManual(
     if (existingStatus !== 'assigned') {
       const newRow = [...rows[existingIdx]];
       newRow[header.indexOf('status')] = 'assigned';
+      // Put back on the shift: an old "I can't" no longer holds, so they are asked again.
+      for (const c of ['confirmed', 'confirmed_at']) if (header.includes(c)) newRow[header.indexOf(c)] = '';
       // Keep the existing assigned_at if it exists
       if (!newRow[header.indexOf('assigned_at')] || (newRow[header.indexOf('assigned_at')] ?? '').trim() === '') {
         newRow[header.indexOf('assigned_at')] = new Date().toISOString();
