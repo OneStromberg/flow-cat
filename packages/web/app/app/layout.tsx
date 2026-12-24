@@ -25,9 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="pb-24">
       <LargeUi />
-      <div className="relative px-4 pt-3">
-        <NotificationsOptin lang={lang} corner />
-      </div>
+      <NotificationsOptin lang={lang} corner />
       <SwrProvider>{children}</SwrProvider>
       <WorkerNav lang={lang} role={worker?.role} />
     </div>
