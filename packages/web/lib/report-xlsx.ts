@@ -7,6 +7,7 @@ import { dayBlockHeight, monthDays, type ReportShift } from '@scourage/worklog-c
  *  - by worker: one sheet per worker, the same, with the site instead of the worker
  *  - pivot:     workers × sites, regular and Shabbat/holiday hours
  * Dates, times and hours are real cells, so they sort, sum and format in Excel and Google Sheets.
+ * Hours are durations: a fraction of a day shown as [h]:mm, so 48 hours 8 minutes reads 48:08.
  */
 
 export const HE = {
@@ -32,7 +33,9 @@ const THIN: Partial<ExcelJS.Borders> = {
 export interface ReportPeriod { from: string; to: string }
 
 const fill = (argb: string): ExcelJS.Fill => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
-const r2 = (n: number) => Math.round(n * 100) / 100;
+const HOURS_FMT = '[h]:mm';
+/** Hours as a duration cell, to the whole minute. */
+const duration = (hours: number) => Math.round(hours * 60) / 1440;
 
 function utcDate(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
@@ -119,11 +122,11 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
         cells[3].value = en;
         cells[3].numFmt = 'hh:mm';
         // A shift that ends before it starts runs through midnight.
-        cells[4].value = { formula: `IF(D${row}<C${row},24-(C${row}-D${row})*24,(D${row}-C${row})*24)`, result: s.hours };
+        cells[4].value = { formula: `IF(D${row}<C${row},1-(C${row}-D${row}),D${row}-C${row})`, result: duration(s.hoursExact) };
       } else {
-        cells[4].value = s.hours;
+        cells[4].value = duration(s.hoursExact);
       }
-      cells[4].numFmt = '0.00';
+      cells[4].numFmt = HOURS_FMT;
       cells[4].font = { bold: true };
     }
     const dateCell = ws.getCell(first, 1);
@@ -137,22 +140,22 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
   // Totals: hours per worker (site report) / per site (worker report), then the grand total.
   row += 1;
   const groups = new Map<string, number>();
-  for (const s of o.shifts) groups.set(o.groupBy(s), r2((groups.get(o.groupBy(s)) ?? 0) + s.hours));
+  for (const s of o.shifts) groups.set(o.groupBy(s), (groups.get(o.groupBy(s)) ?? 0) + duration(s.hoursExact));
   for (const [name, hours] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const label = ws.getCell(row, 2);
     label.value = name;
     styleCell(label, { align: 'right' });
     const total = ws.getCell(row, 5);
     total.value = { formula: `SUMIF($B$3:$B$${lastDataRow},B${row},$E$3:$E$${lastDataRow})`, result: hours };
-    styleCell(total, { bold: true, numFmt: '0.00' });
+    styleCell(total, { bold: true, numFmt: HOURS_FMT });
     row++;
   }
   const grand = ws.getCell(row, 2);
   grand.value = HE.total;
   styleCell(grand, { bold: true, fillArgb: TOTAL_FILL });
   const grandTotal = ws.getCell(row, 5);
-  grandTotal.value = { formula: `SUM(E3:E${lastDataRow})`, result: r2(o.shifts.reduce((t, s) => t + s.hours, 0)) };
-  styleCell(grandTotal, { bold: true, fillArgb: TOTAL_FILL, numFmt: '0.00' });
+  grandTotal.value = { formula: `SUM(E3:E${lastDataRow})`, result: o.shifts.reduce((t, s) => t + duration(s.hoursExact), 0) };
+  styleCell(grandTotal, { bold: true, fillArgb: TOTAL_FILL, numFmt: HOURS_FMT });
 }
 
 function addNoDataSheet(wb: ExcelJS.Workbook): void {
@@ -216,8 +219,8 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
   for (const s of shifts) {
     const k = `${s.workerPhone}|${s.site}`;
     const cur = cells.get(k) ?? { regular: 0, premium: 0 };
-    cur.regular += s.regularHours;
-    cur.premium += s.premiumHours;
+    cur.regular += duration(s.hoursExact - s.premiumHoursExact);
+    cur.premium += duration(s.premiumHoursExact);
     cells.set(k, cur);
   }
 
@@ -245,7 +248,8 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
     styleCell(ws.getCell(3, c + 1), { bold: true, fillArgb: HEADER_FILL });
   });
 
-  const HOURS_FMT = '0.00;-0.00;';
+  // A site the worker did not work at stays blank.
+  const PIVOT_FMT = `${HOURS_FMT};;`;
   let row = 4;
   const firstRow = row;
   for (const [phone, name] of people) {
@@ -257,20 +261,20 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
     sites.forEach((site, i) => {
       const v = cells.get(`${phone}|${site}`) ?? { regular: 0, premium: 0 };
       const c = 2 + i * 2;
-      ws.getCell(row, c).value = r2(v.regular);
-      ws.getCell(row, c + 1).value = r2(v.premium);
-      styleCell(ws.getCell(row, c), { numFmt: HOURS_FMT });
-      styleCell(ws.getCell(row, c + 1), { numFmt: HOURS_FMT });
+      ws.getCell(row, c).value = v.regular;
+      ws.getCell(row, c + 1).value = v.premium;
+      styleCell(ws.getCell(row, c), { numFmt: PIVOT_FMT });
+      styleCell(ws.getCell(row, c + 1), { numFmt: PIVOT_FMT });
       regTotal += v.regular;
       premTotal += v.premium;
     });
     const tc = 2 + sites.length * 2;
     const regRefs = sites.map((_, i) => `${colLetter(2 + i * 2)}${row}`).join(',');
     const premRefs = sites.map((_, i) => `${colLetter(3 + i * 2)}${row}`).join(',');
-    ws.getCell(row, tc).value = { formula: `SUM(${regRefs})`, result: r2(regTotal) };
-    ws.getCell(row, tc + 1).value = { formula: `SUM(${premRefs})`, result: r2(premTotal) };
-    styleCell(ws.getCell(row, tc), { bold: true, fillArgb: TOTAL_FILL, numFmt: HOURS_FMT });
-    styleCell(ws.getCell(row, tc + 1), { bold: true, fillArgb: TOTAL_FILL, numFmt: HOURS_FMT });
+    ws.getCell(row, tc).value = { formula: `SUM(${regRefs})`, result: regTotal };
+    ws.getCell(row, tc + 1).value = { formula: `SUM(${premRefs})`, result: premTotal };
+    styleCell(ws.getCell(row, tc), { bold: true, fillArgb: TOTAL_FILL, numFmt: PIVOT_FMT });
+    styleCell(ws.getCell(row, tc + 1), { bold: true, fillArgb: TOTAL_FILL, numFmt: PIVOT_FMT });
     row++;
   }
   const lastRow = row - 1;
@@ -285,13 +289,33 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
       const v = ws.getCell(r, c).value;
       sum += typeof v === 'number' ? v : (v && typeof v === 'object' && 'result' in v && typeof v.result === 'number' ? v.result : 0);
     }
-    ws.getCell(row, c).value = { formula: `SUM(${col}${firstRow}:${col}${lastRow})`, result: r2(sum) };
-    styleCell(ws.getCell(row, c), { bold: true, fillArgb: TOTAL_FILL, numFmt: HOURS_FMT });
+    ws.getCell(row, c).value = { formula: `SUM(${col}${firstRow}:${col}${lastRow})`, result: sum };
+    styleCell(ws.getCell(row, c), { bold: true, fillArgb: TOTAL_FILL, numFmt: PIVOT_FMT });
   }
   return wb;
 }
 
 const NUMERIC = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+const HOURS = /^(-?)(\d+):([0-5]\d)$/;
+
+/**
+ * A table row with real cells: numbers as numbers and H:MM as durations. A negative duration stays text, because Excel
+ * shows a negative time as ####.
+ */
+export function addTableRow(ws: ExcelJS.Worksheet, values: string[]): ExcelJS.Row {
+  const row = ws.addRow(values.map((v) => (NUMERIC.test(v) ? Number(v) : v)));
+  values.forEach((v, i) => {
+    const m = HOURS.exec(v);
+    if (!m) return;
+    const cell = row.getCell(i + 1);
+    if (m[1]) cell.alignment = { horizontal: 'right' };
+    else {
+      cell.value = duration(Number(m[2]) + Number(m[3]) / 60);
+      cell.numFmt = HOURS_FMT;
+    }
+  });
+  return row;
+}
 
 /** A plain one-sheet workbook for the simple table reports; numbers are written as numbers. */
 export function tableWorkbook(sheetName: string, title: string, header: string[], rows: string[][]): ExcelJS.Workbook {
@@ -301,8 +325,7 @@ export function tableWorkbook(sheetName: string, title: string, header: string[]
   const head = ws.addRow(header);
   head.eachCell((c) => styleCell(c, { bold: true, fillArgb: HEADER_FILL }));
   for (const r of rows) {
-    const row = ws.addRow(r.map((v) => (NUMERIC.test(v) ? Number(v) : v)));
-    row.eachCell((c) => { c.border = THIN; });
+    addTableRow(ws, r).eachCell((c) => { c.border = THIN; });
   }
   header.forEach((h, i) => {
     const longest = Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length));

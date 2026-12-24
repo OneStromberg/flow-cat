@@ -1,6 +1,6 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
-  listAdjustments, listAssignments, listAttendance, listInstances, listPlaces, listTemplates, listWorkers, normalizePhone, payrollTable, premiumCheck, setHoursApprovedUntil, todayISO,
+  listAdjustments, listAssignments, listAttendance, listInstances, listPlaces, listTemplates, listWorkers, normalizePhone, payrollRows, payrollTable, premiumCheck, setHoursApprovedUntil, todayISO,
   updateInstance, type HoursContext, type PayrollContext, type Worker,
 } from '@scourage/worklog-core';
 import { loadRecords, type RecordRow } from './records';
@@ -41,13 +41,13 @@ export async function loadPay(gw: SheetsGateway, month: string, tz: string, now 
   const [ctx, records] = await Promise.all([context(gw, from, until, tz), loadRecords(gw, { from, to: until }, tz, now)]);
   const fix = records.rows.filter((r) => r.state === 'missing' || r.state === 'noOut').sort((a, b) => a.date.localeCompare(b.date));
   const waiting = new Set(fix.map((r) => normalizePhone(r.phone)));
-  const active = ctx.workers.filter((w) => w.active); // the order payrollTable answers in
-  const people = payrollTable(ctx).rows.map((r, i): PayPerson => {
-    const w = active[i], n = (k: number) => Number(r[k]) || 0;
-    const approvedUntil = w.hoursApprovedUntil ?? '';
+  const cutoff = new Map(ctx.workers.map((w) => [w.phone, w.hoursApprovedUntil ?? '']));
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const people = payrollRows(ctx).map((r): PayPerson => {
+    const approvedUntil = cutoff.get(r.phone) ?? '';
     return {
-      phone: w.phone, name: w.name || w.phone, hours: n(2), premium: n(3), pay: n(7), extras: Math.round((n(5) - n(6)) * 100) / 100, approvedUntil,
-      state: waiting.has(w.phone) ? 'fix' : approvedUntil >= until ? 'approved' : 'ready',
+      phone: r.phone, name: r.name || r.phone, hours: r2(r.hours), premium: r2(r.premiumHours), pay: r.net, extras: r2(r.bonuses - r.penalties), approvedUntil,
+      state: waiting.has(r.phone) ? 'fix' : approvedUntil >= until ? 'approved' : 'ready',
     };
   }).filter((p) => p.hours || p.pay || p.extras || p.state === 'fix');
   return { month, from, until, people, fix, premium: premiumCheck(ctx) };

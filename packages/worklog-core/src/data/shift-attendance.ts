@@ -11,6 +11,10 @@ export interface ManualEntry { id: string; phone: string; date: string; place: s
  * missing = assigned shift with nothing recorded; extra = hand-typed hours that match no assigned shift. */
 export type ShiftSource = 'app' | 'manager' | 'manual' | 'missing' | 'extra';
 
+/** Where the shift stands now. no_checkout = checked in, but the planned end has passed without a check-out;
+ * not_checked_in = the shift is on and nobody has checked in; missing = it is over and nothing was recorded. */
+export type ShiftStatus = 'in_progress' | 'finished' | 'no_checkout' | 'not_checked_in' | 'missing';
+
 export interface ShiftRow {
   key: string;
   date: string;
@@ -20,6 +24,7 @@ export interface ShiftRow {
   instanceId: string;
   phone: string;
   source: ShiftSource;
+  status: ShiftStatus;
   /** The shift's planned end has passed (a missing row can then be recorded per schedule). */
   ended: boolean;
   attendance?: Attendance;
@@ -46,10 +51,18 @@ export function shiftAttendance(input: {
     date: i?.date ?? date, start: i?.start ?? '', end: i?.end ?? '', location: i?.location ?? '', instanceId: i?.id ?? '', phone,
     ended: i ? shiftEndMs(i.date, i.start, i.end, tz) <= now : true,
   });
-  const fromAtt = (a: Attendance): ShiftRow => ({
-    key: `att:${a.id}`, ...base(byId.get(a.instanceId), a.employeePhone, a.date),
-    source: a.status === 'corrected' ? 'manager' : 'app', attendance: a,
-  });
+  const fromAtt = (a: Attendance): ShiftRow => {
+    const i = byId.get(a.instanceId);
+    const shift = base(i, a.employeePhone, a.date);
+    // Without a planned shift there is no planned end: the check-out counts as forgotten a day after the check-in.
+    const over = i ? shift.ended : Date.parse(a.checkInAt) + 24 * 3600_000 <= now;
+    // Hours a manager typed without a check-out time count in the reports and the pay, so the visit is complete.
+    const done = !!a.checkOutAt || (a.status === 'corrected' && Number(a.hours) > 0);
+    return {
+      key: `att:${a.id}`, ...shift, source: a.status === 'corrected' ? 'manager' : 'app',
+      status: done ? 'finished' : over ? 'no_checkout' : 'in_progress', attendance: a,
+    };
+  };
 
   for (const asg of assignments) {
     const i = byId.get(asg.instanceId);
@@ -57,13 +70,14 @@ export function shiftAttendance(input: {
     const a = attendance.find((x) => x.instanceId === i.id && x.employeePhone === asg.employeePhone && !usedAtt.has(x.id));
     if (a) { usedAtt.add(a.id); rows.push(fromAtt(a)); continue; }
     const m = manual.find((x) => !usedManual.has(x.id) && x.phone === asg.employeePhone && x.date === i.date && norm(x.place) === norm(i.location));
-    if (m) { usedManual.add(m.id); rows.push({ key: `man:${m.id}`, ...base(i, asg.employeePhone, i.date), source: 'manual', manual: m }); continue; }
-    rows.push({ key: `miss:${i.id}:${asg.employeePhone}`, ...base(i, asg.employeePhone, i.date), source: 'missing' });
+    if (m) { usedManual.add(m.id); rows.push({ key: `man:${m.id}`, ...base(i, asg.employeePhone, i.date), source: 'manual', status: 'finished', manual: m }); continue; }
+    const shift = base(i, asg.employeePhone, i.date);
+    rows.push({ key: `miss:${i.id}:${asg.employeePhone}`, ...shift, source: 'missing', status: shift.ended ? 'missing' : 'not_checked_in' });
   }
   for (const a of attendance) if (!usedAtt.has(a.id)) rows.push(fromAtt(a));
   for (const m of manual) {
     if (usedManual.has(m.id)) continue;
-    rows.push({ key: `man:${m.id}`, date: m.date, start: m.start, end: m.end, location: m.place, instanceId: '', phone: m.phone, source: 'extra', ended: true, manual: m });
+    rows.push({ key: `man:${m.id}`, date: m.date, start: m.start, end: m.end, location: m.place, instanceId: '', phone: m.phone, source: 'extra', status: 'finished', ended: true, manual: m });
   }
   return rows.sort((x, y) => (y.date + y.start).localeCompare(x.date + x.start) || x.phone.localeCompare(y.phone));
 }

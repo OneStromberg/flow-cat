@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { requireAdmin } from '../../../../lib/session';
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
-import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook } from '../../../../lib/report-xlsx';
+import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook, addTableRow } from '../../../../lib/report-xlsx';
 import {
   listAttendance,
   listWorkers,
@@ -59,7 +59,7 @@ async function workbookResponse(sheets: ReportSheet[], from: string, to: string)
     const ws = wb.addWorksheet(n);
     ws.addRow([s.title]);                 // title cell
     ws.addRow(s.header);
-    for (const r of s.rows) ws.addRow(r);
+    for (const r of s.rows) addTableRow(ws, r);
   }
   const buf = await wb.xlsx.writeBuffer();
   return new Response(buf, {

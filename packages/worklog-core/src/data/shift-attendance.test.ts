@@ -55,6 +55,39 @@ test('shiftAttendance: a record for a shift the worker is no longer assigned to 
   assert.equal(rows[0].location, 'Azrieli');
 });
 
+test('shiftAttendance: the status tells a running shift from a finished one, and a forgotten check-out from both', () => {
+  const OUT = '2026-11-18T11:00:00.000Z';
+  const status = (i: ShiftInstance | null, a: Partial<Attendance> | null, manual: ManualEntry[] = []) => shiftAttendance({
+    instances: i ? [i] : [], assignments: i ? [{ instanceId: i.id, employeePhone: '972500000001' }] : [],
+    attendance: a ? [{ ...att('a1', 'i1', '972500000001', 'open'), date: '2026-11-18', ...a }] : [], manual, now: NOW, tz: TZ,
+  })[0].status;
+  const running = inst('i1', '2026-11-18', '10:00', '22:00'); // now is 14:00
+  const over = inst('i1', '2026-11-18', '06:00', '13:00');
+
+  assert.equal(status(running, {}), 'in_progress');
+  assert.equal(status(over, {}), 'no_checkout', 'the planned end has passed');
+  assert.equal(status(over, { status: 'corrected' }), 'no_checkout', 'only the check-in was corrected');
+  assert.equal(status(over, { status: 'corrected', hours: '8' }), 'finished', 'a manager typed the hours without a check-out time: they count');
+  assert.equal(status(over, { checkOutAt: OUT, status: 'closed' }), 'finished');
+  assert.equal(status(running, { checkOutAt: OUT, status: 'closed' }), 'finished', 'left before the planned end');
+  assert.equal(status(over, null), 'missing');
+  assert.equal(status(running, null), 'not_checked_in', 'the shift is on, the worker has not checked in');
+  // Through midnight: 22:00 to 16:00 the next day is still on at 14:00.
+  assert.equal(status(inst('i1', '2026-11-17', '22:00', '16:00'), { date: '2026-11-17' }), 'in_progress');
+  // Hand-typed hours are complete whether or not they fit a shift.
+  const typed: ManualEntry = { id: 'w1', phone: '972500000001', date: '2026-11-18', place: 'Azrieli', start: '10:00', end: '12:00', hours: '2' };
+  assert.equal(status(running, null, [typed]), 'finished');
+  assert.equal(status(null, null, [typed]), 'finished');
+});
+
+test('shiftAttendance: a check-in without a planned shift has no planned end, so it is forgotten only after 24 hours', () => {
+  const status = (checkInAt: string) => shiftAttendance({
+    instances: [], assignments: [], attendance: [{ ...att('a1', 'gone', '972500000001', 'open'), checkInAt }], manual: [], now: NOW, tz: TZ,
+  })[0].status;
+  assert.equal(status('2026-11-18T06:00:00.000Z'), 'in_progress');
+  assert.equal(status('2026-11-17T06:00:00.000Z'), 'no_checkout');
+});
+
 test('recordPerSchedule: writes the planned times as a manager record; refuses unassigned, unfinished, cancelled and doubles', async () => {
   const { createMemoryGateway, rowsToObjects } = await import('@scourage/sheets-helper');
   const { recordPerSchedule } = await import('./shift-attendance.ts');

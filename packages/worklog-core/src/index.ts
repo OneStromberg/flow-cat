@@ -14,7 +14,8 @@ export {
   type SiteBriefing, type BriefingPhoto,
 } from './data/site-briefing.ts';
 export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, sumHours, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
-export { hoursByWorkerTable, hoursBySiteTable, payrollTable, summarySheet, type TableResult, type HoursContext, type PayrollContext } from './data/hours-tables.ts';
+export { hoursByWorkerTable, hoursBySiteTable, payrollRows, payrollTable, summarySheet, type TableResult, type HoursContext, type PayrollContext, type PayrollRow } from './data/hours-tables.ts';
+export { formatHM, parseHM } from './time/hours-text.ts';
 export {
   parseRest, serializeRest, validateRest, placeRestIntervals, parseWeeklyTime, parseLocalDateTime,
   DEFAULT_REST, MIN_REST_MULTIPLIER, MAX_REST_MULTIPLIER, MIN_BILLING_MULTIPLIER, MAX_BILLING_MULTIPLIER, MAX_REST_DAYS,
@@ -57,7 +58,7 @@ export { setShiftConfirmation, touchLastSeen, inviteToApp, loadReadiness, buildR
 export { smsSegments, renderSms, checkSmsTemplate, getSmsTemplates, setSmsTemplate, logSms, smsGate, smsSentToday, DEFAULT_SMS_TEMPLATES, SMS_DAILY_CAP, SMS_PRICE_USD, type SmsLang, type SmsStatus } from './data/sms.ts';
 export { setWaListen, listWaListen, setWaMatched, addListenedPerson, setWaNote, getWaStatus, saveWaStatus, waAlertDue, setWaGroup, listWaGroups, removeWaGroup, type WaListened, type WaStatus, type WaGroup, type WaGroupRef } from './data/whatsapp.ts';
 export { getWaSend, setWaSend, queueWa, claimWa, settleWa, waChecksDue, WA_DAILY_CAP, WaSettleError, type WaSettled } from './data/wa-outbox.ts';
-export { shiftAttendance, recordPerSchedule, type ShiftRow, type ShiftSource, type ManualEntry } from './data/shift-attendance.ts';
+export { shiftAttendance, recordPerSchedule, type ShiftRow, type ShiftSource, type ShiftStatus, type ManualEntry } from './data/shift-attendance.ts';
 export { findIdleShifts, cancelIdleShifts, type IdleShift, type IdleReason } from './data/idle-shifts.ts';
 export { listHolidays, addHoliday, removeHoliday, type Holiday } from './data/holidays.ts';
 export { addHelpRequest, listHelpRequests, type HelpRequest } from './data/help-requests.ts';
