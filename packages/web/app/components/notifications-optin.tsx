@@ -31,8 +31,8 @@ function capabilitySupported(): boolean {
  */
 /**
  * showTest: the "send test" button is for managers (admin pages) only, never in the worker app.
- * corner: once alerts are on, shrink to a bell in the top corner of the nearest positioned parent (the app shells);
- * without it the status stays a line in the flow (onboarding).
+ * corner: once alerts are on, shrink to a bell in the corner of the page's first row (the app shells, right before the
+ * page itself); without it the status stays a line in the flow (onboarding).
  */
 export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false, corner = false }: { lang?: Lang; showTest?: boolean; corner?: boolean }) {
   const [supported, setSupported] = useState(false);
@@ -194,13 +194,13 @@ export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false, corn
   }
 
   if (permission === 'denied') {
-    return <p className="text-xs text-gray-500">{t('push.denied', lang)}</p>;
+    return <p className={`text-xs text-gray-500 ${corner ? 'px-4 pt-3' : ''}`}>{t('push.denied', lang)}</p>;
   }
 
   if (dismissed) return null;
 
   return (
-    <>
+    <div className={corner ? 'px-4 pt-3' : undefined}>
       <button
         type="button"
         onClick={() => {
@@ -223,22 +223,22 @@ export function NotificationsOptin({ lang = DEFAULT_LANG, showTest = false, corn
             onNotNow={handleNotNow}
           />
         ))}
-    </>
+    </div>
   );
 }
 
-/** The bell sits in the empty strip above the page title, so it takes no row and covers nothing. */
+/** Floats in the corner beside the page's first row: the title and the buttons there make room for it, so it takes no row and covers nothing. */
 function CornerBell({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="absolute end-2 top-0 z-20" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
+    <div className="relative z-20 mr-2 mt-4 float-right rtl:float-left rtl:ml-2 rtl:mr-0" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={label}
         title={label}
-        className="flex h-7 w-11 items-center justify-center rounded-full text-sm active:bg-gray-100"
+        className="flex h-9 w-11 items-center justify-center rounded-full text-sm active:bg-gray-100"
       >
         🔔
       </button>

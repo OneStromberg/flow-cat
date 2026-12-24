@@ -3,23 +3,29 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Attendance, ShiftRow } from '@scourage/worklog-core';
+import { formatHM, parseHM } from '@scourage/worklog-core/hours-text';
 import { DateTime24 } from '../time24';
-import { showDateTime } from '../../../lib/time24';
+import { timeOnDay } from '../../../lib/time24';
 import { addDaysISO } from '../../../lib/date-range';
+import { fmtDay } from '../../../lib/format-time';
 import { matchesSearch } from '../../../lib/search-select';
 
 type Row = ShiftRow & { workerName: string };
 
-/** What the admin is typing for one record while its row is open for editing. Times are Jerusalem 'YYYY-MM-DDTHH:MM'. */
+/** What the admin is typing for one record while its row is open for editing. Times are Jerusalem 'YYYY-MM-DDTHH:MM', hours 'H:MM'. */
 type Draft = { checkIn: string; checkOut: string; hours: string };
 
-const SOURCE: Record<ShiftRow['source'], { label: string; cls: string }> = {
-  app: { label: '📱 App', cls: 'bg-green-50 text-green-800' },
-  manager: { label: '🛠 Manager', cls: 'bg-blue-50 text-blue-800' },
-  manual: { label: '✍️ Manual', cls: 'bg-amber-50 text-amber-800' },
-  extra: { label: '✍️ Off-schedule', cls: 'bg-amber-50 text-amber-800' },
-  missing: { label: '❌ No record', cls: 'bg-red-50 text-red-800' },
+/** Where the shift stands, as words and a colour (also the strip at the row's edge). In the order the summary lists them. */
+const STATUS: Record<ShiftRow['status'], { label: string; badge: string; edge: string }> = {
+  in_progress: { label: 'In progress', badge: 'bg-blue-100 text-blue-800', edge: 'border-s-blue-500' },
+  not_checked_in: { label: 'Not checked in', badge: 'bg-white text-red-700 ring-1 ring-inset ring-red-300', edge: 'border-s-red-300' },
+  no_checkout: { label: 'No check-out', badge: 'bg-amber-100 text-amber-900', edge: 'border-s-amber-500' },
+  missing: { label: 'No record', badge: 'bg-red-100 text-red-800', edge: 'border-s-red-500' },
+  finished: { label: 'Finished', badge: 'bg-green-100 text-green-800', edge: 'border-s-green-500' },
 };
+
+/** Who recorded it. */
+const SOURCE: Record<ShiftRow['source'], string> = { app: '📱 App', manager: '🛠 Manager', manual: '✍️ Manual', extra: '✍️ Off-schedule', missing: '' };
 
 // mirror the TZ hardcoded for display formatting — admin always types Jerusalem wall-clock
 const COMPANY_TZ = 'Asia/Jerusalem';
@@ -109,7 +115,7 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
   function startEdit(att: Attendance) {
     setDrafts((prev) => ({
       ...prev,
-      [att.id]: { checkIn: toLocalInput(att.checkInAt), checkOut: toLocalInput(att.checkOutAt), hours: att.hours },
+      [att.id]: { checkIn: toLocalInput(att.checkInAt), checkOut: toLocalInput(att.checkOutAt), hours: formatHM(att.hours) },
     }));
   }
 
@@ -147,12 +153,13 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
       }
       payload.checkOutAt = checkOutAt;
     }
-    if (draft.hours !== att.hours) {
-      if (!draft.hours) {
-        alert('Invalid hours');
+    if (draft.hours !== formatHM(att.hours)) {
+      const hours = parseHM(draft.hours);
+      if (hours === null) {
+        alert('Enter the hours as hours and minutes, for example 8:30');
         return;
       }
-      payload.hours = draft.hours;
+      payload.hours = String(Math.round(hours * 10000) / 10000);
     }
     if (Object.keys(payload).length === 1) {
       closeEdit(att.id);
@@ -184,7 +191,11 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
   }
 
   const shown = rows.filter((r) => matchesSearch([r.workerName, r.location, r.phone], query));
-  const missing = shown.filter((r) => r.source === 'missing').length;
+  const counts = (Object.keys(STATUS) as ShiftRow['status'][])
+    .map((status) => ({ status, n: shown.filter((r) => r.status === status).length }))
+    .filter((c) => c.n > 0);
+  // The rows come sorted by date, so each day is one run of rows.
+  const days = [...new Set(shown.map((r) => r.date))].map((date) => ({ date, rows: shown.filter((r) => r.date === date) }));
 
   return (
     <div>
@@ -204,37 +215,51 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
           </span>
         )}
       </div>
-      <p className="mb-2 text-xs text-gray-500">
-        One row per assigned shift.{missing > 0 && <span className="font-medium text-red-700"> ❌ No record: {missing}.</span>}
+      <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
+        One row per assigned shift.
+        {counts.map((c) => <StatusBadge key={c.status} status={c.status} count={c.n} />)}
       </p>
       {/* One markup for both layouts: a table from 840px up (a phone in landscape); below it every row is a small card (a 3-column grid), so nothing scrolls sideways. */}
       <table className="block w-full text-sm min-[840px]:table">
         <thead className="hidden min-[840px]:table-header-group">
           <tr className="border-b text-left text-gray-500">
-            <th className="py-2 pr-3">Date</th>
+            <th className="py-2 pl-3 pr-3">Status</th>
             <th className="pr-3">Worker</th>
             <th className="pr-3">Location</th>
-            <th className="pr-3">Shift</th>
-            <th className="pr-3">Recorded</th>
             <th className="whitespace-nowrap pr-3">Check-in</th>
             <th className="whitespace-nowrap pr-3">Check-out</th>
             <th className="pr-3">Hours</th>
-            <th>Photos</th>
+            <th className="pr-3">Shift</th>
+            <th className="pr-3">Recorded</th>
+            <th className="pr-3">Photos</th>
+            <th><span className="sr-only">Edit</span></th>
           </tr>
         </thead>
-        <tbody className="block border-t min-[840px]:table-row-group min-[840px]:border-t-0">
-          {shown.map((row) => {
-            const src = SOURCE[row.source];
+        {days.map((day) => (
+        <tbody key={day.date} className="block min-[840px]:table-row-group">
+          <tr className="block min-[840px]:table-row">
+            <th colSpan={10} scope="rowgroup" className="block bg-gray-200/70 px-3 py-1.5 text-left font-semibold min-[840px]:table-cell">
+              {`${fmtDay(day.date, 'en')}.${day.date.slice(0, 4)}`}
+            </th>
+          </tr>
+          {day.rows.map((row) => {
             const att = row.attendance;
             const draft = att ? drafts[att.id] : undefined;
-            const rowCls = `${ROW} ${draft ? 'bg-blue-50/40' : row.source === 'missing' ? 'border-b bg-red-50/40' : 'border-b'}`;
+            const rowCls = `${ROW} border-s-4 ${STATUS[row.status].edge} ${draft ? 'bg-blue-50/40' : 'border-b bg-white'}`;
             const lead = (
               <>
-                <td className="order-1 col-span-2 whitespace-nowrap text-gray-500 min-[840px]:py-2 min-[840px]:pr-3 min-[840px]:text-inherit">{row.date}</td>
-                <td className="order-3 col-span-2 font-medium max-[839px]:text-left min-[840px]:pr-3 min-[840px]:font-normal" dir="auto">{row.workerName}</td>
-                <td className="order-5 col-span-3 max-[839px]:text-left min-[840px]:pr-3" dir="auto">{row.location || '—'}</td>
-                <td className="order-4 whitespace-nowrap text-right tabular-nums min-[840px]:pr-3 min-[840px]:text-left">{row.instanceId ? `${row.start}–${row.end}` : '—'}</td>
-                <td className="order-2 text-right min-[840px]:pr-3 min-[840px]:text-left"><span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs ${src.cls}`}>{src.label}</span></td>
+                <td className="order-2 text-right min-[840px]:py-2 min-[840px]:pl-3 min-[840px]:pr-3 min-[840px]:text-left"><StatusBadge status={row.status} /></td>
+                <td className="order-1 col-span-2 font-medium max-[839px]:text-left min-[840px]:pr-3" dir="auto">{row.workerName}</td>
+                <td className="order-3 col-span-3 text-gray-600 max-[839px]:text-left min-[840px]:pr-3" dir="auto">{row.location || '—'}</td>
+              </>
+            );
+            // The plan and who recorded it are for reference, so they stay small.
+            const plan = (
+              <>
+                <td className="order-7 whitespace-nowrap text-xs tabular-nums text-gray-500 min-[840px]:pr-3">
+                  {row.instanceId ? <><span className="min-[840px]:hidden">Shift </span>{row.start}–{row.end}</> : <span className="max-[839px]:hidden">—</span>}
+                </td>
+                <td className="order-8 whitespace-nowrap text-xs text-gray-500 min-[840px]:pr-3">{SOURCE[row.source] || <span className="max-[839px]:hidden">—</span>}</td>
               </>
             );
             if (!att) {
@@ -243,26 +268,27 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
                   {lead}
                   {row.manual ? (
                     <>
-                      <TimeCell label="In" value={`${row.manual.date === row.date ? '' : `${row.manual.date} `}${row.manual.start || '—'}`} />
-                      <TimeCell label="Out" value={row.manual.end || '—'} />
-                      <td className="order-8 text-right tabular-nums min-[840px]:pr-3 min-[840px]:text-left">{row.manual.hours || '—'}{row.manual.hours && <HoursUnit />}</td>
-                      <td className="hidden text-gray-500 min-[840px]:table-cell">—</td>
+                      <TimeCell label="In" value={`${row.manual.date}T${row.manual.start}`} day={row.date} />
+                      <TimeCell label="Out" value={`${row.manual.date}T${row.manual.end}`} day={row.date} />
+                      <HoursCell hours={row.manual.hours} />
                     </>
                   ) : (
-                    <td colSpan={4} className="order-6 col-span-3">
+                    <td colSpan={3} className={`order-4 col-span-3 py-1 ${row.ended ? '' : 'hidden min-[840px]:table-cell'}`}>
                       {row.ended ? (
                         <button
                           onClick={() => recordPerSchedule(row)}
                           disabled={saving === row.key}
-                          className="rounded bg-gray-900 px-2 py-1 text-xs text-white disabled:opacity-50"
+                          aria-label={`Record ${row.workerName} per schedule, ${row.start}–${row.end}`}
+                          className="rounded bg-gray-900 px-3 py-1.5 text-xs text-white disabled:opacity-50"
                         >
-                          {saving === row.key ? 'Saving…' : `Record per schedule (${row.start}–${row.end})`}
+                          {saving === row.key ? 'Saving…' : 'Record per schedule'}
                         </button>
-                      ) : (
-                        <span className="text-gray-500">⏳ In progress, not checked in</span>
-                      )}
+                      ) : <span className="text-gray-500">—</span>}
                     </td>
                   )}
+                  {plan}
+                  <td className="hidden text-gray-500 min-[840px]:table-cell">—</td>
+                  <td className="hidden min-[840px]:table-cell" />
                 </tr>
               );
             }
@@ -275,34 +301,33 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
               <Fragment key={row.key}>
                 <tr className={rowCls}>
                   {lead}
-                  <TimeCell label="In" value={showDateTime(toLocalInput(att.checkInAt), row.date) || '—'} />
-                  <TimeCell label="Out" value={showDateTime(toLocalInput(att.checkOutAt), row.date) || '—'} />
-                  <td className="order-8 min-[840px]:pr-3">
-                    <div className="flex items-center justify-end gap-2 min-[840px]:justify-start">
-                      <span className="whitespace-nowrap tabular-nums">{att.hours || '—'}{att.hours && <HoursUnit />}</span>
-                      {!draft && (
-                        <button
-                          onClick={() => startEdit(att)}
-                          className="whitespace-nowrap rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-50 min-[840px]:py-0.5"
-                          aria-label={`Edit ${row.workerName}, ${row.date}`}
-                        >
-                          ✎ Edit
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                  <td className={`order-9 col-span-3 ${att.checkInPhoto || att.checkOutPhoto ? '' : 'hidden min-[840px]:table-cell'}`}>
-                    <span className="flex gap-2">
-                      <span className="text-xs text-gray-500 min-[840px]:hidden">Photos</span>
+                  <TimeCell label="In" value={toLocalInput(att.checkInAt)} day={row.date} />
+                  <TimeCell label="Out" value={toLocalInput(att.checkOutAt)} day={row.date} />
+                  <HoursCell hours={att.hours} />
+                  {plan}
+                  <td className={`order-10 col-span-3 min-[840px]:pr-3 ${att.checkInPhoto || att.checkOutPhoto ? '' : 'hidden min-[840px]:table-cell'}`}>
+                    <span className="flex gap-2 text-xs">
+                      <span className="text-gray-500 min-[840px]:hidden">Photos</span>
                       {att.checkInPhoto && <PhotoLink name={att.checkInPhoto} label="In" />}
                       {att.checkOutPhoto && <PhotoLink name={att.checkOutPhoto} label="Out" />}
                       {!att.checkInPhoto && !att.checkOutPhoto && <span className="text-gray-500">—</span>}
                     </span>
                   </td>
+                  <td className="order-9 text-right">
+                    {!draft && (
+                      <button
+                        onClick={() => startEdit(att)}
+                        className="whitespace-nowrap rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-50"
+                        aria-label={`Edit ${row.workerName}, ${row.date}`}
+                      >
+                        ✎ Edit
+                      </button>
+                    )}
+                  </td>
                 </tr>
                 {draft && (
-                  <tr className="block border-b bg-blue-50/40 min-[840px]:table-row">
-                    <td colSpan={9} className="block pb-3 min-[840px]:table-cell">
+                  <tr className={`block border-b border-s-4 bg-blue-50/40 min-[840px]:table-row ${STATUS[row.status].edge}`}>
+                    <td colSpan={10} className="block px-3 pb-3 min-[840px]:table-cell">
                       <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
                         <EditField label="Check-in">
                           <DateTime24
@@ -324,12 +349,12 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
                         </EditField>
                         <EditField label="Hours">
                           <input
-                            type="number"
-                            step="0.01"
+                            type="text"
+                            placeholder="8:30"
                             value={draft.hours}
                             onChange={(e) => patchDraft(id, { hours: e.target.value })}
                             className="w-20 rounded border border-gray-300 px-2 py-1 text-sm"
-                            aria-label="Hours"
+                            aria-label="Hours and minutes"
                             title="Leave as is to recount the hours from the times"
                             disabled={isLoading}
                           />
@@ -357,34 +382,45 @@ export function AttendanceClient({ rows }: { rows: Row[] }) {
               </Fragment>
             );
           })}
-          {shown.length === 0 && (
-            <tr className="block min-[840px]:table-row">
-              <td colSpan={9} className="block py-4 text-center text-gray-500 min-[840px]:table-cell">
-                {rows.length === 0 ? 'No shifts in this period.' : 'No rows match the search.'}
-              </td>
-            </tr>
-          )}
         </tbody>
+        ))}
       </table>
+      {shown.length === 0 && (
+        <p className="py-4 text-center text-sm text-gray-500">
+          {rows.length === 0 ? 'No shifts in this period.' : 'No rows match the search.'}
+        </p>
+      )}
     </div>
   );
 }
 
-const ROW = 'grid grid-cols-[1fr_1fr_auto] items-center gap-x-3 gap-y-1 py-3 min-[840px]:table-row';
+const ROW = 'grid grid-cols-[1fr_1fr_auto] items-center gap-x-3 gap-y-1 px-3 py-3 min-[840px]:table-row';
 
-function TimeCell({ label, value }: { label: 'In' | 'Out'; value: string }) {
+function StatusBadge({ status, count }: { status: ShiftRow['status']; count?: number }) {
+  const { label, badge } = STATUS[status];
+  return <span className={`inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${badge}`}>{label}{count !== undefined && `: ${count}`}</span>;
+}
+
+/** Check-in or check-out, the largest figures of a row. `value` is 'YYYY-MM-DDTHH:MM'; a date other than the row's day is named next to it. */
+function TimeCell({ label, value, day }: { label: 'In' | 'Out'; value: string; day: string }) {
+  const { time, note } = timeOnDay(value, day);
   return (
-    <td className={`${label === 'In' ? 'order-6' : 'order-7'} tabular-nums min-[840px]:pr-3`}>
-      <span className="text-xs text-gray-500 min-[840px]:hidden">{label} </span>
-      {/* A date before the time (the next day) breaks between the two, never inside the date. */}
-      {value.split(' ').map((part, i) => <Fragment key={i}>{i > 0 && ' '}<span className="whitespace-nowrap">{part}</span></Fragment>)}
+    <td className={`${label === 'In' ? 'order-4' : 'order-5'} tabular-nums min-[840px]:pr-3`}>
+      <span className="block text-xs text-gray-500 min-[840px]:hidden">{label}{note && ` · ${note}`}</span>
+      <span className="whitespace-nowrap text-xl font-semibold min-[840px]:text-lg">{time || '—'}</span>
+      {note && <>{' '}<span className="hidden whitespace-nowrap text-xs text-gray-500 min-[840px]:inline">{note}</span></>}
     </td>
   );
 }
 
-/** The column header says "Hours" in the table; the card has no header, so the number needs its unit. */
-function HoursUnit() {
-  return <span className="text-xs text-gray-500 min-[840px]:hidden"> h</span>;
+/** Hours as H:MM; text typed in the sheet that is not a number is shown as it is, never hidden. */
+function HoursCell({ hours }: { hours: string }) {
+  return (
+    <td className="order-6 text-right tabular-nums min-[840px]:pr-3 min-[840px]:text-left">
+      <span className="block text-xs text-gray-500 min-[840px]:hidden">Hours</span>
+      <span className="whitespace-nowrap text-base font-medium min-[840px]:text-sm">{formatHM(hours) || hours || '—'}</span>
+    </td>
+  );
 }
 
 function PhotoLink({ name, label }: { name: string; label: string }) {

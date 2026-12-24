@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HOURS, MINUTES, joinDateTime, joinTime, showDateTime, splitDateTime, splitTime } from './time24';
+import { HOURS, MINUTES, joinDateTime, joinTime, splitDateTime, splitTime, timeOnDay } from './time24';
 
 test('hours run 00–23 and minutes 00–59', () => {
   assert.equal(HOURS.length, 24);
@@ -38,8 +38,11 @@ test('date-time split and join round-trip', () => {
   assert.equal(joinDateTime('', '17:45'), '');
 });
 
-test('showDateTime: just the time on the row day, date and time on another day', () => {
-  assert.equal(showDateTime('2026-12-20T23:03', '2026-12-20'), '23:03');
-  assert.equal(showDateTime('2026-12-21T07:02', '2026-12-20'), '2026-12-21 07:02');
-  assert.equal(showDateTime('', '2026-12-20'), '');
+test('timeOnDay: just the time on the row day, a note on another day', () => {
+  assert.deepEqual(timeOnDay('2026-12-20T23:03', '2026-12-20'), { time: '23:03', note: '' });
+  assert.deepEqual(timeOnDay('2026-12-21T07:02', '2026-12-20'), { time: '07:02', note: 'next day' });
+  assert.deepEqual(timeOnDay('2027-01-01T07:02', '2026-12-31'), { time: '07:02', note: 'next day' }, 'over the new year');
+  assert.deepEqual(timeOnDay('2026-12-23T07:02', '2026-12-20'), { time: '07:02', note: '2026-12-23' });
+  assert.deepEqual(timeOnDay('', '2026-12-20'), { time: '', note: '' });
+  assert.deepEqual(timeOnDay('2026-12-20T', '2026-12-21'), { time: '', note: '' }, 'typed hours without a time');
 });

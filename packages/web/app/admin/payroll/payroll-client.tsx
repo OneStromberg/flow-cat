@@ -3,18 +3,10 @@
 import { SearchSelect } from '../search-select';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import type { Worker } from '@scourage/worklog-core';
+import type { PayrollRow as CorePayrollRow, Worker } from '@scourage/worklog-core';
+import { formatHM } from '@scourage/worklog-core/hours-text';
 
-interface PayrollRow {
-  phone: string;
-  name: string;
-  structure: string;
-  hours: number;
-  gross: number;
-  bonuses: number;
-  penalties: number;
-  net: number;
-}
+type PayrollRow = Omit<CorePayrollRow, 'shifts' | 'storedGross'>;
 
 interface Props {
   rows: PayrollRow[];
@@ -121,6 +113,7 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
               <th className="py-2 pr-4">Worker</th>
               <th className="pr-4">Structure</th>
               <th className="pr-4 text-right">Hours</th>
+              <th className="pr-4 text-right">Shabbat/holiday</th>
               <th className="pr-4 text-right">Gross</th>
               <th className="pr-4 text-right">Bonuses</th>
               <th className="pr-4 text-right">Penalties</th>
@@ -132,7 +125,8 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
               <tr key={row.phone} className="border-b">
                 <td className="py-2 pr-4 font-medium">{row.name}</td>
                 <td className="pr-4 text-gray-600">{row.structure}</td>
-                <td className="pr-4 text-right">{row.hours.toFixed(2)}</td>
+                <td className="pr-4 text-right">{formatHM(row.hours)}</td>
+                <td className="pr-4 text-right">{formatHM(row.premiumHours)}</td>
                 <td className="pr-4 text-right">{fmt(row.gross)}</td>
                 <td className="pr-4 text-right text-green-700">{fmt(row.bonuses)}</td>
                 <td className="pr-4 text-right text-red-600">{fmt(row.penalties)}</td>
@@ -141,7 +135,7 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="py-4 text-center text-gray-500">
+                <td colSpan={8} className="py-4 text-center text-gray-500">
                   No active workers for this period.
                 </td>
               </tr>
@@ -151,7 +145,10 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
                 <td className="py-2 pr-4">Total</td>
                 <td className="pr-4" />
                 <td className="pr-4 text-right">
-                  {rows.reduce((s, r) => s + r.hours, 0).toFixed(2)}
+                  {formatHM(rows.reduce((s, r) => s + r.hours, 0))}
+                </td>
+                <td className="pr-4 text-right">
+                  {formatHM(rows.reduce((s, r) => s + r.premiumHours, 0))}
                 </td>
                 <td className="pr-4 text-right">{fmt(totalGross)}</td>
                 <td className="pr-4 text-right text-green-700">{fmt(totalBonuses)}</td>

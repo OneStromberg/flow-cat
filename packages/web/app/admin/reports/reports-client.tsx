@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { formatHM } from '@scourage/worklog-core/hours-text';
 import { csvFileText } from '../../../lib/csv';
 import { narrowFilters, type SiteWorkerPair } from '../../../lib/report-filters';
 
@@ -327,8 +328,8 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
           <ul className="mt-1 list-disc pl-5">
             {premiumCheck.map((p) => (
               <li key={p.site}>
-                <Link href={`/admin/places/${encodeURIComponent(p.site)}/edit`} className="underline">{p.site}</Link>
-                {`: ${p.hours} h in ${p.visits} visit${p.visits === 1 ? '' : 's'}`}
+                <Link href={`/admin/places/${encodeURIComponent(p.site)}/edit`} className="underline"><bdi>{p.site}</bdi></Link>
+                {`: ${formatHM(p.hours)} h in ${p.visits} visit${p.visits === 1 ? '' : 's'}`}
               </li>
             ))}
           </ul>

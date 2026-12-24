@@ -34,6 +34,14 @@ const value = (c: ExcelJS.Cell) => {
   return v && typeof v === 'object' && 'result' in v ? v.result : v;
 };
 
+/** Hours are durations (a fraction of a day shown as [h]:mm): the cell as "H:MM", whatever the reader makes of it. */
+const hm = (c: ExcelJS.Cell) => {
+  const v = frac(c);
+  if (typeof v !== 'number') return v;
+  const mins = Math.round(v * 1440);
+  return `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')}`;
+};
+
 test('site report: a sheet per site, right-to-left, Hebrew headers, no Replacement column', async () => {
   const wb = await roundTrip(siteReportWorkbook(shifts, period));
   assert.deepEqual(wb.worksheets.map((w) => w.name), ['Site A', 'Site B']);
@@ -57,20 +65,21 @@ test('site report: every day has a block as tall as the busiest day, with the da
   // Dec 2 is the second day → rows 5-6 hold its two shifts, Dana then Moshe.
   assert.deepEqual([value(ws.getCell('B5')), value(ws.getCell('B6'))], ['Dana', 'Moshe']);
   assert.equal(frac(ws.getCell('C5')), 0.625);
-  assert.equal(value(ws.getCell('E5')), 7);
+  assert.equal(hm(ws.getCell('E5')), '7:00');
+  assert.equal(ws.getCell('E5').numFmt, '[h]:mm');
   assert.equal(value(ws.getCell('B3')), null, 'a day without shifts keeps empty rows');
 });
 
 test('site report: Total is a formula that handles a shift through midnight; totals sit under the Total column', async () => {
   const ws = (await roundTrip(siteReportWorkbook(shifts, period))).getWorksheet('Site A')!;
   const f = ws.getCell('E5').value as { formula: string };
-  assert.match(f.formula, /^IF\(D5<C5,24-\(C5-D5\)\*24,\(D5-C5\)\*24\)$/);
+  assert.match(f.formula, /^IF\(D5<C5,1-\(C5-D5\),D5-C5\)$/);
   // Dec 5 is the 5th day → rows 11-12; the 22:00-06:00 shift is first.
-  assert.deepEqual([frac(ws.getCell('C11')), frac(ws.getCell('D11')), value(ws.getCell('E11'))], [Math.round((22 / 24) * 1e6) / 1e6, 0.25, 8]);
+  assert.deepEqual([frac(ws.getCell('C11')), frac(ws.getCell('D11')), hm(ws.getCell('E11'))], [Math.round((22 / 24) * 1e6) / 1e6, 0.25, '8:00']);
   // Totals block: day rows end at 16, row 17 is blank, then per worker, then the grand total.
-  assert.deepEqual([value(ws.getCell('B18')), value(ws.getCell('E18'))], ['Dana', 15]);
-  assert.deepEqual([value(ws.getCell('B19')), value(ws.getCell('E19'))], ['Moshe', 7]);
-  assert.deepEqual([value(ws.getCell('B20')), value(ws.getCell('E20'))], [HE.total, 22]);
+  assert.deepEqual([value(ws.getCell('B18')), hm(ws.getCell('E18'))], ['Dana', '15:00']);
+  assert.deepEqual([value(ws.getCell('B19')), hm(ws.getCell('E19'))], ['Moshe', '7:00']);
+  assert.deepEqual([value(ws.getCell('B20')), hm(ws.getCell('E20'))], [HE.total, '22:00']);
 });
 
 test('site report: a site chosen but without shifts still gets its (empty) sheet; no data at all gives a notice sheet', async () => {
@@ -87,9 +96,9 @@ test('worker report: a sheet per worker named after them, the site in the second
   assert.deepEqual([1, 2, 3, 4, 5].map((c) => value(ws.getCell(2, c))), [HE.date, HE.site, HE.start, HE.end, HE.total]);
   // Dana has 2 shifts on Dec 2 (two sites) → block height 2.
   assert.deepEqual([value(ws.getCell('B5')), value(ws.getCell('B6'))], ['Site A', 'Site B']);
-  assert.deepEqual([value(ws.getCell('B18')), value(ws.getCell('E18'))], ['Site A', 15]);
-  assert.deepEqual([value(ws.getCell('B19')), value(ws.getCell('E19'))], ['Site B', 2]);
-  assert.deepEqual([value(ws.getCell('B20')), value(ws.getCell('E20'))], [HE.total, 17]);
+  assert.deepEqual([value(ws.getCell('B18')), hm(ws.getCell('E18'))], ['Site A', '15:00']);
+  assert.deepEqual([value(ws.getCell('B19')), hm(ws.getCell('E19'))], ['Site B', '2:00']);
+  assert.deepEqual([value(ws.getCell('B20')), hm(ws.getCell('E20'))], [HE.total, '17:00']);
 });
 
 test('worker report: odd sheet names are cleaned and kept unique', async () => {
@@ -109,10 +118,10 @@ test('pivot: workers down, sites across with regular and Shabbat/holiday columns
   assert.deepEqual([value(ws.getCell('B2')), value(ws.getCell('D2')), value(ws.getCell('F2'))], ['Site A', 'Site B', HE.total]);
   assert.deepEqual([value(ws.getCell('B3')), value(ws.getCell('C3'))], [HE.regular, HE.premium]);
   // Dana: Site A 7 + 5 regular and 3 premium; Site B 2 regular.
-  assert.deepEqual([value(ws.getCell('A4')), value(ws.getCell('B4')), value(ws.getCell('C4')), value(ws.getCell('D4')), value(ws.getCell('E4'))], ['Dana', 12, 3, 2, 0]);
-  assert.deepEqual([value(ws.getCell('F4')), value(ws.getCell('G4'))], [14, 3]);
-  assert.deepEqual([value(ws.getCell('A5')), value(ws.getCell('B5')), value(ws.getCell('F5'))], ['Moshe', 7, 7]);
-  assert.deepEqual([value(ws.getCell('A6')), value(ws.getCell('B6')), value(ws.getCell('C6')), value(ws.getCell('F6')), value(ws.getCell('G6'))], [HE.total, 19, 3, 21, 3]);
+  assert.deepEqual([value(ws.getCell('A4')), hm(ws.getCell('B4')), hm(ws.getCell('C4')), hm(ws.getCell('D4')), hm(ws.getCell('E4'))], ['Dana', '12:00', '3:00', '2:00', '0:00']);
+  assert.deepEqual([hm(ws.getCell('F4')), hm(ws.getCell('G4'))], ['14:00', '3:00']);
+  assert.deepEqual([value(ws.getCell('A5')), hm(ws.getCell('B5')), hm(ws.getCell('F5'))], ['Moshe', '7:00', '7:00']);
+  assert.deepEqual([value(ws.getCell('A6')), hm(ws.getCell('B6')), hm(ws.getCell('C6')), hm(ws.getCell('F6')), hm(ws.getCell('G6'))], [HE.total, '19:00', '3:00', '21:00', '3:00']);
 });
 
 test('tableWorkbook: title, styled header, numbers as numbers, text (even digit-led IDs) as text', async () => {
@@ -122,4 +131,34 @@ test('tableWorkbook: title, styled header, numbers as numbers, text (even digit-
   assert.deepEqual([value(ws.getCell('A2')), value(ws.getCell('B2'))], ['Worker', 'Hours']);
   assert.deepEqual([value(ws.getCell('A3')), value(ws.getCell('B3')), value(ws.getCell('C3'))], ['משה כהן', 8.5, '0501234567']);
   assert.deepEqual([value(ws.getCell('B4')), value(ws.getCell('C4'))], [12, '+97250']);
+});
+
+test('hours that are not whole: minutes are exact in the day rows, the totals and the pivot', async () => {
+  // 3 × 7h07m = 21h21m. Adding up hours cut to two decimals (7.12) would give 21:22.
+  const list = ['2026-12-01', '2026-12-02', '2026-12-03'].map((d) => ({ ...shift(d, 'Site A', '1', 'Dana', '09:00', '16:07', 7.12), hoursExact: 427 / 60 }));
+  const ws = (await roundTrip(siteReportWorkbook(list, period))).getWorksheet('Site A')!;
+  assert.equal(hm(ws.getCell('E3')), '7:07');
+  // 7 day rows (3..9), a blank one, Dana, the grand total.
+  assert.deepEqual([hm(ws.getCell('E11')), hm(ws.getCell('E12'))], ['21:21', '21:21']);
+  const pivot = (await roundTrip(pivotReportWorkbook(list, period))).getWorksheet(HE.summary)!;
+  assert.deepEqual([hm(pivot.getCell('B4')), hm(pivot.getCell('D4')), hm(pivot.getCell('B5'))], ['21:21', '21:21', '21:21']);
+});
+
+test('a visit with hours but no times (typed by hand on a correction) shows its hours as a duration too', async () => {
+  const ws = (await roundTrip(siteReportWorkbook([shift('2026-12-01', 'Site A', '1', 'Dana', '', '', 6.5)], period))).getWorksheet('Site A')!;
+  assert.equal(hm(ws.getCell('E3')), '6:30');
+  assert.equal(hm(ws.getCell('E12')), '6:30');
+});
+
+test('tableWorkbook: H:MM becomes a duration Excel can add up; a negative one stays text, because Excel shows it as ####', async () => {
+  const { tableWorkbook } = await import('./report-xlsx');
+  const ws = (await roundTrip(tableWorkbook('T', 'T', ['Worker', 'Hours', 'Difference'], [['Dana', '48:08', '-0:08'], ['Moshe', '0:00', '1:05']]))).getWorksheet('T')!;
+  assert.equal(hm(ws.getCell('B3')), '48:08');
+  assert.equal(ws.getCell('B3').numFmt, '[h]:mm');
+  assert.equal(value(ws.getCell('C3')), '-0:08');
+  assert.equal(ws.getCell('C3').alignment.horizontal, 'right');
+  assert.deepEqual([hm(ws.getCell('B4')), hm(ws.getCell('C4'))], ['0:00', '1:05']);
+  const big = (await roundTrip(tableWorkbook('T', 'T', ['Location', 'Hours'], [['Site A', '1440:05']]))).getWorksheet('T')!;
+  assert.equal(big.getCell('B3').numFmt, '[h]:mm', 'a site guarded round the clock passes 1000 hours a month');
+  assert.equal(hm(big.getCell('B3')), '1440:05');
 });

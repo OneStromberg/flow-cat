@@ -5,8 +5,9 @@ import type { ShiftAssignment } from './shift-assignments.ts';
 import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
 import { computePay, resolveAssignmentRate, type Adjustment, type WorkedItem } from './payroll.ts';
-import { createShiftCalculator, reportPhoneKey, sumHours, type ReportShift } from './hours-report.ts';
+import { createShiftCalculator, reportPhoneKey, type ReportShift } from './hours-report.ts';
 import type { ReportSheet } from './reports.ts';
+import { formatHM } from '../time/hours-text.ts';
 
 /**
  * The hours tables and the payroll. Every visit goes through the one shared calculation (the place's rounding, its
@@ -43,13 +44,16 @@ function shiftsOf(ctx: HoursContext): Array<{ attendance: Attendance; shift: Rep
 }
 
 const text = (n: number) => String(n);
+/** Hours added up from the whole minutes each visit shows, so a total equals its lines and the spreadsheets. Pay uses the exact hours. */
+const totalHours = (list: ReportShift[], pick: (s: ReportShift) => number) => list.reduce((t, s) => t + Math.round(pick(s) * 60), 0) / 60;
+const hoursText = (list: ReportShift[], pick: (s: ReportShift) => number) => formatHM(totalHours(list, pick));
 
 const COMPARE_HOURS_HEADER = ['Stored hours', 'Difference'];
 
-/** The stored hours of the same visits and the difference, new minus stored (both as shown). */
-function compareHours(list: ReportShift[], hours: number): string[] {
-  const stored = sumHours(list, (s) => s.storedHours);
-  return [text(stored), text(r2(hours - stored))];
+/** The stored hours of the same visits and the difference, new minus stored (both as shown, to the minute). */
+function compareHours(list: ReportShift[]): string[] {
+  const stored = totalHours(list, (s) => s.storedHours);
+  return [formatHM(stored), formatHM(totalHours(list, (s) => s.hoursExact) - stored)];
 }
 
 export function hoursByWorkerTable(ctx: HoursContext): TableResult {
@@ -58,9 +62,8 @@ export function hoursByWorkerTable(ctx: HoursContext): TableResult {
   const rows = [...byWorker.entries()]
     .sort((x, y) => x[0].localeCompare(y[0]))
     .map(([, list]) => {
-      const hours = sumHours(list, (s) => s.hoursExact);
-      const row = [list[0].workerName, text(hours), text(sumHours(list, (s) => s.premiumHoursExact))];
-      return ctx.compare ? [...row, ...compareHours(list, hours)] : row;
+      const row = [list[0].workerName, hoursText(list, (s) => s.hoursExact), hoursText(list, (s) => s.premiumHoursExact)];
+      return ctx.compare ? [...row, ...compareHours(list)] : row;
     });
   const header = ['Worker', 'Hours', 'Shabbat/holiday hours'];
   return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER] : header, rows };
@@ -70,9 +73,8 @@ export function hoursBySiteTable(ctx: HoursContext): TableResult {
   const bySite = new Map<string, ReportShift[]>();
   for (const { shift } of shiftsOf(ctx)) bySite.set(shift.site, [...(bySite.get(shift.site) ?? []), shift]);
   const rows = [...bySite.entries()].map(([site, list]) => {
-    const hours = sumHours(list, (s) => s.hoursExact);
-    const row = [site, text(hours), text(sumHours(list, (s) => s.premiumHoursExact))];
-    return ctx.compare ? [...row, ...compareHours(list, hours)] : row;
+    const row = [site, hoursText(list, (s) => s.hoursExact), hoursText(list, (s) => s.premiumHoursExact)];
+    return ctx.compare ? [...row, ...compareHours(list)] : row;
   });
   const header = ['Location', 'Hours', 'Shabbat/holiday hours'];
   return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER] : header, rows };
@@ -102,7 +104,7 @@ export function summarySheet(ctx: HoursContext): ReportSheet {
       const billable = list.reduce((t, s) => t + s.hoursExact + s.premiumHoursExact * (client - 1), 0);
       const rate = place?.baseRate ?? '';
       const amount = r2(billable * (Number(rate) || 0));
-      rows.push([month, site, text(sumHours(list, (s) => s.hoursExact)), text(sumHours(list, (s) => s.premiumHoursExact)), text(r2(billable)), rate, text(amount)]);
+      rows.push([month, site, hoursText(list, (s) => s.hoursExact), hoursText(list, (s) => s.premiumHoursExact), formatHM(billable), rate, text(amount)]);
       rollup.set(site, (rollup.get(site) ?? 0) + amount);
       grand += amount;
     }
@@ -126,7 +128,24 @@ export interface PayrollContext extends HoursContext {
   onlyPhone?: string;
 }
 
-export function payrollTable(ctx: PayrollContext): TableResult {
+/** What one worker earned in the period: the Payroll page shows these numbers, the Payroll report prints them. */
+export interface PayrollRow {
+  phone: string;
+  name: string;
+  structure: string;
+  hours: number;
+  premiumHours: number;
+  gross: number;
+  bonuses: number;
+  penalties: number;
+  net: number;
+  /** The visits behind the row, and the pay for them by the hours saved at check-out (for the comparison columns). */
+  shifts: ReportShift[];
+  storedGross: number;
+}
+
+/** One row per active worker, with or without visits in the period. */
+export function payrollRows(ctx: PayrollContext): PayrollRow[] {
   const placeByName = new Map(ctx.places.map((p) => [p.name, p]));
   const templateById = new Map(ctx.templates.map((t) => [t.id, t]));
   const rateByAssignment = new Map(ctx.assignments.map((a) => [`${a.instanceId}|${reportPhoneKey(a.employeePhone)}`, a.rate]));
@@ -141,7 +160,7 @@ export function payrollTable(ctx: PayrollContext): TableResult {
 
   // A phone typed with spaces, dashes or brackets (050-123-4567) is still that worker.
   const only = ctx.onlyPhone ? reportPhoneKey(ctx.onlyPhone.replace(/[\s\-().+]/g, '')) : '';
-  const rows = ctx.workers
+  return ctx.workers
     .filter((w) => w.active && (!only || reportPhoneKey(w.phone) === only))
     .map((w) => {
       const key = reportPhoneKey(w.phone);
@@ -160,23 +179,29 @@ export function payrollTable(ctx: PayrollContext): TableResult {
       });
       const breakdown = computePay('hourly', Number(w.payRate) || 0, items, adjustmentsByWorker.get(key) ?? []);
       const shifts = visits.map((v) => v.shift);
-      const hours = sumHours(shifts, (s) => s.hoursExact);
-      const row = [
-        w.name,
-        'hourly',
-        text(hours),
-        text(sumHours(shifts, (s) => s.premiumHoursExact)),
-        text(breakdown.gross),
-        text(breakdown.bonuses),
-        text(breakdown.penalties),
-        text(breakdown.net),
-      ];
-      if (!ctx.compare) return row;
       // The same visits, rates and adjustments, paid by the hours saved at check-out as before.
       const storedItems = items.map((item, i) => ({ ...item, hours: visits[i].shift.storedHours }));
-      const storedGross = computePay('hourly', Number(w.payRate) || 0, storedItems, []).gross;
-      return [...row, ...compareHours(shifts, hours), text(storedGross), text(r2(breakdown.gross - storedGross))];
+      return {
+        phone: w.phone,
+        name: w.name,
+        structure: 'hourly',
+        hours: totalHours(shifts, (s) => s.hoursExact),
+        premiumHours: totalHours(shifts, (s) => s.premiumHoursExact),
+        gross: breakdown.gross,
+        bonuses: breakdown.bonuses,
+        penalties: breakdown.penalties,
+        net: breakdown.net,
+        shifts,
+        storedGross: computePay('hourly', Number(w.payRate) || 0, storedItems, []).gross,
+      };
     });
+}
+
+export function payrollTable(ctx: PayrollContext): TableResult {
+  const rows = payrollRows(ctx).map((p) => {
+    const row = [p.name, p.structure, formatHM(p.hours), formatHM(p.premiumHours), text(p.gross), text(p.bonuses), text(p.penalties), text(p.net)];
+    return ctx.compare ? [...row, ...compareHours(p.shifts), text(p.storedGross), text(r2(p.gross - p.storedGross))] : row;
+  });
   const header = ['Worker', 'Structure', 'Hours', 'Shabbat/holiday hours', 'Gross', 'Bonuses', 'Penalties', 'Net'];
   return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER, 'Gross by stored hours', 'Gross difference'] : header, rows };
 }

@@ -1,3 +1,5 @@
+import { addDaysISO } from './date-range';
+
 /** 24-hour time helpers for the admin pickers. Values are 'HH:MM' strings (or '' when nothing is chosen). */
 
 export const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
@@ -29,9 +31,9 @@ export function joinDateTime(date: string, time: string): string {
   return `${date}T${time || '00:00'}`;
 }
 
-/** A 'YYYY-MM-DDTHH:MM' value for reading: only 'HH:MM' when it falls on `day`, else 'YYYY-MM-DD HH:MM'. Empty stays empty. */
-export function showDateTime(value: string, day: string): string {
+/** A 'YYYY-MM-DDTHH:MM' value for reading: its 'HH:MM', and a note when it does not fall on `day` ('next day' or the date). */
+export function timeOnDay(value: string, day: string): { time: string; note: string } {
   const { date, time } = splitDateTime(value);
-  if (!date) return '';
-  return date === day ? time : `${date} ${time}`;
+  if (!time || !date || date === day) return { time, note: '' };
+  return { time, note: date === addDaysISO(day, 1) ? 'next day' : date };
 }

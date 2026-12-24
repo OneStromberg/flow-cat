@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireAdmin } from '../../../lib/session';
-import { getRequestGateway } from '../../../lib/sheets';
+import { getRequestGateway, COMPANY_TZ } from '../../../lib/sheets';
+import { resolveRange } from '../../../lib/date-range';
 import {
   listWorkers,
   listTemplates,
@@ -9,14 +10,16 @@ import {
   listAttendance,
   listAdjustments,
   listAssignments,
-  computePay,
-  resolveAssignmentRate,
-  type WorkedItem,
+  payrollRows,
+  todayISO,
 } from '@scourage/worklog-core';
 import { PayrollClient } from './payroll-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+/** The longest period shown at once, as on the Attendance page. */
+const MAX_DAYS = 400;
 
 function currentMonthRange(): { from: string; to: string } {
   const now = new Date();
@@ -39,82 +42,38 @@ export default async function PayrollPage({
 
   const params = await searchParams;
   const defaults = currentMonthRange();
-  const from = typeof params.from === 'string' ? params.from : defaults.from;
-  const to = typeof params.to === 'string' ? params.to : defaults.to;
+  // The current month unless the admin picks dates. A cleared or mistyped date must not reach the calculation:
+  // it works out the Shabbat windows for every day of the period.
+  const { from, to, shortened } = resolveRange(params.from ?? defaults.from, params.to ?? defaults.to, todayISO(COMPANY_TZ), { maxDays: MAX_DAYS });
 
   const gw = getRequestGateway();
-  const [workers, templates, places, instances, assignments] = await Promise.all([
+  const [workers, templates, places, instances, assignments, attendance, adjustments] = await Promise.all([
     listWorkers(gw),
     listTemplates(gw),
     listPlaces(gw),
     listInstances(gw, { from, to }),
     listAssignments(gw),
+    listAttendance(gw, { from, to }),
+    listAdjustments(gw, { from, to }),
   ]);
 
-  // Build instance lookup: id → {templateId, location}
-  const instanceMap = new Map(
-    instances.map((inst) => [inst.id, { templateId: inst.templateId, location: inst.location }])
-  );
-
-  // Build assignment lookup: (instanceId, employeePhone) → rate
-  const assignmentRateByKey = new Map(
-    assignments.map((a) => [`${a.instanceId}|${a.employeePhone}`, a.rate])
-  );
-
+  // The same calculation as the Payroll report (rounding, Shabbat/holiday coefficients), so the two always agree.
+  const rows = payrollRows({
+    attendance, instancesById: new Map(instances.map((i) => [i.id, i])), places, workers, templates, assignments, adjustments,
+    range: { from, to }, tz: COMPANY_TZ,
+  }).map(({ shifts: _shifts, storedGross: _storedGross, ...row }) => row);
   const activeWorkers = workers.filter((w) => w.active);
-
-  const rows = await Promise.all(
-    activeWorkers.map(async (w) => {
-      const [attendance, adjustments] = await Promise.all([
-        listAttendance(gw, { employeePhone: w.phone, from, to }),
-        listAdjustments(gw, { employeePhone: w.phone, from, to }),
-      ]);
-
-      const closedRows = attendance.filter(
-        (a) => a.status === 'closed' || a.status === 'corrected'
-      );
-
-      const items: WorkedItem[] = closedRows.map((att) => {
-        const inst = instanceMap.get(att.instanceId);
-        const tmpl = inst ? templates.find((t) => t.id === inst.templateId) : undefined;
-        const place = inst ? places.find((p) => p.name === inst.location) : undefined;
-        const assignmentRate = assignmentRateByKey.get(`${att.instanceId}|${w.phone}`) ?? '';
-        const rate = resolveAssignmentRate(
-          assignmentRate,
-          w.payRate ?? '',
-          tmpl?.rate ?? '',
-          place?.baseRate ?? '',
-        );
-        return { date: att.date, hours: Number(att.hours) || 0, rate };
-      });
-
-      const breakdown = computePay(
-        'hourly',
-        Number(w.payRate) || 0,
-        items,
-        adjustments
-      );
-
-      const totalHours = items.reduce((s, i) => s + i.hours, 0);
-
-      return {
-        phone: w.phone,
-        name: w.name,
-        structure: 'hourly',
-        hours: totalHours,
-        gross: breakdown.gross,
-        bonuses: breakdown.bonuses,
-        penalties: breakdown.penalties,
-        net: breakdown.net,
-      };
-    })
-  );
 
   return (
     <main className="p-5">
       <div className="mb-6">
         <h1 className="text-xl font-semibold">Payroll</h1>
       </div>
+      {shortened && (
+        <p className="mb-4 rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          At most {MAX_DAYS} days can be shown at once, so the range was shortened to start on {from}.
+        </p>
+      )}
       <PayrollClient rows={rows} workers={activeWorkers} from={from} to={to} />
     </main>
   );
