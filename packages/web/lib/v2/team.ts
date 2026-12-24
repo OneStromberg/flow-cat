@@ -1,7 +1,9 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
-  buildReportShifts, hasHistory, listAssignments, listAttendance, listCoverRequests, listInstances, listPlaces, listRecurring, listTemplates, listWorkers, normalizePhone, shiftEndMs, todayISO,
+  hasHistory, listAssignments, listAttendance, listCoverRequests, listInstances, listRecurring, listWorkers, normalizePhone, shiftEndMs, todayISO,
 } from '@scourage/worklog-core';
+import { countLines, loadCountData, total, type Line } from './count';
+import { COUNT_DEFAULT } from './count-options';
 import { addDays } from './schedule';
 import { slotMaker, type Slot, type SlotState } from './today';
 
@@ -11,15 +13,12 @@ export interface TeamData { today: string; people: TeamPerson[]; archived: Array
 
 export async function loadTeam(gw: SheetsGateway, tz: string, now = Date.now()): Promise<TeamData> {
   const today = todayISO(tz, new Date(now)), from = `${today.slice(0, 7)}-01`;
-  const [workers, places, templates, instances, assignments, attendance, covers] = await Promise.all([
-    listWorkers(gw), listPlaces(gw), listTemplates(gw), listInstances(gw, { from, to: today }), listAssignments(gw), listAttendance(gw, { from, to: today }), listCoverRequests(gw).catch(() => []),
-  ]);
+  const [d, covers] = await Promise.all([loadCountData(gw, { from, to: today }, tz, now), listCoverRequests(gw).catch(() => [])]);
+  const { workers, places, templates, instances, assignments, attendance } = d;
   const slotsOf = slotMaker({ now, tz, assignments, attendance, workers, places, templates, covers });
   const slots = instances.filter((i) => i.date === today && i.status !== 'cancelled').flatMap(slotsOf);
-  const hours = new Map<string, number>();
-  for (const s of buildReportShifts({ attendance, instancesById: new Map(instances.map((i) => [i.id, i])), places, workers, range: { from, to: today }, tz })) {
-    hours.set(s.workerPhone, (hours.get(s.workerPhone) ?? 0) + s.hoursExact);
-  }
+  const lines = new Map<string, Line[]>();
+  for (const l of countLines(d, COUNT_DEFAULT)) lines.set(l.phone, [...(lines.get(l.phone) ?? []), l]);
   // With two shifts today, the one that says most: on site or late before one that is over.
   const order: SlotState[] = ['late', 'on', 'overdue', 'coming', 'later', 'left', 'cant', 'missed', 'absent', 'done', 'open'];
   const todayOf = (phone: string): TeamPerson['today'] => {
@@ -29,7 +28,7 @@ export async function loadTeam(gw: SheetsGateway, tz: string, now = Date.now()):
   const count = (site: string, state: Slot['state']) => slots.filter((s) => s.location === site && s.state === state).length;
   return {
     today,
-    people: workers.filter((w) => w.active).map((w) => ({ phone: w.phone, name: w.name || w.phone, role: w.role ?? 'worker', invited: !!w.onboarding, hours: Math.round((hours.get(w.phone) ?? 0) * 10) / 10, today: todayOf(w.phone) })),
+    people: workers.filter((w) => w.active).map((w) => ({ phone: w.phone, name: w.name || w.phone, role: w.role ?? 'worker', invited: !!w.onboarding, hours: total(lines.get(normalizePhone(w.phone)) ?? [], (l) => l.hours), today: todayOf(w.phone) })),
     archived: workers.filter((w) => !w.active).map((w) => ({ phone: w.phone, name: w.name || w.phone })),
     sites: places.filter((p) => p.active).map((p) => ({
       name: p.name, address: p.address, contactName: p.contactName, contactPhone: p.contactPhone,

@@ -38,7 +38,7 @@ export { buildWorklogRecord } from './submit/build-record.ts';
 export { validateAnswers } from './submit/validate-answers.ts';
 export { submitWorklog } from './submit/submit-worklog.ts';
 export type { WorkEntry } from './entries/entries.ts';
-export { listWorkerEntries, listManualEntries, getEntry, updateEntry } from './entries/entries.ts';
+export { listWorkerEntries, listManualEntries, getEntry, updateEntry, deleteEntry } from './entries/entries.ts';
 export { createSession, readSession } from './session/session.ts';
 export { addWorker, type AddWorkerInput, updateWorker, type UpdateWorkerInput, setWorkerPhone, setWorkerLang, ageFromBirthdate, updateWorkerProfile, type WorkerProfileInput, setHoursApprovedUntil } from './data/add-worker.ts';
 export { listTemplates, sortTemplatesForDisplay, parseTemplateSort, type TemplateSort, type TemplateSortKey, addTemplate, updateTemplate, deleteTemplate, copyTemplate, parseTemplate, formatTemplateOffer, WEEKDAYS, type ShiftTemplate, type AddTemplateInput, type DayTime } from './data/shift-templates.ts';
@@ -61,5 +61,6 @@ export { getWaSend, setWaSend, queueWa, claimWa, settleWa, waChecksDue, WA_DAILY
 export { shiftAttendance, recordPerSchedule, type ShiftRow, type ShiftSource, type ShiftStatus, type ManualEntry } from './data/shift-attendance.ts';
 export { findIdleShifts, cancelIdleShifts, type IdleShift, type IdleReason } from './data/idle-shifts.ts';
 export { listHolidays, addHoliday, removeHoliday, type Holiday } from './data/holidays.ts';
+export { STATE_HOLIDAYS, stateHoliday, stateHolidayIntervals, yearsWithoutHolidays, type StateHoliday } from './data/state-holidays.ts';
 export { addHelpRequest, listHelpRequests, type HelpRequest } from './data/help-requests.ts';
 export { hasHistory, archiveWorker, restoreWorker, type ArchiveResult } from './data/archive-worker.ts';

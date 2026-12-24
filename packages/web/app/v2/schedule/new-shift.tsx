@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { formatHM } from '@scourage/worklog-core/hours-text';
 import type { Candidate } from '../../../lib/v2/cover';
 import type { ScheduleData } from '../../../lib/v2/schedule';
 import { isTime, spanMins } from '../../../lib/v2/time';
@@ -80,7 +81,7 @@ export function NewShift({ data, date: firstDate, onClose, onSaved, onTemplates 
         <span>{ready ? <>Create for {date === data.today ? 'today' : day(date)}, <span className="nw">{time.start}–{time.end}</span></> : 'Choose a site, a day and hours'}</span>
       </button>
       {pick === 'site' && <PickSheet title="Choose a site" options={data.sites.map((s) => ({ id: s.name, name: s.name }))} onPick={(o) => goTo(o.id)} onClose={closePick} />}
-      {pick === 'guard' && <PickSheet title="Who is free at that time" empty="Nobody is free at that time." options={ready ? free?.map((p) => ({ id: p.phone, name: p.name, note: `${p.knows ? 'Knows this site' : 'New to this site'}. ${p.hours} h this month` })) ?? null : []}
+      {pick === 'guard' && <PickSheet title="Who is free at that time" empty="Nobody is free at that time." options={ready ? free?.map((p) => ({ id: p.phone, name: p.name, note: `${p.knows ? 'Knows this site' : 'New to this site'}. ${formatHM(p.hours)} hours this month` })) ?? null : []}
         onPick={(o) => { setWho(free!.find((p) => p.phone === o.id)!); closePick(); }} onClose={closePick} />}
     </Sheet>
   );

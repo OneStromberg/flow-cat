@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { ShiftTemplate } from '@scourage/worklog-core';
+import { dayRanges } from '../../../lib/day-ranges';
 import type { SiteOption } from '../../../lib/v2/schedule';
 import { isTime } from '../../../lib/v2/time';
 import { Chip, Confirm, Group, PickField, PickSheet, plural, post, Problem, TextField, TimeField, useOpen, useServer } from '../parts';
@@ -11,20 +12,6 @@ const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 type Row = ShiftTemplate & { guards: Array<{ phone: string; name: string }> };
 interface Team { people: Array<{ phone: string; name: string }> }
 
-/** "Sun–Thu", "Fri, Sat", "Every day" */
-function daysText(list: string[]): string {
-  const on = WEEK.map((d) => list.includes(d));
-  if (on.every(Boolean)) return 'Every day';
-  const runs: string[] = [];
-  for (let i = 0; i < 7; i++) {
-    if (!on[i]) continue;
-    let j = i;
-    while (on[j + 1]) j++;
-    runs.push(j - i > 1 ? `${WEEK[i]}–${WEEK[j]}` : WEEK.slice(i, j + 1).join(', '));
-    i = j;
-  }
-  return runs.join(', ');
-}
 const hoursText = (t: Row) => [...new Set(t.dayTimes.map((d) => `${d.start}–${d.end}`))].join(', ');
 
 export function Templates({ sites, onClose, onChanged, toast }: { sites: SiteOption[]; onClose: () => void; onChanged: () => void; toast: (s: string) => void }) {
@@ -39,7 +26,7 @@ export function Templates({ sites, onClose, onChanged, toast }: { sites: SiteOpt
         <div className="list tall">
           {data.templates.map((t) => (
             <button key={t.id} type="button" className="row" onClick={() => setOpen(t)}>
-              <span className="t"><b><bdi>{t.location}</bdi></b><small>{hoursText(t)}, {daysText(t.days)}{t.label && <>. <bdi>{t.label}</bdi></>}</small></span>
+              <span className="t"><b><bdi>{t.location}</bdi></b><small>{hoursText(t)}, {dayRanges(t.days)}{t.label && <>. <bdi>{t.label}</bdi></>}</small></span>
               <span className="pill">{plural(t.headcount, 'guard')}</span><Icon name="chev" />
             </button>
           ))}

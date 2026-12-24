@@ -41,13 +41,13 @@ test('schedule: one week, open places shown, cancelled shifts left out, holidays
   assert.deepEqual(d.days.map((x) => x.date), ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26']);
   assert.deepEqual(d.days.map((x) => x.shifts.length), [0, 0, 0, 1, 0, 0, 0]);
   assert.deepEqual(d.days[3].shifts[0].slots.map((s) => [s.person?.name ?? null, s.state]), [['Ann', 'on'], [null, 'open']]);
-  assert.equal(d.days[5].holiday, 'Company day');
+  assert.deepEqual(d.days.slice(4).map((x) => [x.look, x.mark]), [['', ''], ['spc', 'Company day'], ['sat', '']]);
   assert.deepEqual(d.sites.map((s) => s.name), ['Mall']);
   assert.equal((await loadSchedule(gw, 'UTC', '2026-12-28', NOW)).days[1].shifts[0].id, 'c');
 });
 
 test('planning a new shift lists only guards free at that time', async () => {
-  const at = (start: string, end: string) => eligibleForNew(world(), { location: 'Mall', date: '2026-12-23', start, end });
+  const at = (start: string, end: string) => eligibleForNew(world(), { location: 'Mall', date: '2026-12-23', start, end }, 'UTC', NOW);
   assert.deepEqual((await at('15:00', '20:00')).map((p) => p.name), ['Bob']);
   assert.deepEqual((await at('16:00', '20:00')).map((p) => [p.name, p.knows]), [['Ann', true], ['Bob', false]]);
 });

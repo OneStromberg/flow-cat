@@ -1,6 +1,7 @@
 import { objectToRow, rowsToObjects, type SheetsGateway } from '@scourage/sheets-helper';
+import { stateHoliday } from './state-holidays.ts';
 
-/** Days the company marks as holidays in lists and reports. Typed in by an admin; dates are never worked out by the app. */
+/** The company's own special days, marked in lists and reports. Typed in by an admin; the official holidays are in state-holidays.ts. */
 export interface Holiday { id: string; date: string; name: string }
 
 const TAB = 'Holidays';
@@ -26,6 +27,8 @@ export async function addHoliday(gw: SheetsGateway, input: { date: string; name:
   const date = input.date.trim(), name = input.name.trim().slice(0, 80);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) return { ok: false, error: 'Choose a date' };
   if (!name) return { ok: false, error: 'Write a name' };
+  const official = stateHoliday(date);
+  if (official) return { ok: false, error: `${official.name} is on the official list already` };
   if ((await listHolidays(gw)).some((h) => h.date === date)) return { ok: false, error: 'This date is on the list already' };
   const cols = await header(gw);
   const id = 'hol_' + crypto.randomUUID().slice(0, 8);

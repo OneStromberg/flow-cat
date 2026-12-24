@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
+import { NotificationsOptin } from '../components/notifications-optin';
 import { Cat, Icon, LogOut, Sheet, type IconName } from './ui';
 
 export interface Me { name: string; role: string; testMode: boolean }
@@ -35,8 +36,9 @@ export function ManagerShell({ me, tab, sub, actions, children }: { me: Me; tab:
           {me.testMode && <p className="held">Test mode: messages from the new design reach testers only. Everything else you do here is real.</p>}
           <div className="list">
             <Link className="row" href="/v2/shift"><span className="ic"><Icon name="clock" /></span><span className="t"><b>My own shifts</b><small>The guard’s view</small></span><Icon name="chev" /></Link>
-            <a className="row" href="/admin" target="_blank" rel="noreferrer"><span className="ic"><Icon name="swap" /></span><span className="t"><b>Current FlowCat</b><small>Opens in a new tab. Notifications and settings are there.</small></span><Icon name="chev" /></a>
+            <a className="row" href="/admin" target="_blank" rel="noreferrer"><span className="ic"><Icon name="swap" /></span><span className="t"><b>Current FlowCat</b><small>Opens in a new tab. Settings are there.</small></span><Icon name="chev" /></a>
           </div>
+          <NotificationsOptin lang="en" showTest />
           <LogOut label="Log out" />
           <button type="button" className="btn soft" onClick={() => setAccount(false)}>Close</button>
         </Sheet>

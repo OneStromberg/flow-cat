@@ -59,3 +59,27 @@ test('listManualEntries: WorkLogs rows in the date range with place/date/start/e
   const gw = mk({ WorkLogs: [['logged_at', 'phone', 'name', 'id', 'place', 'date', 'start', 'end', 'hours'], ['', '0500000003', 'В', 'w1', 'Azrieli', '2026-11-17', '08:00', '16:00', '8'], ['', '0500000003', 'В', 'w2', 'Azrieli', '2026-10-01', '08:00', '16:00', '8']] });
   assert.deepEqual(await listManualEntries(gw, { from: '2026-11-01', to: '2026-11-30' }), [{ id: 'w1', phone: '972500000003', date: '2026-11-17', place: 'Azrieli', start: '08:00', end: '16:00', hours: '8' }]);
 });
+
+test('deleteEntry: the entry leaves every list, its row keeps who and when, and new entries still work', async () => {
+  const { deleteEntry, listManualEntries } = await import('./entries.ts');
+  const g = createMemoryGateway(seed());
+  const before = (await g.readTab('WorkLogs')).length;
+  assert.equal(await deleteEntry(g, 'e1', '972500000009'), true);
+  assert.equal(await deleteEntry(g, 'e1', '972500000009'), false); // gone already
+  assert.equal(await getEntry(g, 'e1'), null);
+  assert.ok(!(await listManualEntries(g, { from: '0000-01-01', to: '9999-12-31' })).some((e) => e.id === 'e1'));
+  const rows = await g.readTab('WorkLogs');
+  assert.equal(rows.length, before);
+  const row = rows.find((r) => r.includes('e1'))!;
+  assert.equal(row[rows[0].indexOf('deleted_by')], '972500000009');
+  assert.match(row[rows[0].indexOf('deleted_at')], /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test('deleteEntry: finds old rows without an id by the name the list gives them', async () => {
+  const { deleteEntry, listManualEntries } = await import('./entries.ts');
+  const g = createMemoryGateway({ WorkLogs: [['id', 'phone', 'date', 'place', 'start', 'end', 'hours'], ['', '972500000001', '2026-05-01', 'A', '08:00', '12:00', '4'], ['', '972500000001', '2026-05-02', 'A', '08:00', '12:00', '4']] });
+  const list = () => listManualEntries(g, { from: '2026-05-01', to: '2026-05-31' });
+  assert.equal(await deleteEntry(g, (await list())[1].id, 'x'), true);
+  assert.deepEqual((await list()).map((e) => e.date), ['2026-05-01']);
+  assert.equal(await deleteEntry(g, '', 'x'), false);
+});

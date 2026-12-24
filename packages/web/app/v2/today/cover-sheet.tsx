@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { formatHM } from '@scourage/worklog-core/hours-text';
 import type { Candidate, CoverError } from '../../../lib/v2/cover';
 import type { Person, Slot } from '../../../lib/v2/today';
 import { Icon, Sheet, telHref } from '../ui';
@@ -93,7 +94,7 @@ export function CoverSheet({ want, testMode, onClose }: { want: CoverFor; testMo
               <div key={p.phone} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button type="button" className="row" aria-pressed={on} onClick={() => setPicked(on ? picked.filter((x) => x !== p.phone) : [...picked, p.phone])}>
                   <span className="ck"><Icon name="check" /></span>
-                  <span className="t"><b><bdi>{p.name}</bdi></b><small>{p.knows ? 'Knows this site' : 'New to this site'}. {p.hours} h this month{p.canMessage ? '' : '. No Telegram'}</small></span>
+                  <span className="t"><b><bdi>{p.name}</bdi></b><small>{p.knows ? 'Knows this site' : 'New to this site'}. {formatHM(p.hours)} hours this month{p.canMessage ? '' : '. No Telegram'}</small></span>
                 </button>
                 <a className="ic" href={telHref(`+${p.phone}`)} aria-label={`Call ${p.name}`}><Icon name="phone" /></a>
               </div>

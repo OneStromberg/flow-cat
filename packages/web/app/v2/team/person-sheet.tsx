@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { formatHM } from '@scourage/worklog-core/hours-text';
 import type { PersonDetail } from '../../../lib/v2/team';
 import { callTo, Confirm, day, localPhone, plural, post, Problem, shortDay, useServer } from '../parts';
 import { Icon, Sheet } from '../ui';
@@ -28,7 +29,7 @@ export function PersonSheet({ phone, name, hours, archived, admin, onClose, onSa
       {!d && <p role="status">{error ? 'The details could not load. Check the connection.' : 'Loading…'}</p>}
       {d && (
         <>
-          {hours !== undefined && <div className="tot"><div>This month<b>{hours.toFixed(1)} h</b></div><span>{d.approvedUntil ? `Approved up to ${day(d.approvedUntil)}` : 'Not approved yet'}</span></div>}
+          {hours !== undefined && <div className="tot"><div>This month<b>{formatHM(hours)} hours</b></div><span>{d.approvedUntil ? `Approved up to ${day(d.approvedUntil)}` : 'Not approved yet'}</span></div>}
           {!archived && (
             <div><h3>Coming shifts</h3>
               {d.coming.length ? <div className="list">{d.coming.map((s) => <div key={s.id} className="row"><span className="t"><b>{shortDay(s.date)}</b><small><bdi>{s.location}</bdi></small></span><span className="n">{s.start}–{s.end}</span></div>)}</div> : <p>None planned.</p>}

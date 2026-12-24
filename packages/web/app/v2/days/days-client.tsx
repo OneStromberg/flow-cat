@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import useSWR from 'swr';
 import type { CheckinData } from '../../../lib/data/worker-checkin';
+import { dayClass, dayLook } from '../../../lib/v2/day-look';
 import type { MyDay, MyDays } from '../../../lib/v2/my-days';
 import { fmtDay } from '../../../lib/format-time';
 import { t, type Lang } from '../../../lib/i18n/strings';
@@ -16,7 +17,6 @@ import { Icon, Sheet } from '../ui';
 
 const LOCALE: Record<Lang, string> = { ru: 'ru-RU', en: 'en-GB', he: 'he-IL' };
 const step = (m: string, n: number) => { const d = new Date(`${m}-15T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
-const special = (iso: string, holidays: Record<string, string>) => new Date(`${iso}T00:00:00Z`).getUTCDay() >= 5 || !!holidays[iso];
 const ddmm = (iso: string) => `${iso.slice(8)}.${iso.slice(5, 7)}`;
 
 /** A guard's month: what is ahead, what was worked, and a way to say that something is wrong. */
@@ -81,9 +81,9 @@ export function DaysClient({ lang, manager }: { lang: Lang; manager: boolean }) 
             <section>
             <h2>{g('worked', lang)}</h2>
             {!data.days.length ? <p className="txt">{g('noDays', lang)}</p> : (
-              <div className="list">
+              <div className="list tint">
                 {data.days.map((d) => (
-                  <button key={d.key} type="button" className={`row ${special(d.date, data.holidays) ? 'fsrow' : ''}`} onClick={() => setAsk(d)}>
+                  <button key={d.key} type="button" className={`row ${dayClass(dayLook(d.date, data.marks))}`} onClick={() => setAsk(d)}>
                     <span className="t"><b>{fmtDay(d.date, lang)}</b><small><bdi>{d.location}</bdi>{d.in && <>, <span dir="ltr">{d.in}–{d.out || '…'}</span></>}</small><small className="pills">{state(d)}</small></span>
                     {d.hours > 0 && <span className="n">{fmtMins(d.hours * 60, lang)}</span>}
                   </button>
@@ -114,7 +114,7 @@ function DaySheet({ d, lang, pill, onClose }: { d: MyDay; lang: Lang; pill: Reac
     <Sheet title={fmtDay(d.date, lang)} onClose={onClose}>
       <p><bdi>{d.location}</bdi>{d.start && <><br />{g('planned', lang, { time: ltr(`${d.start}–${d.end}`) })}</>}{time && <><br />{g('recordedAs', lang, { time: ltr(time) })}{d.hours > 0 && `, ${fmtMins(d.hours * 60, lang)}`}</>}</p>
       <div>{pill}</div>
-      {d.state === 'typed' && <p>{g('typedNote', lang)}</p>}
+      {d.state === 'typed' && <p>{g(d.overlap > 0 ? 'typedTwice' : 'typedNote', lang)}</p>}
       {sent === 'ok' || sent === 'before' ? <div className={`line ${sent === 'ok' ? 'ok' : 'next'}`} role="status"><Icon name={sent === 'ok' ? 'check' : 'info'} /><span>{g(sent === 'ok' ? 'sentOk' : 'sentBefore', lang)}</span></div>
         : !open ? <button type="button" className="btn soft" onClick={() => setOpen(true)}><Icon name="msg" /><span>{g('wrong', lang)}</span></button> : (
           <>

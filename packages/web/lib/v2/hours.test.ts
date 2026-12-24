@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { formatHM } from '@scourage/worklog-core/hours-text';
 import { createMemoryGateway, rowsToObjects } from '@scourage/sheets-helper';
 import { addHoliday, listAssignments, listAttendance, listInstances, listWorkers, setShiftConfirmation } from '@scourage/worklog-core';
-import { approvePay, loadPay, monthRange, payTable, settlePremium } from './pay';
+import { COUNT_DEFAULT } from './count-options';
+import { approvePay, loadPay, monthRange, settlePremium } from './pay';
 import { addHours, loadRecords, recordTimes } from './records';
 import { loadReport } from './report';
-import { reportWorkbook } from './report-xlsx';
+import { payWorkbook, reportWorkbook } from './report-xlsx';
 
 const ANN = '972500000001', BOB = '972500000002', OLD = '972500000003', DANA = '972500000009';
 const NOW = Date.parse('2026-12-22T10:00:00Z'); // a Tuesday
@@ -46,14 +48,14 @@ test('typed times: next day, nights, and mistakes', () => {
   for (const bad of [{ in: '8:00' }, { out: '08:00' }, { in: '16:00', out: '15:00' }, { date: '2026-12-22', in: '09:00', out: '11:00' }]) assert.equal(t(bad).ok, false);
 });
 
-test('records: every ended shift has a line, with its state', async () => {
+test('records: every shift that has started has a line, with its state', async () => {
   const d = await loadRecords(world(), week, 'UTC', NOW);
   assert.deepEqual(Object.fromEntries(d.rows.map((r) => [`${r.date} ${r.name} ${r.location}`, r.state])), {
     '2026-12-18 Ann Mall': 'ok', '2026-12-19 Ann Mall': 'ok', '2026-12-20 Ann Mall': 'missing', '2026-12-20 Bob Tower': 'typed',
-    '2026-12-21 Ann Tower': 'noOut', '2026-12-21 Bob Tower': 'ok', '2026-12-22 Ann Mall': 'open', // Bob is late today: still time, so not here
+    '2026-12-21 Ann Tower': 'noOut', '2026-12-21 Bob Tower': 'ok', '2026-12-22 Ann Mall': 'open', '2026-12-22 Bob Mall': 'due',
   });
   const fri = d.rows.find((r) => r.date === '2026-12-18')!;
-  assert.deepEqual([fri.in, fri.out, fri.hours, fri.approved], ['07:52', '16:07', 8.12, false]); // counted from 08:00
+  assert.deepEqual([fri.in, fri.out, formatHM(fri.hours), fri.approved], ['07:52', '16:07', '8:07', false]); // counted from 08:00
   assert.equal(d.rows.find((r) => r.name === 'Bob')!.approved, true);
   assert.equal((await loadRecords(world(), { from: '2020-01-01', to: '2099-01-01' }, 'UTC', NOW)).shortened, true);
 });
@@ -73,35 +75,54 @@ test('add hours: fills the planned shift, otherwise makes a one-day one, and war
   assert.equal((await add({ in: '15:50', out: '17:00' })).ok, true); // right after the other one is fine
 });
 
+test('correcting typed hours takes their place, and only for the guard who typed them', async () => {
+  const gw = world(), day = { from: '2026-12-20', to: '2026-12-20' };
+  const typed = async () => (await loadRecords(gw, day, 'UTC', NOW)).rows.filter((r) => r.state === 'typed');
+  const [entry] = await typed();
+  const fix = (phone: string) => addHours(gw, { phone, location: 'Tower', date: '2026-12-20', in: '10:00', out: '13:00', by: DANA, force: false, tz: 'UTC', now: NOW, replaces: entry.entryId });
+  assert.equal((await fix(ANN)).ok, false);
+  assert.equal((await typed()).length, 1);
+  assert.equal((await fix(entry.phone)).ok, true);
+  assert.equal((await typed()).length, 0);
+  assert.deepEqual((await loadRecords(gw, day, 'UTC', NOW)).rows.filter((r) => r.phone === entry.phone && r.location === 'Tower').map((r) => [r.in, r.out, formatHM(r.hours), r.state]), [['10:00', '13:00', '3:00', 'ok']]);
+});
+
 test('report: rounding pulls near times to the plan and keeps the rest', async () => {
   const gw = world();
   await addHoliday(gw, { date: '2026-12-21', name: 'Company day', by: DANA });
-  const ask = { phone: ANN, ...week, mode: 'both' as const, round: 10 };
+  const ask = { phone: ANN, ...week, count: { mode: 'both' as const, round: 10, early: false } };
   const d = await loadReport(gw, ask, 'UTC', NOW);
-  assert.deepEqual(d.rows.map((r) => [r.date, r.in.text, r.in.look, r.in.was, r.out.text, r.out.look, r.hours, r.note, r.special]), [
-    ['2026-12-18', '08:00', 'rounded', '07:52', '16:00', 'rounded', 8, '', true],
-    ['2026-12-19', '08:22', 'off', '', '16:00', 'rounded', 7.63, '', true],
-    ['2026-12-20', '–', '', '', '–', '', 0, 'No record', false],
-    ['2026-12-21', '08:00', 'rounded', '08:04', '–', '', 0, 'No check-out', true],
+  assert.deepEqual(d.rows.map((r) => [r.date, r.look, r.in.text, r.in.look, r.in.was, r.out.text, r.out.look, formatHM(r.hours), r.kind, r.name]), [
+    ['2026-12-18', 'fri', '08:00', 'rounded', '07:52', '16:00', 'rounded', '8:00', '', 'Ann'],
+    ['2026-12-19', 'sat', '08:22', 'off', '', '16:00', 'rounded', '7:38', '', 'Ann'],
+    ['2026-12-20', '', '–', '', '', '–', '', '0:00', 'open', ''], // missed: in the plan, without a name, not counted
+    ['2026-12-21', 'spc', '08:00', 'rounded', '08:04', '–', '', '0:00', 'noOut', 'Ann'],
   ]);
-  assert.equal(d.total, 15.63);
-  const off = await loadReport(gw, { ...ask, round: 0 }, 'UTC', NOW);
-  assert.deepEqual(off.rows.slice(0, 2).map((r) => [r.in.text, r.in.look, r.hours]), [['07:52', '', 8.12], ['08:22', '', 7.55]]);
-  assert.equal((await loadReport(gw, { ...ask, mode: 'planned' }, 'UTC', NOW)).total, 16); // only shifts that have a record
-  assert.equal((await loadReport(gw, { ...ask, round: 7 }, 'UTC', NOW)).total, off.total); // an unknown limit rounds nothing
-  const site = await loadReport(gw, { site: 'Tower', ...week, mode: 'both', round: 0 }, 'UTC', NOW);
-  assert.deepEqual([site.rows.map((r) => r.name), site.payRounding], [['Ann', 'Bob'], ['Tower: 5 min']]);
+  assert.deepEqual([d.total, d.plan, d.uncovered].map(formatHM), ['15:38', '16:00', '8:00']);
+  assert.deepEqual(d.noHolidays, ['2026']);
+  const plain = await loadReport(gw, { ...ask, count: COUNT_DEFAULT }, 'UTC', NOW);
+  assert.deepEqual(plain.rows.map((r) => [r.date.slice(8), r.in.text, r.in.look, formatHM(r.hours)]), [['18', '07:52', '', '8:07'], ['19', '08:22', '', '7:33'], ['21', '08:04', '', '0:00']]);
+  const early = await loadReport(gw, { ...ask, count: { ...COUNT_DEFAULT, early: true } }, 'UTC', NOW);
+  assert.equal(formatHM(early.rows[0].hours), '8:15'); // from 07:52
+  assert.equal(formatHM((await loadReport(gw, { ...ask, count: { ...COUNT_DEFAULT, mode: 'planned' } }, 'UTC', NOW)).total), '16:00'); // only shifts someone came to
+  const site = await loadReport(gw, { site: 'Tower', ...week, count: COUNT_DEFAULT }, 'UTC', NOW);
+  assert.deepEqual(site.rows.map((r) => [r.name, r.kind, formatHM(r.hours)]), [['Bob', 'typed', '2:00'], ['Ann', 'noOut', '0:00'], ['Bob', '', '8:00']]);
 });
 
-test('report: the spreadsheet has the same numbers and colours', async () => {
+test('files: the same numbers and colours, hours as real durations', async () => {
   const gw = world();
-  const ask = { phone: ANN, ...week, mode: 'both' as const, round: 10 };
-  const ws = reportWorkbook(await loadReport(gw, ask, 'UTC', NOW), { ...ask, by: 'guard' }).worksheets[0];
-  assert.deepEqual((ws.getRow(3).values as unknown[]).slice(1), ['Date', 'Day', 'Site', 'Planned', 'Arrived', 'Left', 'Hours', 'Note']);
-  const fri = ws.getRow(4), color = (c: number) => (fri.getCell(c).fill as { fgColor: { argb: string } }).fgColor.argb;
-  assert.deepEqual([fri.getCell(2).value, fri.getCell(5).value, fri.getCell(7).value], ['Fri', '08:00', 8]);
-  assert.deepEqual([color(1), color(5)], ['FFEFE7FF', 'FFCBD6FF']);
-  assert.equal(ws.getRow(8).getCell(7).value, 15.63);
+  const d = await loadReport(gw, { phone: ANN, ...week, count: { mode: 'both', round: 10, early: false } }, 'UTC', NOW);
+  const ws = reportWorkbook(d).worksheets[0];
+  assert.deepEqual((ws.getRow(3).values as unknown[]).slice(1), ['Date', 'Day', 'Site', 'Planned', 'Arrived', 'Left', 'Planned hours', 'Hours', 'Note']);
+  const color = (r: number, c: number) => (ws.getRow(r).getCell(c).fill as { fgColor: { argb: string } }).fgColor.argb;
+  assert.deepEqual([ws.getRow(4).getCell(2).value, ws.getRow(4).getCell(5).value, ws.getRow(4).getCell(8).value, ws.getRow(4).getCell(8).numFmt], ['Fri', '08:00', 8 / 24, '[h]:mm']);
+  assert.deepEqual([color(4, 1), color(4, 5), color(5, 1), color(5, 5), color(6, 3)], ['FFF3EDFF', 'FFCBD6FF', 'FFDFD0FB', 'FFFFB224', 'FFFFD9DE']);
+  assert.deepEqual(ws.getRow(8).getCell(8).value, { formula: 'SUM(H4:H7)', result: 938 / 1440 }); // 15:38
+  assert.deepEqual([ws.getRow(9).getCell(1).value, ws.getRow(9).getCell(8).value], ['Uncovered hours', 8 / 24]);
+
+  const pay = await loadPay(gw, '2026-12', 'UTC', COUNT_DEFAULT, NOW), sheet = payWorkbook(pay).worksheets[0];
+  const row = (sheet.getRows(4, 3) ?? []).find((r) => r.getCell(1).value === 'Bob')!;
+  assert.deepEqual([2, 4, 8, 9].map((c) => row.getCell(c).value), [10 / 24, 2 / 24, 400, 'Approved']);
 });
 
 test('month: ends yesterday while it runs', () => {
@@ -113,9 +134,11 @@ test('month: ends yesterday while it runs', () => {
 
 test('pay: what to fix first, archived guards still paid, approvals only for those with nothing left', async () => {
   const gw = world();
-  const d = await loadPay(gw, '2026-12', 'UTC', NOW);
+  const d = await loadPay(gw, '2026-12', 'UTC', COUNT_DEFAULT, NOW);
   assert.deepEqual(d.fix.map((r) => [r.date, r.state]), [['2026-12-20', 'missing'], ['2026-12-21', 'noOut']]);
-  assert.deepEqual(Object.fromEntries(d.people.map((p) => [p.name, [p.hours, p.pay, p.state]])), { Ann: [15.67, 883.33, 'fix'], Bob: [8, 320, 'approved'], 'Old Guard': [8, 320, 'ready'] });
+  assert.deepEqual(Object.fromEntries(d.people.map((p) => [p.name, [formatHM(p.hours), formatHM(p.typed), p.money!.net, p.state]])), {
+    Ann: ['15:40', '0:00', 883.33, 'fix'], Bob: ['10:00', '2:00', 400, 'approved'], 'Old Guard': ['8:00', '0:00', 320, 'ready'],
+  });
   assert.deepEqual(d.premium, [{ site: 'Mall', hours: 7.67, visits: 2 }]);
 
   assert.deepEqual(await approvePay(gw, '2026-12', [ANN, BOB, OLD], 'UTC', NOW), { approved: 2, skipped: ['Ann'] });
@@ -123,11 +146,10 @@ test('pay: what to fix first, archived guards still paid, approvals only for tho
   assert.deepEqual([until.get('Ann'), until.get('Bob'), until.get('Old Guard')], ['', '2026-12-31', '2026-12-21']); // Bob's later date stays
 
   await setShiftConfirmation(gw, 'sun', ANN, 'no'); // "didn't work"
-  assert.deepEqual((await loadPay(gw, '2026-12', 'UTC', NOW)).fix.map((r) => r.date), ['2026-12-21']);
+  assert.deepEqual((await loadPay(gw, '2026-12', 'UTC', COUNT_DEFAULT, NOW)).fix.map((r) => r.date), ['2026-12-21']);
   assert.equal((await loadRecords(gw, week, 'UTC', NOW)).rows.find((r) => r.date === '2026-12-20' && r.name === 'Ann')!.state, 'absent');
 
   assert.equal(await settlePremium(gw, '2026-12', 'Mall', 'UTC', NOW), 2);
-  assert.deepEqual((await loadPay(gw, '2026-12', 'UTC', NOW)).premium, []);
+  assert.deepEqual((await loadPay(gw, '2026-12', 'UTC', COUNT_DEFAULT, NOW)).premium, []);
   assert.deepEqual(rowsToObjects(await gw.readTab('ShiftInstances')).filter((o) => o.premium === 'off').map((o) => o.id), ['fri', 'sat']);
-  assert.equal((await payTable(gw, '2026-12', 'UTC', NOW)).rows.length, 4);
 });

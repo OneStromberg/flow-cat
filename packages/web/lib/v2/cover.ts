@@ -4,6 +4,8 @@ import {
   normalizePhone, removeAssignment, shiftEndMs, type CoverClaim, type CoverRequest, type ShiftInstance, type Worker,
 } from '@scourage/worklog-core';
 import { sendOfferToChatIds } from '../telegram';
+import { countLines, loadCountData, total, type Line } from './count';
+import { COUNT_DEFAULT } from './count-options';
 import { chatHeld } from './held';
 
 export interface Candidate { phone: string; name: string; knows: boolean; canMessage: boolean; hours: number }
@@ -44,28 +46,25 @@ async function load(gw: SheetsGateway, instanceId: string, tz: string, now: numb
 }
 
 /** Those who know the site first, then those a message can reach, then the least worked this month. */
-async function ranked(gw: SheetsGateway, shift: Window, workers: Worker[]): Promise<Candidate[]> {
-  const worked = new Map<string, number>();
-  for (const a of await listAttendance(gw, { from: `${shift.date.slice(0, 7)}-01`, to: shift.date })) {
-    const k = normalizePhone(a.employeePhone);
-    worked.set(k, (worked.get(k) ?? 0) + (Number(a.hours) || 0));
-  }
+async function ranked(gw: SheetsGateway, shift: Window, workers: Worker[], tz: string, now: number): Promise<Candidate[]> {
+  const worked = new Map<string, Line[]>();
+  for (const l of countLines(await loadCountData(gw, { from: `${shift.date.slice(0, 7)}-01`, to: shift.date }, tz, now), COUNT_DEFAULT)) worked.set(l.phone, [...(worked.get(l.phone) ?? []), l]);
   return workers.map((w): Candidate => ({
     phone: w.phone, name: w.name || w.phone, knows: w.places.includes(shift.location), canMessage: !!chatOf(w),
-    hours: Math.round(worked.get(normalizePhone(w.phone)) ?? 0),
+    hours: total(worked.get(normalizePhone(w.phone)) ?? [], (l) => l.hours),
   })).sort((a, b) => Number(b.knows) - Number(a.knows) || Number(b.canMessage) - Number(a.canMessage) || a.hours - b.hours || a.name.localeCompare(b.name));
 }
 
 /** Who could take this shift. */
 export async function eligibleForCover(gw: SheetsGateway, instanceId: string, tz: string, now = Date.now()): Promise<{ ok: true; people: Candidate[] } | Fail> {
   const r = await load(gw, instanceId, tz, now);
-  return r.ok ? { ok: true, people: await ranked(gw, r.instance, r.workers) } : r;
+  return r.ok ? { ok: true, people: await ranked(gw, r.instance, r.workers, tz, now) } : r;
 }
 
 /** Who could take a shift that is only being planned. */
-export async function eligibleForNew(gw: SheetsGateway, shift: Omit<Window, 'id'>): Promise<Candidate[]> {
+export async function eligibleForNew(gw: SheetsGateway, shift: Omit<Window, 'id'>, tz: string, now = Date.now()): Promise<Candidate[]> {
   const window = { ...shift, id: '' };
-  return ranked(gw, window, await freeFor(gw, window));
+  return ranked(gw, window, await freeFor(gw, window), tz, now);
 }
 
 /** Offers the shift to the chosen guards in Telegram. The first to tap the button gets it (telegram webhook → claimCover). */

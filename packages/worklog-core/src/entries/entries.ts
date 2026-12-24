@@ -38,7 +38,8 @@ async function readEntries(gateway: SheetsGateway): Promise<{ header: string[]; 
       values,
     });
   }
-  return { header, entries };
+  // A deleted entry keeps its row, with who deleted it and when, but counts nowhere.
+  return { header, entries: entries.filter((e) => !(e.values.deleted_at ?? '').trim()) };
 }
 
 export async function listWorkerEntries(gateway: SheetsGateway, phone: string): Promise<WorkEntry[]> {
@@ -60,6 +61,17 @@ export async function getEntry(gateway: SheetsGateway, id: string): Promise<Work
   if (!t) return null;
   const { entries } = await readEntries(gateway);
   return entries.find((e) => e.id === t) ?? null;
+}
+
+/** Takes hand-typed hours out of every list, report and payroll. The row stays with who deleted it and when. */
+export async function deleteEntry(gateway: SheetsGateway, id: string, by: string): Promise<boolean> {
+  const { header, entries } = await readEntries(gateway);
+  const entry = entries.find((e) => (e.id || `row${e.rowNumber}`) === id.trim()); // old rows have no id, see listManualEntries
+  if (!entry) return false;
+  const full = [...header, ...['deleted_by', 'deleted_at'].filter((c) => !header.includes(c))];
+  if (full.length !== header.length) await gateway.writeHeaderRow('WorkLogs', full);
+  await gateway.updateRow('WorkLogs', entry.rowNumber, objectToRow({ ...entry.values, deleted_by: by, deleted_at: new Date().toISOString() }, full));
+  return true;
 }
 
 export async function updateEntry(

@@ -1,61 +1,54 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
-  addOneOffShift, assignManual, cancelInstance, createCorrected, createShiftCalculator, hoursApproved, instancesOverlap, listAssignments, listAttendance, listHolidays,
-  listInstances, listManualEntries, listPlaces, listWorkers, localWallClockToUTC, normalizePhone, shiftAttendance, shiftEndMs, todayISO,
-  type Attendance, type ShiftInstance,
+  addOneOffShift, assignManual, cancelInstance, createCorrected, deleteEntry, hoursApproved, instancesOverlap, listAssignments, listAttendance, listInstances, listManualEntries, listPlaces, listWorkers, localWallClockToUTC,
+  normalizePhone, shiftEndMs, todayISO, type Attendance, type ShiftInstance,
 } from '@scourage/worklog-core';
 import { formatHmInTz } from '../format-time';
+import { countLines, loadCountData, type CountData, type Line, type RecordState } from './count';
+import { COUNT_DEFAULT } from './count-options';
+import type { DayMarks } from './day-look';
 import { addDays } from './schedule';
 import { isTime } from './time';
 
-/** ok: both times. open: on site now. noOut: over, never checked out. missing: over, nothing recorded. absent: marked as not worked. typed: hours a guard typed in, not a check-in. */
-export type RecordState = 'ok' | 'open' | 'noOut' | 'missing' | 'absent' | 'typed';
+export type { RecordState } from './count';
 export interface RecordRow {
-  key: string; id: string; instanceId: string; date: string; phone: string; name: string; location: string;
+  key: string; /** The check-in record. */ id: string; /** The hours typed by hand. */ entryId: string; instanceId: string; date: string; phone: string; name: string; location: string;
   start: string; end: string; in: string; out: string; hours: number; state: RecordState;
   /** Manager who entered or corrected it. */
   by: string;
   approved: boolean;
+  /** Typed hours that overlap another record, and how many were left out so nothing counts twice. */
+  clash: boolean; overlap: number;
 }
-export interface RecordsData { from: string; to: string; today: string; rows: RecordRow[]; holidays: Record<string, string>; shortened: boolean }
+export interface RecordsData { from: string; to: string; today: string; rows: RecordRow[]; marks: DayMarks; shortened: boolean }
 
 export const MAX_DAYS = 400;
 const HOUR = 3_600_000;
 /** Longer than this is a typing mistake, not a shift. */
 const MAX_HOURS = 16;
 
+/** Counted lines as the lists show them: always the recorded times, never the rounded ones. */
+export function recordRows(d: CountData, lines: Line[]): RecordRow[] {
+  const byPhone = new Map(d.workers.map((w) => [normalizePhone(w.phone), w]));
+  const nameOf = (phone: string) => byPhone.get(normalizePhone(phone))?.name || phone;
+  return lines.map((l) => {
+    const a = l.attendance, worker = byPhone.get(l.phone);
+    return {
+      key: l.key, id: a?.id ?? '', entryId: l.manual?.id ?? '', instanceId: l.instanceId, date: l.date, phone: l.phone, name: l.name, location: l.site, start: l.start, end: l.end,
+      in: l.in.was || l.in.text, out: l.out.was || l.out.text, hours: l.hours, state: l.state,
+      by: a?.editedBy ? nameOf(a.editedBy) : a?.status === 'corrected' ? 'Manager' : '',
+      approved: !!worker && hoursApproved(l.date, worker), clash: l.clash, overlap: l.overlap,
+    };
+  });
+}
+
 export async function loadRecords(gw: SheetsGateway, range: { from: string; to: string }, tz: string, now = Date.now()): Promise<RecordsData> {
   const today = todayISO(tz, new Date(now));
   const to = range.to > today ? today : range.to;
   const earliest = addDays(to, -(MAX_DAYS - 1));
   const from = range.from < earliest ? earliest : range.from;
-  const [attendance, workers, instances, assignments, manual, places, holidays] = await Promise.all([
-    listAttendance(gw, { from, to }), listWorkers(gw), listInstances(gw, { from, to }), listAssignments(gw), listManualEntries(gw, { from, to }), listPlaces(gw), listHolidays(gw),
-  ]);
-  const byPhone = new Map(workers.map((w) => [normalizePhone(w.phone), w]));
-  const nameOf = (phone: string) => byPhone.get(normalizePhone(phone))?.name || phone;
-  const ids = new Set(instances.map((i) => i.id));
-  const mine = assignments.filter((a) => ids.has(a.instanceId));
-  const absent = new Set(mine.filter((a) => a.confirmed === 'no').map((a) => `${a.instanceId}|${normalizePhone(a.employeePhone)}`));
-  const count = createShiftCalculator({ instancesById: new Map(instances.map((i) => [i.id, i])), places, workers, range: { from, to }, tz });
-
-  const rows: RecordRow[] = [];
-  for (const r of shiftAttendance({ instances, assignments: mine, attendance, manual, now, tz })) {
-    const a = r.attendance, typed = r.source === 'manual' || r.source === 'extra';
-    const worker = byPhone.get(normalizePhone(r.phone));
-    const isAbsent = absent.has(`${r.instanceId}|${normalizePhone(r.phone)}`);
-    if (r.source === 'missing' && !r.ended) continue; // still time to check in: that is Today's business
-    const state: RecordState = typed ? 'typed' : r.source === 'missing' ? (isAbsent ? 'absent' : 'missing') : a!.checkOutAt ? 'ok' : r.ended ? 'noOut' : 'open';
-    rows.push({
-      key: r.key, id: a?.id ?? '', instanceId: r.instanceId, date: r.date, phone: r.phone, name: nameOf(r.phone), location: r.location,
-      start: r.start, end: r.end,
-      in: typed ? r.manual!.start : a?.checkInAt ? formatHmInTz(a.checkInAt, tz) : '', out: typed ? r.manual!.end : a?.checkOutAt ? formatHmInTz(a.checkOutAt, tz) : '',
-      hours: typed ? Number(r.manual!.hours) || 0 : a ? count(a)?.hours ?? 0 : 0, state,
-      by: a?.editedBy ? nameOf(a.editedBy) : a?.status === 'corrected' ? 'Manager' : '',
-      approved: !!worker && hoursApproved(r.date, worker),
-    });
-  }
-  return { from, to, today, rows, holidays: Object.fromEntries(holidays.filter((h) => h.date >= from && h.date <= to).map((h) => [h.date, h.name])), shortened: from !== range.from };
+  const d = await loadCountData(gw, { from, to }, tz, now);
+  return { from, to, today, rows: recordRows(d, countLines(d, COUNT_DEFAULT)).reverse(), marks: d.marks, shortened: from !== range.from };
 }
 
 type Times = { ok: true; checkInAt: string; checkOutAt: string } | { ok: false; error: string };
@@ -82,13 +75,15 @@ export type AddResult = { ok: true; id: string } | { ok: false; error: string; o
  * Hours a manager adds for someone. They become a normal record, so reports and payroll count them like any other: on the
  * planned shift when there is one without a record, otherwise on a one-day shift made for it.
  */
-export async function addHours(gw: SheetsGateway, p: { phone: string; location: string; date: string; in: string; out: string; by: string; force: boolean; tz: string; now?: number }): Promise<AddResult> {
+export async function addHours(gw: SheetsGateway, p: { phone: string; location: string; date: string; in: string; out: string; by: string; force: boolean; tz: string; now?: number; /** Hours the same guard typed by hand, which the new times take the place of. */ replaces?: string }): Promise<AddResult> {
   const now = p.now ?? Date.now(), phone = normalizePhone(p.phone);
   const [workers, places] = await Promise.all([listWorkers(gw), listPlaces(gw)]);
   if (!workers.some((w) => w.phone === phone)) return { ok: false, error: 'Choose a guard' };
   if (!places.some((x) => x.name === p.location)) return { ok: false, error: 'Choose a site' };
   const t = recordTimes({ ...p, now });
   if (!t.ok) return t;
+  // Only that guard's own entry: deleting anyone's hours is for admins.
+  if (p.replaces && !(await listManualEntries(gw, { from: '', to: '9999' })).some((e) => e.id === p.replaces && e.phone === phone)) return { ok: false, error: 'These typed hours are gone, or belong to another guard' };
   const near = { from: addDays(p.date, -1), to: addDays(p.date, 1) };
   const [records, instances, assignments] = await Promise.all([
     listAttendance(gw, near), listInstances(gw, near), listAssignments(gw),
@@ -115,6 +110,7 @@ export async function addHours(gw: SheetsGateway, p: { phone: string; location: 
   }
   const r = await createCorrected(gw, { instanceId, employeePhone: phone, date: p.date, checkInAt: t.checkInAt, checkOutAt: t.checkOutAt, by: p.by });
   if (!r.ok && !planned) await cancelInstance(gw, instanceId); // no half-made shift is left behind
+  if (r.ok && p.replaces) await deleteEntry(gw, p.replaces, p.by); // or a leftover of the typed hours would still count
   return r;
 }
 

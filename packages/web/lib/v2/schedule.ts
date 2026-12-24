@@ -4,6 +4,8 @@ import {
   type ShiftInstance, type ShiftTemplate,
 } from '@scourage/worklog-core';
 import { formatHmInTz } from '../format-time';
+import { dayLook, type DayLook } from './day-look';
+import { dayMarks } from './day-marks';
 import { slotMaker, type Slot } from './today';
 
 export interface ScheduleShift {
@@ -15,7 +17,7 @@ export interface ScheduleData {
   today: string;
   /** Company time now, HH:MM. */
   clock: string;
-  days: Array<{ date: string; holiday: string; shifts: ScheduleShift[] }>;
+  days: Array<{ date: string; look: DayLook; /** Name of the holiday or special day. */ mark: string; shifts: ScheduleShift[] }>;
   sites: SiteOption[];
 }
 
@@ -30,7 +32,6 @@ export function weekStart(date: string | undefined, today: string): string {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) ? date! : today;
   return addDays(d, -weekday(d));
 }
-export const isWeekend = (iso: string): boolean => weekday(iso) >= 5;
 
 export function siteOptions(active: string[], templates: ShiftTemplate[], shifts: Pick<ShiftInstance, 'location'>[]): SiteOption[] {
   const uses = new Map<string, number>();
@@ -54,17 +55,18 @@ export function siteOptions(active: string[], templates: ShiftTemplate[], shifts
 export async function loadSchedule(gw: SheetsGateway, tz: string, week?: string, now = Date.now()): Promise<ScheduleData> {
   const today = todayISO(tz, new Date(now));
   const from = weekStart(week, today), to = addDays(from, 6);
-  const [instances, assignments, attendance, workers, places, templates, covers, holidays] = await Promise.all([
+  const [instances, assignments, attendance, workers, places, templates, covers, special] = await Promise.all([
     listInstances(gw, { from, to }), listAssignments(gw), listAttendance(gw, { from, to }), listWorkers(gw), listPlaces(gw), listTemplates(gw),
     listCoverRequests(gw).catch(() => []), listHolidays(gw),
   ]);
   const slotsOf = slotMaker({ now, tz, assignments, attendance, workers, places, templates, covers });
+  const marks = dayMarks(special, from, to);
   const role = new Map(templates.map((t) => [t.id, t.label]));
   const live = instances.filter((i) => i.status !== 'cancelled').sort((a, b) => a.start.localeCompare(b.start) || a.location.localeCompare(b.location, 'he'));
   return {
     today, clock: formatHmInTz(new Date(now).toISOString(), tz),
     days: Array.from({ length: 7 }, (_, n) => addDays(from, n)).map((date) => ({
-      date, holiday: holidays.find((h) => h.date === date)?.name ?? '',
+      date, look: dayLook(date, marks), mark: marks[date]?.name ?? '',
       shifts: live.filter((i) => i.date === date).map((i) => ({
         id: i.id, templateId: i.templateId, location: i.location, date, start: i.start, end: i.end, headcount: i.headcount || 1, role: role.get(i.templateId) ?? '', slots: slotsOf(i),
       })),

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { formatHM } from '@scourage/worklog-core/hours-text';
 import type { TeamData, TeamPerson, TeamSite } from '../../../lib/v2/team';
 import { ManagerShell, type Me } from '../manager-shell';
 import { byName, callTo, localPhone, matches, Offline, Pill, plural, Search, Seg, useOpen, useServer, useToast } from '../parts';
@@ -67,7 +68,7 @@ export function TeamClient({ me, first }: { me: Me; first: TeamData }) {
             <thead><tr><th>Name</th><th>Phone</th><th>Today</th><th className="r">This month</th><th><span className="vh">Call</span></th></tr></thead>
             <tbody>{people.map((p) => (
               <tr key={p.phone}><td dir="auto"><button type="button" className="lk" onClick={() => setOpen({ k: 'person', phone: p.phone, name: p.name, archived: false })}>{p.name}</button>{p.role !== 'worker' && <small>{p.role === 'admin' ? 'Admin' : 'Manager'}</small>}</td>
-                <td className="nw">{localPhone(p.phone)}</td><td>{todayText(p)}</td><td className="r">{p.hours.toFixed(1)} h</td><td className="r"><a className="ic" href={callTo(p.phone)} aria-label={`Call ${p.name}`}><Icon name="phone" /></a></td></tr>
+                <td className="nw">{localPhone(p.phone)}</td><td>{todayText(p)}</td><td className="r">{formatHM(p.hours)}</td><td className="r"><a className="ic" href={callTo(p.phone)} aria-label={`Call ${p.name}`}><Icon name="phone" /></a></td></tr>
             ))}</tbody>
           </table></div>
         </>

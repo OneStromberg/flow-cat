@@ -1,13 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import type { Holiday } from '@scourage/worklog-core';
+import type { Holiday, StateHoliday } from '@scourage/worklog-core';
 import { longDay, post, Problem, TextField, useServer } from '../parts';
 import { Icon, Sheet } from '../ui';
 
-/** Days marked in lists and reports. An admin types them in: the app never works out holiday dates itself. */
+/** Official holidays come built in, from the state calendar. Special days are the company's own and typed in by an admin. */
 export function Holidays({ today, onClose, toast }: { today: string; onClose: () => void; toast: (s: string) => void }) {
-  const { data, error, mutate } = useServer<{ holidays: Holiday[] }>('/api/v2/holidays');
+  const { data, error, mutate } = useServer<{ official: StateHoliday[]; special: Holiday[] }>('/api/v2/holidays');
   const [date, setDate] = useState(''), [name, setName] = useState(''), [busy, setBusy] = useState(false), [problem, setProblem] = useState('');
   async function send(body: Record<string, unknown>, text: string) {
     setBusy(true); setProblem('');
@@ -18,14 +18,21 @@ export function Holidays({ today, onClose, toast }: { today: string; onClose: ()
     toast(text);
     void mutate();
   }
-  const list = data?.holidays ?? [];
-  const sorted = [...list.filter((h) => h.date >= today), ...list.filter((h) => h.date < today).reverse()];
+  const special = [...(data?.special ?? [])].sort((a, b) => Number(a.date < today) - Number(b.date < today) || a.date.localeCompare(b.date));
+  const years = [...new Set(data?.official.map((h) => h.date.slice(0, 4)))].join(', ');
   return (
-    <Sheet title="Holiday list" onClose={onClose}>
-      <p>These days turn violet in the schedule, records and reports. They don’t change pay: that is set on each site.</p>
+    <Sheet title="Holidays and special days" onClose={onClose}>
       {!data && <p role="status">{error ? 'The list could not load. Check the connection.' : 'Loading…'}</p>}
-      {data && !list.length && <p>No days yet.</p>}
-      {sorted.length > 0 && <div className="list tall">{sorted.map((h) => <div key={h.id} className="row"><span className="t"><b><bdi>{h.name}</bdi></b><small>{longDay(h.date)} {h.date.slice(0, 4)}</small></span><button type="button" className="ic" disabled={busy} aria-label={`Remove ${h.name}`} onClick={() => void send({ action: 'remove', id: h.id }, `${h.name} removed.`)}><Icon name="trash" /></button></div>)}</div>}
+      {data && (
+        <>
+          <h3>Official holidays, {years}</h3>
+          <p>From the state calendar. At sites that count Shabbat hours they are paid like Shabbat: from the evening before, at the same coefficient. Other hours for one of them can be set on the site.</p>
+          <div className="list days">{data.official.map((h) => <div key={h.date} className="row"><i className="dc hol" /><span className="t"><b>{h.name}</b><small>{longDay(h.date)} {h.date.slice(0, 4)}</small></span></div>)}</div>
+          <h3>Special days</h3>
+          <p>Your own days. Here they only get a colour. Pay for them is set on each site.</p>
+          {special.length > 0 && <div className="list days">{special.map((h) => <div key={h.id} className="row"><i className="dc spc" /><span className="t"><b><bdi>{h.name}</bdi></b><small>{longDay(h.date)} {h.date.slice(0, 4)}</small></span><button type="button" className="ic" disabled={busy} aria-label={`Remove ${h.name}`} onClick={() => void send({ action: 'remove', id: h.id }, `${h.name} removed.`)}><Icon name="trash" /></button></div>)}</div>}
+        </>
+      )}
       <TextField label="Date" type="date" value={date} onChange={setDate} />
       <TextField label="Name" value={name} onChange={setName} />
       <Problem text={problem} />

@@ -1,36 +1,42 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { ReportData, ReportMode, TimeCell } from '../../../lib/v2/report';
+import { formatHM } from '@scourage/worklog-core/hours-text';
+import type { TimeCell } from '../../../lib/v2/count';
+import { countQuery } from '../../../lib/v2/count-options';
+import { dayClass, LOOK_NAMES } from '../../../lib/v2/day-look';
+import type { ReportData, ReportRow } from '../../../lib/v2/report';
 import type { TeamData } from '../../../lib/v2/team';
-import { byName, Chip, day, days, Group, Offline, PickField, PickSheet, Seg, TextField, useOpen, useServer, weekDay } from '../parts';
+import { byName, Chip, day, days, Offline, PickField, PickSheet, Seg, TextField, useOpen, useServer, weekDay } from '../parts';
 import { Icon } from '../ui';
+import { CountFields } from './count-fields';
 import { Holidays } from './holidays';
 import { move, type HoursProps } from './records';
 
-const ROUNDS = [0, 5, 10, 15, 30];
 const lastMonth = (today: string) => { const end = move(`${today.slice(0, 8)}01`, -1); return { from: `${end.slice(0, 8)}01`, to: end }; };
 
 const Time = ({ t }: { t: TimeCell }) => (t.look === 'rounded' ? <mark title={`Recorded ${t.was}`}>{t.text}</mark> : t.look === 'off' ? <b className="dev">{t.text}</b> : <>{t.text}</>);
+const Times = ({ r }: { r: ReportRow }) => (r.kind === 'open' || r.in.text === '–' ? <>–</> : <><Time t={r.in} />–{r.kind === 'noOut' ? '…' : <Time t={r.out} />}</>);
 
-/** Hours to send to a client or check by hand. A view only: payroll never changes here. */
-export function Report({ today, version, toast }: HoursProps) {
+/** Hours to send to a client or check by hand, counted the same way as on Approve. */
+export function Report({ today, version, toast, count, setCount }: HoursProps) {
   const team = useServer<TeamData>('/api/v2/team');
   const [by, setBy] = useState<'guard' | 'site'>('guard');
   const [guard, setGuard] = useState<{ id: string; name: string } | null>(null), [site, setSite] = useState('');
   const thisMonth = { from: `${today.slice(0, 8)}01`, to: today };
   const [period, setPeriod] = useState<'this' | 'last' | 'dates'>('this'), [own, setOwn] = useState(thisMonth);
   const { from, to } = period === 'this' ? thisMonth : period === 'last' ? lastMonth(today) : own;
-  const [mode, setMode] = useState<ReportMode>('both'), [round, setRound] = useState(10);
   const [open, setOpen, close] = useOpen<'pick' | 'holidays'>();
   const people = team.data ? [...team.data.people].sort((a, b) => byName(a.name, b.name)) : [];
   useEffect(() => { if (!guard && people[0]) setGuard({ id: people[0].phone, name: people[0].name }); if (!site && team.data?.sites[0]) setSite([...team.data.sites].sort((a, b) => byName(a.name, b.name))[0].name); });
 
   const who = by === 'guard' ? guard && `phone=${encodeURIComponent(guard.id)}` : site && `site=${encodeURIComponent(site)}`;
-  const url = who && from <= to ? `/api/v2/report?${who}&from=${from}&to=${to}&mode=${mode}&round=${mode === 'planned' ? 0 : round}` : null;
+  const url = who && from <= to ? `/api/v2/report?${who}&from=${from}&to=${to}&${countQuery(count)}` : null;
   const { data, error, mutate } = useServer<ReportData>(url);
   useEffect(() => { if (version) void mutate(); }, [version, mutate]);
-  const planned = mode !== 'actual', actual = mode !== 'planned';
+  // The table follows what the server answered, so while a new choice loads the old numbers keep their old headings.
+  const planned = data?.count.mode !== 'actual', actual = data?.count.mode !== 'planned', round = data?.count.round ?? 0;
+  const has = (f: (r: ReportRow) => boolean) => !!data?.rows.some(f);
 
   return (
     <div className="cols">
@@ -41,13 +47,8 @@ export function Report({ today, version, toast }: HoursProps) {
           <Chip on={period === 'this'} onClick={() => setPeriod('this')}>This month</Chip><Chip on={period === 'last'} onClick={() => setPeriod('last')}>Last month</Chip><Chip on={period === 'dates'} onClick={() => setPeriod('dates')}>Dates</Chip>
         </div>
         {period === 'dates' && <div className="pair"><TextField label="From" type="date" max={own.to} value={own.from} onChange={(v) => v && setOwn({ ...own, from: v })} /><TextField label="To" type="date" min={own.from} max={today} value={own.to} onChange={(v) => v && setOwn({ ...own, to: v })} /></div>}
-        <Group title="Times"><Seg label="Times" options={[['actual', 'Actual'], ['planned', 'Planned'], ['both', 'Both']]} value={mode} onChange={setMode} /></Group>
-        {actual && <Group title="Round to the plan, up to how many minutes?"><div className="opts five">{ROUNDS.map((n) => <Chip key={n} on={n === round} onClick={() => setRound(n)}>{n || 'Off'}</Chip>)}</div></Group>}
-        <div className="key">
-          {actual && round > 0 && <><span><i className="kb" />Rounded to the plan</span><span><i className="ka" />More than {round} min off, kept as recorded</span></>}
-          <span><i className="kv" />Friday, Saturday, holiday</span>
-        </div>
-        <button type="button" className="btn soft" onClick={() => setOpen('holidays')}><Icon name="cal" /><span>Holiday list</span></button>
+        <CountFields value={count} onChange={setCount} />
+        <button type="button" className="btn soft" onClick={() => setOpen('holidays')}><Icon name="cal" /><span>Holidays and special days</span></button>
       </div>
 
       <div className="col">
@@ -57,23 +58,34 @@ export function Report({ today, version, toast }: HoursProps) {
         {!!data?.rows.length && (
           <div className="list tb">
             <table>
-              <thead><tr><th>Day</th><th className="only-wide-cell">{by === 'guard' ? 'Site' : 'Guard'}</th>{planned && <th>Planned</th>}{actual && <th>Actual</th>}<th className="r">Hours</th></tr></thead>
+              <thead><tr><th>Day</th><th className="only-wide-cell">{data.by === 'guard' ? 'Site' : 'Guard'}</th>{planned && <th>Planned</th>}{actual && <th>Actual</th>}<th className="r">Hours</th></tr></thead>
               <tbody>
                 {data.rows.map((r) => (
-                  <tr key={r.key} className={r.special ? 'fs' : ''}>
-                    <td className="nw">{weekDay(r.date)} {Number(r.date.slice(8))}{by === 'site' && <small className="only-phone-cell"><bdi>{r.name}</bdi></small>}{r.holiday && <small>{r.holiday}</small>}</td>
-                    <td dir="auto" className="only-wide-cell">{by === 'guard' ? r.site : r.name}</td>
-                    {planned && <td className="nw">{r.planned}</td>}
-                    {actual && <td className="nw">{r.note && r.out.text === '–' ? <span className="dev">{r.note}</span> : <><Time t={r.in} />–<Time t={r.out} /></>}</td>}
-                    <td className="r">{r.hours.toFixed(2)}{!actual && r.note && <small>{r.note}</small>}{actual && r.note === 'Hours typed by a manager' && <small>Typed by a manager</small>}</td>
+                  <tr key={r.key} className={`${dayClass(r.look)} ${r.kind === 'open' ? 'unc' : ''}`}>
+                    <td><span className="nw">{weekDay(r.date)} {Number(r.date.slice(8))}</span>{data.by === 'site' && r.name && <small className="only-phone-cell"><bdi>{r.name}</bdi></small>}{r.mark && <small>{r.mark}</small>}</td>
+                    <td dir="auto" className="only-wide-cell">{data.by === 'guard' ? r.site : r.name || '–'}</td>
+                    {planned && <td><span className="nw">{r.planned}</span>{!actual && r.note && <small>{r.note}</small>}</td>}
+                    {actual && <td><span className="nw"><Times r={r} /></span>{r.note && <small>{r.note}</small>}</td>}
+                    <td className="r">{r.kind === 'open' || r.kind === 'noOut' ? '–' : r.kind === 'typed' ? <span className="hand">{formatHM(r.hours)}</span> : formatHM(r.hours)}</td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot><tr><td colSpan={1}>Total</td><td className="only-wide-cell" />{planned && <td />}{actual && <td />}<td className="r">{data.total.toFixed(2)}</td></tr></tfoot>
+              <tfoot>
+                <tr><td>Total</td><td className="only-wide-cell" />{planned && <td>{actual && formatHM(data.plan)}</td>}{actual && <td />}<td className="r">{formatHM(data.total)}</td></tr>
+                {data.uncovered > 0 && <tr className="unc"><td colSpan={2}>Uncovered hours</td>{actual && <td />}<td className="only-wide-cell" /><td className="r">{formatHM(data.uncovered)}</td></tr>}
+              </tfoot>
             </table>
           </div>
         )}
-        <p><small>This view does not change payroll. Hours count from the planned start.{!!data?.payRounding.length && ` Pay already rounds here: ${data.payRounding.join(', ')}.`}</small></p>
+        {!!data?.rows.length && (
+          <div className="key">
+            {LOOK_NAMES.filter(([look]) => has((r) => r.look === look)).map(([look, name]) => <span key={look}><i className={`dc ${look}`} />{name}</span>)}
+            {actual && round > 0 && <><span><i className="kb" />Rounded to the plan</span><span><i className="ka" />More than {round} min from the plan, kept as recorded</span></>}
+            {has((r) => r.kind === 'open') && <span><i className="kr" />Nobody came, not in the total</span>}
+            {has((r) => r.kind === 'typed') && <span><i className="kt" />Typed by hand</span>}
+          </div>
+        )}
+        {!!data?.noHolidays.length && <p><small>There is no official holiday list for {data.noHolidays.join(', ')} in FlowCat, so its holidays are not marked or counted by themselves.</small></p>}
         {url && !!data?.rows.length && <a className="btn soft" href={`${url}&file=1`} download><Icon name="down" /><span>Download Excel, {day(from)} – {day(to)}</span></a>}
         <a className="btn out" href="/admin/reports" target="_blank" rel="noreferrer">All other reports (current page)</a>
       </div>

@@ -1,4 +1,4 @@
-import { adminCorrect, createCorrected, deleteAttendance, listAttendance, listInstances, normalizePhone, setShiftConfirmation } from '@scourage/worklog-core';
+import { adminCorrect, createCorrected, deleteAttendance, deleteEntry, listAttendance, listInstances, normalizePhone, setShiftConfirmation } from '@scourage/worklog-core';
 import { getGateway, getRequestGateway, COMPANY_TZ } from '../../../../lib/sheets';
 import { fail, isDate, managerRoute, str } from '../../../../lib/v2/api';
 import { addHours, loadRecords, plannedEnd, recordTimes } from '../../../../lib/v2/records';
@@ -17,11 +17,13 @@ export const POST = managerRoute(async (b, me) => {
   const action = str(b.action), id = str(b.id), instanceId = str(b.instanceId), phone = normalizePhone(str(b.phone));
 
   if (action === 'add') {
-    const r = await addHours(gw, { phone, location: str(b.location), date: str(b.date), in: str(b.in), out: str(b.out), by: me.phone, force: b.force === true, tz });
+    const r = await addHours(gw, { phone, location: str(b.location), date: str(b.date), in: str(b.in), out: str(b.out), by: me.phone, force: b.force === true, tz, replaces: str(b.replaces) });
     return r.ok ? { id: r.id } : Response.json(r, { status: r.overlap ? 409 : 400 });
   }
   if (action === 'delete') {
     if (me.role !== 'admin') return fail('Only an admin can delete a record', 403);
+    const entry = str(b.entryId);
+    if (entry) return (await deleteEntry(gw, entry, me.phone)) ? {} : fail('These hours are gone already', 404);
     const r = await deleteAttendance(gw, id, me.phone);
     return r.ok ? {} : fail('This record is gone already', 404);
   }

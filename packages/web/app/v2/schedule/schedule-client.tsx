@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { dayClass } from '../../../lib/v2/day-look';
 import type { ScheduleData, ScheduleShift } from '../../../lib/v2/schedule';
 import type { Slot } from '../../../lib/v2/today';
 import { ManagerShell, type Me } from '../manager-shell';
@@ -13,7 +14,6 @@ import { ShiftSheet } from './shift-sheet';
 import { Templates } from './templates';
 
 const shift = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-const weekend = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay() >= 5;
 const TROUBLE = ['open', 'late', 'overdue', 'missed', 'cant'];
 type Open = { k: 'shift'; id: string } | { k: 'new' } | { k: 'templates' } | { k: 'clean' };
 
@@ -41,8 +41,8 @@ export function ScheduleClient({ me, first }: { me: Me; first: ScheduleData }) {
           {data.days.map((d) => {
             const trouble = d.shifts.some((s) => s.slots.some((x) => TROUBLE.includes(x.state)));
             return (
-              <button key={d.date} type="button" className={weekend(d.date) || d.holiday ? 'fs' : ''} aria-pressed={d.date === shown.date} onClick={() => setPicked(d.date)}
-                aria-label={`${longDay(d.date)}${d.holiday ? `, ${d.holiday}` : ''}${trouble ? ', needs attention' : ''}`}>
+              <button key={d.date} type="button" className={dayClass(d.look)} aria-pressed={d.date === shown.date} onClick={() => setPicked(d.date)}
+                aria-label={`${longDay(d.date)}${d.mark ? `, ${d.mark}` : ''}${trouble ? ', needs attention' : ''}`}>
                 {weekDay(d.date)}<b>{Number(d.date.slice(8))}</b><i className={trouble ? 'o' : ''} />
               </button>
             );
@@ -54,7 +54,7 @@ export function ScheduleClient({ me, first }: { me: Me; first: ScheduleData }) {
 
       {/* Phone: one day, by site */}
       <div className="only-phone col-gap">
-        <h2 className="lab">{longDay(shown.date)}{shown.holiday && <span>{shown.holiday}</span>}</h2>
+        <h2 className={`lab day ${dayClass(shown.look)}`}>{longDay(shown.date)}{shown.mark && <span>{shown.mark}</span>}</h2>
         {!shown.shifts.length && <p className="none">No shifts on this day.</p>}
         {[...new Set(shown.shifts.map((s) => s.location))].sort(byName).map((site) => (
           <div key={site} className="list">
@@ -66,21 +66,20 @@ export function ScheduleClient({ me, first }: { me: Me; first: ScheduleData }) {
 
       {/* Computer: the whole week, sites by days */}
       <div className="only-wide">
-        {!sites.length ? <p className="none">No shifts in this week.</p> : (
-          <div className="wk" role="table" aria-label="Week">
-            <div role="row" className="wkr"><div role="columnheader" />{data.days.map((d) => <div key={d.date} role="columnheader" className={`dh ${weekend(d.date) || d.holiday ? 'fs' : ''} ${d.date === data.today ? 'td' : ''}`}>{weekDay(d.date)} <b>{Number(d.date.slice(8))}</b>{d.holiday && <small>{d.holiday}</small>}</div>)}</div>
-            {sites.map((site) => (
-              <div key={site} role="row" className="wkr">
-                <div role="rowheader" className="sn" dir="auto">{site}</div>
-                {data.days.map((d) => (
-                  <div key={d.date} role="cell" className={`c ${weekend(d.date) || d.holiday ? 'fs' : ''}`}>
-                    {d.shifts.filter((s) => s.location === site).map((s) => <ShiftChip key={s.id} s={s} onOpen={() => setOpen({ k: 'shift', id: s.id })} />)}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="wk" role="table" aria-label="Week">
+          <div role="row" className="wkr"><div role="columnheader" />{data.days.map((d) => <div key={d.date} role="columnheader" className={`dh ${dayClass(d.look)} ${d.date === data.today ? 'td' : ''}`}>{weekDay(d.date)} <b>{Number(d.date.slice(8))}</b>{d.mark && <small>{d.mark}</small>}</div>)}</div>
+          {sites.map((site) => (
+            <div key={site} role="row" className="wkr">
+              <div role="rowheader" className="sn" dir="auto">{site}</div>
+              {data.days.map((d) => (
+                <div key={d.date} role="cell" className={`c ${dayClass(d.look)}`}>
+                  {d.shifts.filter((s) => s.location === site).map((s) => <ShiftChip key={s.id} s={s} onOpen={() => setOpen({ k: 'shift', id: s.id })} />)}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+        {!sites.length && <p className="none">No shifts in this week.</p>}
       </div>
 
       <div className="foot-links">

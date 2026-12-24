@@ -15,10 +15,10 @@ export const POST = managerRoute(async (b, me) => {
 
   if (action === 'free' || action === 'create') {
     if (!shift.location || !isDate(shift.date) || !isTime(shift.start) || !isTime(shift.end)) return fail('Choose a site, a day and both times');
-    if (action === 'free') return { people: await eligibleForNew(gw, shift) };
+    if (action === 'free') return { people: await eligibleForNew(gw, shift, COMPANY_TZ) };
     // Hours already worked are added in Hours, so a planned shift is never in the past.
     if (shiftEndMs(shift.date, shift.start, shift.end, COMPANY_TZ) <= Date.now()) return fail('That time has passed. To add hours already worked, use Hours, Add hours.');
-    if (phone && !(await eligibleForNew(gw, shift)).some((p) => p.phone === phone)) return fail('This guard is not free at that time. Choose someone else.', 409);
+    if (phone && !(await eligibleForNew(gw, shift, COMPANY_TZ)).some((p) => p.phone === phone)) return fail('This guard is not free at that time. Choose someone else.', 409);
     const made = await addOneOffShift(gw, { ...shift, headcount: Number(b.headcount) || 1 });
     if (!made.ok) return fail(made.error);
     if (phone) await assignManual(gw, made.id, phone, me.phone);
