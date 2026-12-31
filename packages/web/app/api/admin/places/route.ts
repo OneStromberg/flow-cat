@@ -57,6 +57,7 @@ export async function POST(req: Request) {
   const rest = restInput(b, isAdmin);
   if (!rest.ok) return Response.json({ errors: rest.errors }, { status: 400 });
   if (rest.rest) input.rest = rest.rest;
+  if (isAdmin && 'countNight' in b) input.countNight = b.countNight === true;
 
   try {
     const r = await addPlace(getGateway(), input);
@@ -117,6 +118,7 @@ export async function PUT(req: Request) {
   const rest = restInput(b, isAdmin);
   if (!rest.ok) return Response.json({ error: Object.values(rest.errors)[0], errors: rest.errors }, { status: 400 });
   if (rest.rest) input.rest = rest.rest;
+  if (isAdmin && 'countNight' in b) input.countNight = b.countNight === true;
 
   try {
     // Check the new name first, save the fields (which validates them), and only then rename everywhere

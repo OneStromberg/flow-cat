@@ -14,7 +14,7 @@ export {
   type SiteBriefing, type BriefingPhoto,
 } from './data/site-briefing.ts';
 export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, sumHours, MAX_REPORT_DAYS, type HoursBasis, type ReportShift } from './data/hours-report.ts';
-export { shiftReportTable, NO_RECORD, type ShiftReport, type ShiftReportContext } from './data/shift-report.ts';
+export { reportLines, NO_RECORD, type LineTimes, type ReportLine, type ReportLinesContext } from './data/shift-report.ts';
 export { hoursByWorkerTable, hoursBySiteTable, payrollRows, payrollTable, summarySheet, type TableResult, type HoursContext, type PayrollContext, type PayrollRow } from './data/hours-tables.ts';
 export { formatHM, parseHM } from './time/hours-text.ts';
 export {
@@ -24,6 +24,7 @@ export {
 } from './data/place-rest.ts';
 export { loadCities } from './data/cities.ts';
 export { premiumCheck, type PremiumCheckRow } from './data/premium-check.ts';
+export { isNightSetting, NIGHT_NORM_HOURS } from './data/night-shift.ts';
 export {
   parseShiftPremium, serializeShiftPremium, validateShiftPremium, isShiftPremiumValue, DEFAULT_ON_MULTIPLIER,
   type ShiftPremium, type ShiftPremiumMode,

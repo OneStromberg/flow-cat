@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { EMPTY_EXTRA, FieldError, INPUT_CLASS, PlaceExtraFields, type PlaceExtra } from '../place-fields';
-import { RestFields } from '../rest-fields';
+import { NightField, RestFields } from '../rest-fields';
 import { EMPTY_REST, formToRest, type RestForm } from '../../../../lib/rest-form';
 
 const KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
@@ -60,6 +60,7 @@ export function AddPlaceForm({ isAdmin, restSources = [] }: { isAdmin: boolean; 
   const [lng, setLng] = useState('');
   const [extra, setExtra] = useState<PlaceExtra>(EMPTY_EXTRA);
   const [restForm, setRestForm] = useState<RestForm>(EMPTY_REST);
+  const [countNight, setCountNight] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -196,7 +197,7 @@ export function AddPlaceForm({ isAdmin, restSources = [] }: { isAdmin: boolean; 
       const res = await fetch('/api/admin/places', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), lat, lng, placeId, address, ...rest, ...(isAdmin ? { baseRate, rest: formToRest(restForm) } : {}) }),
+        body: JSON.stringify({ name: name.trim(), lat, lng, placeId, address, ...rest, ...(isAdmin ? { baseRate, rest: formToRest(restForm), countNight } : {}) }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
@@ -290,6 +291,7 @@ export function AddPlaceForm({ isAdmin, restSources = [] }: { isAdmin: boolean; 
         </div>
       )}
       {isAdmin && <RestFields rest={restForm} setRest={setRestForm} errors={errors} />}
+      {isAdmin && <NightField checked={countNight} setChecked={setCountNight} />}
 
       {err && <p className="text-sm text-red-600">{err}</p>}
       <button

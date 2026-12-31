@@ -9,6 +9,7 @@ import Link from 'next/link';
 import type { ShiftTemplate, Worker, RecurringAssignment } from '@scourage/worklog-core';
 import type { InstanceWithCount } from './page';
 import { PremiumSelect } from '../../premium-select';
+import { NightSelect } from '../../night-select';
 import { choiceFromValue, choiceToBody, type PremiumChoice } from '../../../../../lib/premium-choice';
 
 const inputClass = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-base';
@@ -68,6 +69,8 @@ function EditTemplateForm({
   const [premium, setPremium] = useState<PremiumChoice>(choiceFromValue(template.premium));
   const [applyPremium, setApplyPremium] = useState(false);
   const [premiumNote, setPremiumNote] = useState('');
+  const [night, setNight] = useState(template.night ?? '');
+  const [applyNight, setApplyNight] = useState(false);
 
   // base fields
   const [location, setLocation] = useState(template.location);
@@ -164,14 +167,16 @@ function EditTemplateForm({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           location, label, headcount, rate, instructions, validFrom, validTo, dayTimes, selfieStart, selfieEnd,
-          ...(isAdmin ? { premium: choiceToBody(premium), applyPremium } : {}),
+          ...(isAdmin ? { premium: choiceToBody(premium), applyPremium, night, applyNight } : {}),
         }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
         setSaved(true);
-        setPremiumNote(typeof data.premiumApplied === 'number' ? `Shabbat/holiday setting changed on ${data.premiumApplied} existing future shift${data.premiumApplied === 1 ? '' : 's'}; shifts made from now on get it automatically.` : '');
+        const applied = (setting: string, n: unknown) => (typeof n === 'number' ? `${setting} setting changed on ${n} existing future shift${n === 1 ? '' : 's'}; shifts made from now on get it automatically.` : '');
+        setPremiumNote([applied('Shabbat/holiday', data.premiumApplied), applied('Night shift', data.nightApplied)].filter(Boolean).join(' '));
         setApplyPremium(false);
+        setApplyNight(false);
         if (data.seedWarning) setSyncNote(true);
         router.refresh();
       } else if (res.status === 400 && data.errors) {
@@ -439,6 +444,12 @@ function EditTemplateForm({
             <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
               <input type="checkbox" checked={applyPremium} onChange={(e) => setApplyPremium(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
               Also apply it to all future shifts of this template
+            </label>
+            <NightSelect id="template-night" value={night} setValue={setNight} hint="This is the default for new shifts of this template." />
+            {errors.night && <p className="text-sm text-red-600">{errors.night}</p>}
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={applyNight} onChange={(e) => setApplyNight(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
+              Also apply the night setting to all future shifts of this template
             </label>
           </div>
         )}

@@ -6,6 +6,7 @@ import {
   assignManual,
   removeAssignment,
   validateShiftPremium,
+  isNightSetting,
 } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
@@ -31,7 +32,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     const gw = getGateway();
 
     if (action === 'update') {
-      const fields: { date?: string; start?: string; end?: string; headcount?: string; premium?: string } = {};
+      const fields: { date?: string; start?: string; end?: string; headcount?: string; premium?: string; night?: string } = {};
       const date = str(b.date);
       const start = str(b.start);
       const end = str(b.end);
@@ -46,6 +47,12 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         const checked = validateShiftPremium(b.premium);
         if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
         fields.premium = checked.value;
+      }
+      if ('night' in b) {
+        if (admin.role !== 'admin') return Response.json({ error: 'Only an admin can change night shift hours' }, { status: 403 });
+        const night = str(b.night);
+        if (night === undefined || !isNightSetting(night)) return Response.json({ error: 'Choose how this shift counts night hours' }, { status: 400 });
+        fields.night = night;
       }
       const r = await updateInstance(gw, id, fields);
       if (!r.ok) return Response.json({ error: r.error }, { status: 400 });

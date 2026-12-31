@@ -6,6 +6,7 @@ import {
   applyTemplatePremium,
   generateInstances,
   validateShiftPremium,
+  isNightSetting,
   todayISO,
   type AddTemplateInput,
 } from '@scourage/worklog-core';
@@ -53,6 +54,11 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     if (!checked.ok) return Response.json({ errors: { premium: checked.error } }, { status: 400 });
     input.premium = checked.value;
   }
+  if ('night' in b) {
+    if (admin.role !== 'admin') return Response.json({ error: 'Only an admin can change night shift hours' }, { status: 403 });
+    if (typeof b.night !== 'string' || !isNightSetting(b.night)) return Response.json({ errors: { night: 'Choose how these shifts count night hours' } }, { status: 400 });
+    input.night = b.night;
+  }
 
   try {
     const gw = getGateway();
@@ -73,7 +79,12 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       const applied = await applyTemplatePremium(gw, id, todayISO(COMPANY_TZ));
       if (applied.ok) premiumApplied = applied.updated;
     }
-    return Response.json({ ok: true, seedWarning, premiumApplied });
+    let nightApplied: number | undefined;
+    if (b.applyNight === true && input.night !== undefined) {
+      const applied = await applyTemplatePremium(gw, id, todayISO(COMPANY_TZ), 'night');
+      if (applied.ok) nightApplied = applied.updated;
+    }
+    return Response.json({ ok: true, seedWarning, premiumApplied, nightApplied });
   } catch (err) {
     console.error('update template failed:', err);
     return Response.json({ error: 'save failed' }, { status: 503 });
