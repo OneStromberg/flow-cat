@@ -209,8 +209,7 @@ export async function POST(req: Request) {
       return fileResponse(tableWorkbook(label, `${label} ${from}..${to}`, header, rows), `report ${label.replace(/ /g, '_')} ${from}..${to}.xlsx`);
     }
 
-    const tab = `Report ${label.replace(/ /g, '_')} ${from}..${to}`.slice(0, 90);
-    await writeReportTab(gw, tab, header, rows);
+    const tab = await writeReportTab(gw, `Report ${label.replace(/ /g, '_')} ${from}..${to}`.slice(0, 90), header, rows);
 
     return Response.json({ ok: true, tab, header, rows });
   } catch (err) {

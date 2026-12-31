@@ -26,7 +26,7 @@ export function Holidays({ today, onClose, toast }: { today: string; onClose: ()
       {data && (
         <>
           <h3>Official holidays, {years}</h3>
-          <p>From the state calendar. At sites that count Shabbat hours they are paid like Shabbat: from the evening before, at the same coefficient. Other hours for one of them can be set on the site.</p>
+          <p>From the state calendar. At sites that count holiday hours they are paid like Shabbat: from the evening before, at the same coefficient. Other hours for one of them can be set on the site.</p>
           <div className="list days">{data.official.map((h) => <div key={h.date} className="row"><i className="dc hol" /><span className="t"><b>{h.name}</b><small>{longDay(h.date)} {h.date.slice(0, 4)}</small></span></div>)}</div>
           <h3>Special days</h3>
           <p>Your own days. Here they only get a colour. Pay for them is set on each site.</p>

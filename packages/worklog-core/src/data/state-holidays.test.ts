@@ -6,7 +6,7 @@ import { DEFAULT_REST, type PlaceRest } from './place-rest.ts';
 import { STATE_HOLIDAYS, stateHoliday, stateHolidayIntervals, yearsWithoutHolidays } from './state-holidays.ts';
 
 const TZ = 'Asia/Jerusalem';
-const rest = (o: Partial<PlaceRest> = {}): PlaceRest => ({ ...DEFAULT_REST, enabled: true, ...o });
+const rest = (o: Partial<PlaceRest> = {}): PlaceRest => ({ ...DEFAULT_REST, shabbat: true, holidays: true, ...o });
 const all = (r: PlaceRest | undefined, from = '2027-01-01', to = '2027-12-31') =>
   stateHolidayIntervals(r, Date.parse(`${from}T00:00:00Z`), Date.parse(`${to}T00:00:00Z`), TZ);
 const local = (ms: number) => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: TZ }).format(new Date(ms));

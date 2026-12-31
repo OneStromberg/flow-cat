@@ -13,9 +13,9 @@ import type { Worker } from './workers.ts';
 
 const TZ = 'Asia/Jerusalem';
 const at = (date: string, hhmm: string) => localWallClockToUTC(date, hhmm, TZ);
-const place = (name: string, enabled = false): Place => ({
+const place = (name: string, on = false): Place => ({
   name, active: true, lat: '', lng: '', placeId: '', address: '', client: '', geofenceRadiusM: '100', contact: '', contactName: '',
-  contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', rest: { ...DEFAULT_REST, enabled, days: [] }, briefing: EMPTY_BRIEFING,
+  contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', rest: { ...DEFAULT_REST, shabbat: on, holidays: on, days: [] }, briefing: EMPTY_BRIEFING,
   baseRate: '', requiredAttributes: [], notes: '', graceMins: '',
 });
 const worker = (phone: string, name: string): Worker => ({ phone, name, greeting: '', places: [], active: true, teudatZeut: '' });
@@ -49,18 +49,31 @@ test('Shabbat check: nothing when no visit falls in the window, and the check ne
   const places = [place('Quiet')];
   const rows = premiumCheck({ attendance: [visit], instancesById: new Map([['i1', weekday]]), places, workers: [worker('972501', 'Dana')], range: { from: '2026-12-01', to: '2026-12-31' }, tz: TZ });
   assert.deepEqual(rows, []);
-  assert.equal(places[0].rest.enabled, false, 'the probe works on copies');
+  assert.equal(places[0].rest.shabbat, false, 'the probe works on copies');
+});
+
+test('Shabbat check: only the Shabbat box and the Shabbat choice of a shift matter, and holiday hours that are counted are not listed', () => {
+  const holidays = { ...DEFAULT_REST, holidays: true, days: [{ label: 'Eve', start: '2026-12-18 18:00', end: '2026-12-18 20:00', multiplier: 2 }] };
+  const listed = (premium: string, rest = holidays) => premiumCheck({
+    attendance: [att('a1', 'i1')], instancesById: new Map([['i1', inst('i1', 'Site', premium)]]), places: [{ ...place('Site'), rest }],
+    workers: [worker('972501', 'Dana')], range: { from: '2026-12-01', to: '2026-12-31' }, tz: TZ,
+  }).map((r) => r.hours);
+  assert.deepEqual(listed(''), [2], '16:00-18:00; the two hours after that are paid as a holiday');
+  assert.deepEqual(listed('holidays:off'), [4], 'a choice about holidays decides nothing about Shabbat');
+  assert.deepEqual(listed('shabbat:off'), []);
+  assert.deepEqual(listed('shabbat:on'), []);
+  assert.deepEqual(listed('', { ...holidays, shabbat: true, holidays: false }), [], 'Shabbat is counted here');
 });
 
 const PLACES = ['place_name', 'active', 'lat', 'lng', 'rest_json'];
-const withDays = serializeRest({ ...DEFAULT_REST, enabled: true, weeklyStart: 'Fri 17:00', weeklyEnd: 'Sat 20:00', multiplier: 1.75, billingMultiplier: 1.25, days: [{ label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 }] });
-const ownDays = serializeRest({ ...DEFAULT_REST, enabled: false, days: [{ label: 'Own day', start: '2027-04-01 08:00', end: '2027-04-01 18:00', multiplier: 1.5 }] });
+const withDays = serializeRest({ ...DEFAULT_REST, shabbat: true, holidays: false, weeklyStart: 'Fri 17:00', weeklyEnd: 'Sat 20:00', multiplier: 1.75, billingMultiplier: 1.25, days: [{ label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 }] });
+const ownDays = serializeRest({ ...DEFAULT_REST, days: [{ label: 'Own day', start: '2027-04-01 08:00', end: '2027-04-01 18:00', multiplier: 1.5 }] });
 
 test('copyPlaceRest: only the Shabbat setting of the targets changes; special days only when asked; a target keeps its own days otherwise', async () => {
   const g = createMemoryGateway({ Places: [PLACES, ['Source', 'yes', '32', '34', withDays], ['A', 'yes', '31', '35', ownDays], ['B', 'yes', '30', '36', '']] });
   assert.deepEqual(await copyPlaceRest(g, 'Source', ['A', 'B'], { includeDays: false }), { ok: true, updated: 2 });
   let [src, a, b] = await listPlaces(g);
-  assert.deepEqual([a.rest.enabled, a.rest.weeklyStart, a.rest.weeklyEnd, a.rest.multiplier, a.rest.billingMultiplier], [true, 'Fri 17:00', 'Sat 20:00', 1.75, 1.25]);
+  assert.deepEqual([a.rest.shabbat, a.rest.holidays, a.rest.weeklyStart, a.rest.weeklyEnd, a.rest.multiplier, a.rest.billingMultiplier], [true, false, 'Fri 17:00', 'Sat 20:00', 1.75, 1.25]);
   assert.deepEqual(a.rest.days.map((d) => d.label), ['Own day'], 'its own special days stay');
   assert.deepEqual(b.rest.days, [], 'a target without days stays without');
   assert.deepEqual([a.lat, a.lng, a.name], ['31', '35', 'A'], 'nothing else changes');

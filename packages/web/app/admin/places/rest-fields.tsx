@@ -5,8 +5,8 @@ import { FieldError, INPUT_CLASS } from './place-fields';
 import type { RestDayForm, RestForm } from '../../../lib/rest-form';
 
 /**
- * The "Count Shabbat & holiday hours" block of a place: off until its box is ticked, then the place's own weekly
- * window, the coefficient and any single days (a holiday outside the religious calendar, election day…).
+ * "Count Shabbat hours" and "Count holiday hours" of a place, both off until ticked: the place's own weekly window with
+ * its coefficient, and any single days (a holiday outside the religious calendar, election day…).
  * The form state and its conversion to the request body live in lib/rest-form.ts.
  */
 
@@ -60,21 +60,23 @@ export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; set
   const addDay = () =>
     setRest({ ...rest, days: [...rest.days, { label: '', startDate: '', startTime: '00:00', endDate: '', endTime: '23:59', percent: rest.percent }] });
 
-  return (
-    <div className="rounded-lg border border-gray-200 p-3">
-      <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
-        <input type="checkbox" checked={rest.enabled} onChange={(e) => setRest({ ...rest, enabled: e.target.checked })} />
-        Count Shabbat &amp; holiday hours
-      </label>
-      <p className="mt-1 text-xs text-gray-500">
-        Off: every hour at this place is a regular hour. On: hours inside the windows below are counted apart and paid at their coefficient.
-      </p>
+  // A part with a refused value stays open while its box is off: the whole setting is checked and kept.
+  const shabbatOpen = rest.shabbat || !!(errors.restWeeklyStart || errors.restWeeklyEnd || errors.restMultiplier);
+  const holidaysOpen = rest.holidays || !!errors.restDays;
 
-      {rest.enabled && (
-        <div className="mt-3 space-y-4">
-          <div>
-            <p className="text-sm font-medium text-gray-700">Weekly rest (Shabbat)</p>
-            <div className="mt-1 grid grid-cols-2 gap-3">
+  return (
+    <div className="space-y-4 rounded-lg border border-gray-200 p-3">
+      <p className="text-xs text-gray-500">
+        Shabbat and holiday hours are counted apart and paid at their coefficient while their box is on. Off: they are regular hours. A single shift can have its own setting.
+      </p>
+      <div>
+        <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+          <input type="checkbox" checked={rest.shabbat} onChange={(e) => setRest({ ...rest, shabbat: e.target.checked })} />
+          Count Shabbat hours
+        </label>
+        {shabbatOpen && (
+          <div className="mt-2">
+            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-gray-500" htmlFor="rest-start-day">From</label>
                 <select id="rest-start-day" value={rest.startDay} onChange={(e) => setRest({ ...rest, startDay: e.target.value })} className={SMALL}>
@@ -95,15 +97,20 @@ export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; set
             <label className="mt-3 block text-xs text-gray-500" htmlFor="rest-percent">Coefficient</label>
             <Percent id="rest-percent" value={rest.percent} onChange={(v) => setRest({ ...rest, percent: v })} />
             <FieldError message={errors.restMultiplier} />
-            <label className="mt-3 block text-xs text-gray-500" htmlFor="rest-billing-percent">Coefficient for the client&apos;s bill</label>
-            <Percent id="rest-billing-percent" min={BILLING_MIN_PERCENT} max={MAX_PERCENT} value={rest.billingPercent} onChange={(v) => setRest({ ...rest, billingPercent: v })} />
-            <p className="mt-1 text-xs text-gray-500">100% = the client does not pay the Shabbat and holiday premium. Used in the client Summary table only.</p>
-            <FieldError message={errors.restBillingMultiplier} />
           </div>
+        )}
+      </div>
 
-          <div>
-            <p className="text-sm font-medium text-gray-700">Special days</p>
-            <p className="text-xs text-gray-500">A holiday that is not Shabbat, election day… Each has its own hours and coefficient.</p>
+      <div>
+        <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+          <input type="checkbox" checked={rest.holidays} onChange={(e) => setRest({ ...rest, holidays: e.target.checked })} />
+          Count holiday hours
+        </label>
+        {holidaysOpen && (
+          <div className="mt-2">
+            <p className="text-xs text-gray-500">
+              Special days: a holiday, election day… Each has its own hours and coefficient. Only the days added here are counted. An hour on both Shabbat and a special day is a holiday hour.
+            </p>
             {rest.days.map((d, i) => (
               <div key={i} className="mt-2 space-y-2 rounded-lg bg-gray-50 p-2">
                 <div className="flex items-center gap-2">
@@ -148,6 +155,15 @@ export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; set
               + Add a special day
             </button>
           </div>
+        )}
+      </div>
+
+      {(rest.shabbat || rest.holidays || errors.restBillingMultiplier) && (
+        <div>
+          <label className="block text-xs text-gray-500" htmlFor="rest-billing-percent">Coefficient for the client&apos;s bill</label>
+          <Percent id="rest-billing-percent" min={BILLING_MIN_PERCENT} max={MAX_PERCENT} value={rest.billingPercent} onChange={(v) => setRest({ ...rest, billingPercent: v })} />
+          <p className="mt-1 text-xs text-gray-500">100% = the client does not pay the Shabbat and holiday premium. Used in the client Summary table only.</p>
+          <FieldError message={errors.restBillingMultiplier} />
         </div>
       )}
     </div>

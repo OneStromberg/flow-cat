@@ -173,12 +173,23 @@ export function reportByPerson(
   });
 }
 
+/**
+ * Saves a table to its tab and returns the name of the tab. A tab saved with other columns is left alone, because its
+ * rows would end up under the wrong headings: the table goes to "<tab> (2)" and so on.
+ */
 export async function writeReportTab(
   gateway: SheetsGateway,
   tab: string,
   header: string[],
   rows: string[][],
-): Promise<void> {
-  await gateway.writeHeaderRow(tab, header);
-  for (const r of rows) await gateway.appendRow(tab, r);
+): Promise<string> {
+  let name = tab;
+  for (let n = 2; ; n++) {
+    const saved = (await gateway.readTab(name))[0];
+    if (!saved?.length || saved.join('\t') === header.join('\t')) break;
+    name = `${tab} (${n})`;
+  }
+  await gateway.writeHeaderRow(name, header);
+  for (const r of rows) await gateway.appendRow(name, r);
+  return name;
 }

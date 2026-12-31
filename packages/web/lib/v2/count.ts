@@ -1,8 +1,8 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
   effectiveWorkedTimes, listAssignments, listAttendance, listHolidays, listInstances, listManualEntries, listPlaces, listTemplates, listWorkers, localWallClockToUTC,
-  normalizePhone, parseClockTime, parseShiftPremium, placeRestIntervals, resolveAssignmentRate, shiftAttendance, shiftEndMs, splitPremiumHours, stateHolidayIntervals,
-  type Attendance, type Interval, type ManualEntry, type Place, type ShiftAssignment, type ShiftInstance, type ShiftTemplate, type Worker,
+  normalizePhone, parseClockTime, parseShiftPremium, placeRestIntervals, resolveAssignmentRate, restForShift, shiftAttendance, shiftEndMs, splitPremiumHours, stateHolidayIntervals,
+  type Attendance, type Interval, type ManualEntry, type Place, type PlaceRest, type ShiftAssignment, type ShiftInstance, type ShiftTemplate, type Worker,
 } from '@scourage/worklog-core';
 import { formatHmInTz } from '../format-time';
 import type { CountOptions } from './count-options';
@@ -76,15 +76,15 @@ export function countLines(d: CountData, o: CountOptions): Line[] {
   const placeOf = new Map(d.places.map((p) => [nameKey(p.name), p]));
   const windows = new Map<string, Interval[]>();
   const wFrom = at(addDays(d.range.from, -3), '00:00'), wTo = at(addDays(d.range.to, 4), '00:00');
-  const windowsOf = (p: Place | undefined): Interval[] => {
-    if (!p) return [];
-    if (!windows.has(p.name)) windows.set(p.name, [...placeRestIntervals(p.rest, wFrom, wTo, tz), ...stateHolidayIntervals(p.rest, wFrom, wTo, tz)]);
-    return windows.get(p.name)!;
+  const windowsOf = (p: Place | undefined, rest: PlaceRest): Interval[] => {
+    const key = `${rest.shabbat}|${rest.holidays}|${p?.name ?? ''}`;
+    if (!windows.has(key)) windows.set(key, [...placeRestIntervals(rest, wFrom, wTo, tz), ...stateHolidayIntervals(rest, wFrom, wTo, tz)]);
+    return windows.get(key)!;
   };
   /** Hours of a stretch, with Shabbat and holiday hours at the coefficient of the site, or of the shift when it has its own. */
   const split = (start: number, end: number, p: Place | undefined, i: ShiftInstance | undefined) => {
     const own = parseShiftPremium(i?.premium);
-    const s = splitPremiumHours(iso(start), iso(end), own.mode === 'off' ? [] : own.mode === 'on' ? [{ kind: 'holiday', start, end, multiplier: own.multiplier }] : windowsOf(p));
+    const s = splitPremiumHours(iso(start), iso(end), own.all !== null ? [{ kind: 'holiday', start, end, multiplier: own.all }] : windowsOf(p, restForShift(p?.rest, own)));
     return { hours: s.totalHoursExact, premium: s.premiumHoursExact, paid: s.paidHoursExact };
   };
   const cell = (actual: number, plan: number | undefined, round: number): TimeCell => {

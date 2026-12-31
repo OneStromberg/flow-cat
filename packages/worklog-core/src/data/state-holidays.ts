@@ -38,11 +38,11 @@ const move = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z
 
 /**
  * When a holiday counts at a place: like its Shabbat. The eve begins at the hour the place's Friday begins, the end is
- * the hour its Shabbat ends on the day after, at the same coefficient. Only at places that count Shabbat hours. A special
+ * the hour its Shabbat ends on the day after, at the same coefficient. Only at places that count holiday hours. A special
  * day typed in at the place for the same date replaces this window, so its own hours and coefficient win.
  */
 export function stateHolidayIntervals(rest: PlaceRest | undefined, fromMs: number, toMs: number, tz: string): Interval[] {
-  if (!rest?.enabled) return [];
+  if (!rest?.holidays) return [];
   const at = (date: string, hhmm: string) => Date.parse(localWallClockToUTC(date, hhmm, tz));
   let start = parseWeeklyTime(rest.weeklyStart), end = parseWeeklyTime(rest.weeklyEnd);
   // Days from the Saturday inside the weekly window: Friday = 1 before, Sunday = 1 after.

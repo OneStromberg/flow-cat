@@ -114,9 +114,11 @@ export interface HoursSplit {
    * (2 h inside a 150% window count as 3). Payroll multiplies this by the hourly rate.
    */
   paidHours: number;
-  /** The total, premium and paid hours unrounded: what totals and pay are added up from, rounded once at the end. */
+  /** The total, premium (with its two parts) and paid hours unrounded: what totals and pay are added up from, rounded once at the end. */
   totalHoursExact: number;
   premiumHoursExact: number;
+  shabbatHoursExact: number;
+  holidayHoursExact: number;
   paidHoursExact: number;
 }
 
@@ -131,7 +133,7 @@ export function splitPremiumHours(startIso: string, endIso: string, windows: Int
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
     return {
       totalHours: 0, regularHours: 0, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: 0,
-      totalHoursExact: 0, premiumHoursExact: 0, paidHoursExact: 0,
+      totalHoursExact: 0, premiumHoursExact: 0, shabbatHoursExact: 0, holidayHoursExact: 0, paidHoursExact: 0,
     };
   }
   const cuts = new Set<number>([start, end]);
@@ -167,6 +169,8 @@ export function splitPremiumHours(startIso: string, endIso: string, windows: Int
     paidHours: h(paid),
     totalHoursExact: (end - start) / 3600000,
     premiumHoursExact: (shabbat + holiday) / 3600000,
+    shabbatHoursExact: shabbat / 3600000,
+    holidayHoursExact: holiday / 3600000,
     paidHoursExact: paid / 3600000,
   };
 }

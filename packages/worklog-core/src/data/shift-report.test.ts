@@ -217,16 +217,26 @@ test('the rows add up to the hours by worker and by site, by every basis', () =>
   const both = hoursByWorkerTable(context(instances, attendance, { basis: 'both' }));
   assert.deepEqual(both.header.slice(0, 5), ['Worker', 'Planned hours', 'Actual hours', 'Difference', 'Shifts not compared']);
   assert.deepEqual(both.rows.map((r) => r.slice(0, 5)), [['Dana', '16:00', '8:24', '+0:24', '1'], ['Moshe', '8:00', '7:44', '-0:16', '0']]);
-  assert.deepEqual(hoursByWorkerTable(context(instances, attendance, { basis: 'planned' })).rows, [['Dana', '16:00', '0:00'], ['Moshe', '8:00', '0:00']]);
+  assert.deepEqual(hoursByWorkerTable(context(instances, attendance, { basis: 'planned' })).rows, [['Dana', '16:00', '0:00', '0:00'], ['Moshe', '8:00', '0:00', '0:00']]);
 });
 
 test('Shabbat hours follow the times of the chosen basis, rounded ones included', () => {
   const friday = '2026-12-18'; // the place counts Shabbat from Friday 16:00
-  const shabbat = [{ ...place('Site A'), rest: { ...DEFAULT_REST, enabled: true, days: [] } }];
+  const shabbat = [{ ...place('Site A'), rest: { ...DEFAULT_REST, shabbat: true, holidays: true, days: [] } }];
   const visit = [att('f', '08:00', '16:40', { date: friday, checkInAt: at(friday, '08:00'), checkOutAt: at(friday, '16:40') })];
   const run = (over: Over) => hoursByWorkerTable(context([inst('f', { date: friday, start: '08:00', end: '16:00' })], visit, { places: shabbat, basis: 'both', ...over })).rows[0].slice(5);
-  assert.deepEqual(run({}), ['0:00', '0:40']);
-  assert.deepEqual(run(ROUND), ['0:00', '0:30']);
+  assert.deepEqual(run({}), ['0:00', '0:40', '0:00', '0:00']);
+  assert.deepEqual(run(ROUND), ['0:00', '0:30', '0:00', '0:00']);
+});
+
+test('a row carries its Shabbat and holiday hours, each side by its own times, and nothing when there are none', () => {
+  const friday = '2026-12-18'; // Shabbat from 16:00, a special day from 20:00
+  const rest = { ...DEFAULT_REST, shabbat: true, holidays: true, days: [{ label: 'X', start: '2026-12-18 20:00', end: '2026-12-19 08:00', multiplier: 2 }] };
+  const [line] = report([inst('f', { date: friday })], [att('f', '15:03', '23:27', { date: friday, checkInAt: at(friday, '15:03'), checkOutAt: at(friday, '23:27') })], { places: [{ ...place('Site A'), rest }], basis: 'both', ...ROUND });
+  assert.deepEqual([line.planned?.shabbat, line.planned?.holiday], [4, 3]);
+  assert.deepEqual([line.actual?.shabbat, line.actual?.holiday], [4, 3.5]);
+  const [plain] = report([inst('i1')], [att('i1', '15:00', '23:00')], { places: [{ ...place('Site A'), rest }], basis: 'both' });
+  assert.deepEqual([Object.keys(plain.planned!), Object.keys(plain.actual!)], [['start', 'end', 'hours'], ['start', 'end', 'hours']], 'a Monday');
 });
 
 test('the choice in a report replaces the rounding of the place; payroll and the pivot keep it', () => {

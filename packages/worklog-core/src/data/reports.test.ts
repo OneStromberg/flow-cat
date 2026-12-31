@@ -57,6 +57,15 @@ test('writeReportTab writes header + rows to a new tab', async () => {
   const rows = g.dump()['Report X'];
   assert.deepEqual(rows[0], ['a','b']); assert.equal(rows.length, 3);
 });
+test('writeReportTab leaves a saved report with other columns as it is and writes to the next free tab', async () => {
+  const saved = [['a', 'c'], ['1', '9']];
+  const g = createMemoryGateway({ 'Report X': saved.map((r) => [...r]) });
+  assert.equal(await writeReportTab(g, 'Report X', ['a', 'b', 'c'], [['1', '2', '9']]), 'Report X (2)');
+  assert.deepEqual(g.dump()['Report X'], saved);
+  assert.deepEqual(g.dump()['Report X (2)'], [['a', 'b', 'c'], ['1', '2', '9']]);
+  assert.equal(await writeReportTab(g, 'Report X', ['a', 'b', 'c'], []), 'Report X (2)', 'the same columns go to the same tab');
+  assert.equal(await writeReportTab(g, 'Report X', ['a', 'c'], []), 'Report X');
+});
 
 const inst = (over = {}): ShiftInstance => ({ id:'i1', templateId:'t', location:'Place1', date:'2026-07-01', start:'08:00', end:'16:00', headcount:1, status:'scheduled', ...over });
 

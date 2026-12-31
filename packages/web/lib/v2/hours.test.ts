@@ -151,5 +151,5 @@ test('pay: what to fix first, archived guards still paid, approvals only for tho
 
   assert.equal(await settlePremium(gw, '2026-12', 'Mall', 'UTC', NOW), 2);
   assert.deepEqual((await loadPay(gw, '2026-12', 'UTC', COUNT_DEFAULT, NOW)).premium, []);
-  assert.deepEqual(rowsToObjects(await gw.readTab('ShiftInstances')).filter((o) => o.premium === 'off').map((o) => o.id), ['fri', 'sat']);
+  assert.deepEqual(rowsToObjects(await gw.readTab('ShiftInstances')).filter((o) => o.premium === 'shabbat:off').map((o) => o.id), ['fri', 'sat']);
 });

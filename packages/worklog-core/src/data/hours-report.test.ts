@@ -17,7 +17,7 @@ const place = (name: string, extra: Partial<Place> = {}): Place => ({
   contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', rest: { ...DEFAULT_REST, days: [] }, briefing: EMPTY_BRIEFING, baseRate: '', requiredAttributes: [], notes: '', graceMins: '', ...extra,
 });
 /** A place that counts Shabbat hours (Fri 16:00 – Sun 04:00 at 150% unless said otherwise). */
-const shabbatPlace = (name: string, over: Partial<PlaceRest> = {}): Place => place(name, { rest: { ...DEFAULT_REST, enabled: true, days: [], ...over } });
+const shabbatPlace = (name: string, over: Partial<PlaceRest> = {}): Place => place(name, { rest: { ...DEFAULT_REST, shabbat: true, holidays: true, days: [], ...over } });
 const worker = (phone: string, name: string, extra: Partial<Worker> = {}): Worker => ({ phone, name, greeting: '', places: [], active: true, teudatZeut: '', ...extra });
 const inst = (id: string, location: string, date: string, start: string, end: string): ShiftInstance =>
   ({ id, templateId: '', location, date, start, end, headcount: 1, status: 'scheduled' });
@@ -105,6 +105,48 @@ test("a shift's own Shabbat/holiday setting beats its place: off removes the pre
     3: [8, 0, 8],     // follow a plain place: nothing
     4: [0, 8, 14],    // on:1.75: all 8 h at 175%
   });
+});
+
+/** Saturday 08:00–16:00 with a special day at 200% from 12:00: 4 hours of Shabbat, then 4 that are both. [regular, Shabbat, holiday, paid] */
+function saturday(rest: Partial<PlaceRest>, premium = '', known = true): number[] {
+  const days = [{ label: 'Election day', start: '2026-12-19 12:00', end: '2026-12-19 20:00', multiplier: 2 }];
+  const [r] = buildReportShifts({
+    ...base, instancesById: new Map([['i1', { ...inst('i1', 'Site A', '2026-12-19', '08:00', '16:00'), premium }]]),
+    places: known ? [shabbatPlace('Site A', { days, ...rest })] : [],
+    attendance: [att('a1', 'i1', '972501', '2026-12-19', at('2026-12-19', '08:00'), at('2026-12-19', '16:00'))],
+  });
+  assert.equal(r.regularHours + r.shabbatHours + r.holidayHours, r.hours, 'the three add up to the total');
+  assert.equal(r.shabbatHoursExact + r.holidayHoursExact, r.premiumHoursExact);
+  return [r.regularHours, r.shabbatHours, r.holidayHours, r.paidHours];
+}
+
+test('a place counts Shabbat and holidays apart; an hour that is both is a holiday hour while holidays count', () => {
+  assert.deepEqual(saturday({ shabbat: true, holidays: true }), [0, 4, 4, 14]);
+  assert.deepEqual(saturday({ shabbat: true, holidays: false }), [0, 8, 0, 12]);
+  assert.deepEqual(saturday({ shabbat: false, holidays: true }), [4, 0, 4, 12]);
+  assert.deepEqual(saturday({ shabbat: false, holidays: false }), [8, 0, 0, 8]);
+});
+
+test("a shift's choice wins over the box of its place, for Shabbat and holidays apart, at the times and coefficients of the place", () => {
+  const both = { shabbat: true, holidays: true }, none = { shabbat: false, holidays: false };
+  assert.deepEqual(saturday(both, 'shabbat:off'), [4, 0, 4, 12]);
+  assert.deepEqual(saturday(both, 'holidays:off'), [0, 8, 0, 12]);
+  assert.deepEqual(saturday(both, 'off'), [8, 0, 0, 8]);
+  assert.deepEqual(saturday(none, 'shabbat:on'), [0, 8, 0, 12]);
+  assert.deepEqual(saturday({ ...none, multiplier: 1.75, weeklyEnd: 'Sat 10:00' }, 'shabbat:on'), [6, 2, 0, 9.5], 'the saved times and coefficient');
+  assert.deepEqual(saturday(none, 'holidays:on'), [4, 0, 4, 12]);
+  assert.deepEqual(saturday(none, 'shabbat:on,holidays:on'), [0, 4, 4, 14]);
+  assert.deepEqual(saturday(none, 'on:1.5'), [0, 0, 8, 12], 'every hour of the shift');
+  assert.deepEqual(saturday({}, 'shabbat:on', false), [0, 8, 0, 12], 'a place that is gone: the usual times');
+});
+
+test('shifts of one place with different settings do not mix', () => {
+  const day = (id: string, premium: string): [string, ShiftInstance] => [id, { ...inst(id, 'Site A', '2026-12-19', '08:00', '16:00'), premium }];
+  const rows = buildReportShifts({
+    ...base, instancesById: new Map([day('i1', ''), day('i2', 'shabbat:off'), day('i3', '')]), places: [shabbatPlace('Site A')],
+    attendance: ['i1', 'i2', 'i3'].map((i) => att(`a_${i}`, i, '972501', '2026-12-19', at('2026-12-19', '08:00'), at('2026-12-19', '16:00'))),
+  });
+  assert.deepEqual(rows.map((r) => r.shabbatHours), [8, 0, 8]);
 });
 
 test('a shift setting does not touch hours typed by hand, and an unreadable value follows the place', () => {

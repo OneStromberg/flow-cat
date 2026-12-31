@@ -246,7 +246,7 @@ export async function updatePlace(
 }
 
 /**
- * Copies the saved Shabbat/holiday setting of one place to others: the box, the weekly window, both coefficients and,
+ * Copies the saved Shabbat/holiday setting of one place to others: both boxes, the weekly window, both coefficients and,
  * when asked, the special days (otherwise each target keeps its own). Nothing else of the targets changes, and an
  * unknown name changes nothing at all.
  */

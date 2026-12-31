@@ -23,9 +23,10 @@ export interface ReportLinesContext extends CounterArgs {
 
 /**
  * Company wall-clock "HH:MM". `hours` is null when the times are shown but do not count. `overtime` is there only for a
- * night shift that is counted as one (see night-shift.ts): the hours above its norm, which are part of `hours`.
+ * night shift that is counted as one (see night-shift.ts): the hours above its norm, which are part of `hours`. `shabbat`
+ * and `holiday` are there only when there are such hours and they are counted; they are part of `hours` too.
  */
-export interface LineTimes { start: string; end: string; hours: number | null; overtime?: number }
+export interface LineTimes { start: string; end: string; hours: number | null; overtime?: number; shabbat?: number; holiday?: number }
 
 /** One row of the By site and By worker spreadsheets: a guard and a shift. */
 export interface ReportLine {
@@ -93,7 +94,12 @@ export function reportLines(ctx: ReportLinesContext): ReportLine[] {
     return Number.isFinite(ms) ? hmInTz(ms, ctx.tz) : '';
   };
   const times = (s: ReportShift | null | undefined): LineTimes | null => (s
-    ? { start: s.start, end: s.end, hours: s.hoursExact, ...(s.overtime === undefined ? {} : { overtime: s.overtime }) } : null);
+    ? {
+      start: s.start, end: s.end, hours: s.hoursExact,
+      ...(s.overtime === undefined ? {} : { overtime: s.overtime }),
+      ...(s.shabbatHoursExact > 0 ? { shabbat: s.shabbatHoursExact } : {}),
+      ...(s.holidayHoursExact > 0 ? { holiday: s.holidayHoursExact } : {}),
+    } : null);
   const about = (r: ShiftRow) => ({ site: r.location || '—', workerPhone: r.phone, workerName: nameOf.get(r.phone) || r.phone, startWas: '', endWas: '' });
 
   const visitLine = (r: ShiftRow, a: Attendance): ReportLine | null => {

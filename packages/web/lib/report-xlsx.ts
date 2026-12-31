@@ -6,7 +6,7 @@ import { dayBlockHeight, monthDays, NIGHT_NORM_HOURS, NO_RECORD, type HoursBasis
  *  - by site:   one sheet per site, a block of rows for every day, who worked and when
  *  - by worker: one sheet per worker, the same, with the site instead of the worker
  *    (both by check-ins, by planned shifts, or by both side by side with the difference)
- *  - pivot:     workers × sites, regular and Shabbat/holiday hours
+ *  - pivot:     workers × sites, regular, Shabbat and holiday hours
  * Dates, times and hours are real cells, so they sort, sum and format in Excel and Google Sheets.
  * Hours are durations: a fraction of a day shown as [h]:mm, so 48 hours 8 minutes reads 48:08.
  */
@@ -19,7 +19,10 @@ export const HE = {
   end: 'שעת סיום',
   total: 'סה"כ',
   regular: 'רגיל',
-  premium: 'חג\\שבת',
+  shabbat: 'שעות שבת',
+  holiday: 'שעות חג',
+  shabbatShort: 'שבת',
+  holidayShort: 'חג',
   summary: 'סיכום',
   noData: 'אין נתונים',
   plannedStart: 'התחלה מתוכננת',
@@ -32,6 +35,11 @@ export const HE = {
   overtime: 'שעות נוספות',
   plannedOvertime: 'נוספות מתוכננות',
   actualOvertime: 'נוספות בפועל',
+  plannedShabbat: 'שבת מתוכננות',
+  actualShabbat: 'שבת בפועל',
+  plannedHoliday: 'חג מתוכננות',
+  actualHoliday: 'חג בפועל',
+  premiumNote: 'שעות שבת וחג כלולות בסה"כ השעות; שעה שהיא גם שבת וגם חג נספרת כחג',
   nightNote: 'משמרת לילה (לפחות שעתיים בין 22:00 ל-06:00): 7 שעות רגילות, והשאר שעות נוספות',
   beforeRounding: 'לפני עיגול',
   checkIn: 'כניסה',
@@ -126,17 +134,27 @@ const signedFormula = (difference: string) => {
   return `IF(${mins}<0,"-",IF(${mins}>0,"+",""))&INT(ABS(${mins})/60)&":"&RIGHT("0"&MOD(ABS(${mins}),60),2)`;
 };
 
+/** Hours that are part of the hours of a line and have a column of their own. */
+type HoursPart = 'overtime' | 'shabbat' | 'holiday';
+const SIDE_HEADERS: Record<'one' | 'planned' | 'actual', Record<'start' | 'end' | 'hours' | HoursPart, string>> = {
+  one: { start: HE.start, end: HE.end, hours: HE.total, overtime: HE.overtime, shabbat: HE.shabbat, holiday: HE.holiday },
+  planned: { start: HE.plannedStart, end: HE.plannedEnd, hours: HE.plannedHours, overtime: HE.plannedOvertime, shabbat: HE.plannedShabbat, holiday: HE.plannedHoliday },
+  actual: { start: HE.actualStart, end: HE.actualEnd, hours: HE.actualHours, overtime: HE.actualOvertime, shabbat: HE.actualShabbat, holiday: HE.actualHoliday },
+};
+
 /** One sheet: title, header, a same-height block of rows for every day of the period, then the totals. */
 function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSheet): void {
-  // Date, worker or site, then start, end, hours and (on a sheet with counted night shifts) overtime for each side, then
-  // the difference and the times before rounding.
+  // Date, worker or site, then start, end and hours for each side, with the overtime, Shabbat and holiday hours among them
+  // on a sheet that has such hours; then the difference and the times before rounding.
   const both = o.basis === 'both';
-  const nights = o.lines.some((l) => (o.basis !== 'actual' && l.planned?.overtime !== undefined) || (o.basis !== 'planned' && l.actual?.overtime !== undefined));
-  const width = nights ? 4 : 3;
-  const sides = [
-    ...(o.basis !== 'actual' ? [{ of: 'planned' as const, headers: both ? [HE.plannedStart, HE.plannedEnd, HE.plannedHours, HE.plannedOvertime] : [HE.start, HE.end, HE.total, HE.overtime] }] : []),
-    ...(o.basis !== 'planned' ? [{ of: 'actual' as const, headers: both ? [HE.actualStart, HE.actualEnd, HE.actualHours, HE.actualOvertime] : [HE.start, HE.end, HE.total, HE.overtime] }] : []),
-  ].map((side, i) => ({ of: side.of, headers: side.headers.slice(0, width), start: 3 + i * width, end: 4 + i * width, hours: 5 + i * width, overtime: 6 + i * width }));
+  const has = (part: HoursPart) => o.lines.some((l) => (o.basis !== 'actual' && l.planned?.[part] !== undefined) || (o.basis !== 'planned' && l.actual?.[part] !== undefined));
+  const parts = (['overtime', 'shabbat', 'holiday'] as const).filter(has);
+  const width = 3 + parts.length;
+  const sides = ([...(o.basis !== 'actual' ? ['planned' as const] : []), ...(o.basis !== 'planned' ? ['actual' as const] : [])]).map((of, i) => {
+    const h = SIDE_HEADERS[both ? of : 'one'];
+    const start = 3 + i * width;
+    return { of, headers: [h.start, h.end, h.hours, ...parts.map((p) => h[p])], start, end: start + 1, hours: start + 2, parts: parts.map((part, k) => ({ part, col: start + 3 + k })) };
+  });
   const rounded = o.rounded && o.basis !== 'planned';
   const lastSideCol = 2 + sides.length * width;
   const differenceCol = both ? lastSideCol + 1 : 0;
@@ -185,10 +203,12 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
       total.value = byClock === minutesOf(times.hours) ? { formula: `IF(${e}<${s},1-(${s}-${e}),${e}-${s})`, result: duration(times.hours) } : duration(times.hours);
       total.numFmt = HOURS_FMT;
       total.font = { bold: true };
-      if (times.overtime !== undefined) {
-        const overtime = ws.getCell(row, side.overtime);
-        overtime.value = { formula: `MAX(0,${colLetter(side.hours)}${row}-TIME(${NIGHT_NORM_HOURS},0,0))`, result: duration(times.overtime) };
-        overtime.numFmt = HOURS_FMT;
+      for (const { part, col } of side.parts) {
+        const hours = times[part];
+        if (hours === undefined) continue;
+        const cell = ws.getCell(row, col);
+        cell.value = part === 'overtime' ? { formula: `MAX(0,${colLetter(side.hours)}${row}-TIME(${NIGHT_NORM_HOURS},0,0))`, result: duration(hours) } : duration(hours);
+        cell.numFmt = HOURS_FMT;
       }
     }
     if (both && typeof l.planned?.hours === 'number' && typeof l.actual?.hours === 'number') {
@@ -233,12 +253,12 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
   const comparable = (l: ReportLine) => typeof l.planned?.hours === 'number' && typeof l.actual?.hours === 'number';
   /** The totals of one row; `name` narrows them to the lines with that value in the second column. */
   const writeTotals = (lines: ReportLine[], name: boolean, style: { bold: true; fillArgb?: string }) => {
-    for (const side of sides) for (const what of nights ? (['hours', 'overtime'] as const) : (['hours'] as const)) {
-      const cell = ws.getCell(row, side[what]);
-      const letter = colLetter(side[what]);
+    for (const side of sides) for (const { part, col } of [{ part: 'hours' as const, col: side.hours }, ...side.parts]) {
+      const cell = ws.getCell(row, col);
+      const letter = colLetter(col);
       cell.value = {
-        formula: name ? `SUMIF(${column(2)},B${row},${column(side[what])})` : `SUM(${letter}${firstRow}:${letter}${lastDataRow})`,
-        result: lines.reduce((t, l) => t + duration(l[side.of]?.[what] ?? 0), 0),
+        formula: name ? `SUMIF(${column(2)},B${row},${column(col)})` : `SUM(${letter}${firstRow}:${letter}${lastDataRow})`,
+        result: lines.reduce((t, l) => t + duration(l[side.of]?.[part] ?? 0), 0),
       };
       styleCell(cell, { ...style, numFmt: HOURS_FMT });
     }
@@ -267,13 +287,14 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
   styleCell(grand, { bold: true, fillArgb: TOTAL_FILL });
   writeTotals(visits, false, { bold: true, fillArgb: TOTAL_FILL });
 
-  // What the overtime column shows, and what the totals leave out.
+  // What the columns next to the hours show, and what the totals leave out.
   const missed = o.lines.filter((l) => l.kind === 'no-record').length;
   const oneSided = both ? visits.filter((l) => !comparable(l)).length : 0;
   for (const note of [
-    nights && HE.nightNote,
+    parts.includes('overtime') && HE.nightNote,
     missed > 0 && `${NO_RECORD}: ${missed} (לא נכלל בשעות)`,
     oneSided > 0 && `ההפרש לא כולל ${oneSided} משמרות שאין בהן גם שעות מתוכננות וגם שעות בפועל`,
+    (parts.includes('shabbat') || parts.includes('holiday')) && HE.premiumNote,
   ]) {
     if (!note) continue;
     row++;
@@ -325,7 +346,7 @@ function colLetter(n: number): string {
   return s;
 }
 
-/** Workers down, sites across; per site a "regular" and a "Shabbat / holiday" column, then the totals. */
+/** Workers down, sites across; per site a regular, a Shabbat and a holiday column, then the totals. */
 export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod): ExcelJS.Workbook {
   const wb = newWorkbook();
   if (shifts.length === 0) {
@@ -338,16 +359,20 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
   for (const s of shifts) workers.set(s.workerPhone, s.workerName);
   const people = [...workers.entries()].sort((a, b) => a[1].localeCompare(b[1]));
 
-  const cells = new Map<string, { regular: number; premium: number }>();
+  const COLUMNS: Array<{ label: string; of: (s: ReportShift) => number }> = [
+    { label: HE.regular, of: (s) => s.hoursExact - s.premiumHoursExact },
+    { label: HE.shabbatShort, of: (s) => s.shabbatHoursExact },
+    { label: HE.holidayShort, of: (s) => s.holidayHoursExact },
+  ];
+  const width = COLUMNS.length;
+  const cells = new Map<string, number[]>();
   for (const s of shifts) {
     const k = `${s.workerPhone}|${s.site}`;
-    const cur = cells.get(k) ?? { regular: 0, premium: 0 };
-    cur.regular += duration(s.hoursExact - s.premiumHoursExact);
-    cur.premium += duration(s.premiumHoursExact);
-    cells.set(k, cur);
+    const cur = cells.get(k) ?? COLUMNS.map(() => 0);
+    cells.set(k, COLUMNS.map((column, i) => cur[i] + duration(column.of(s))));
   }
 
-  const lastCol = 1 + (sites.length + 1) * 2;
+  const lastCol = 1 + (sites.length + 1) * width;
   ws.getColumn(1).width = 26;
   for (let c = 2; c <= lastCol; c++) ws.getColumn(c).width = 10;
 
@@ -360,15 +385,14 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
   styleCell(ws.getCell(2, 1), { bold: true, fillArgb: HEADER_FILL });
   ws.getCell(3, 1).border = THIN;
   [...sites, HE.total].forEach((label, i) => {
-    const c = 2 + i * 2;
-    ws.mergeCells(2, c, 2, c + 1);
-    ws.getCell(2, c).value = label;
-    styleCell(ws.getCell(2, c), { bold: true, fillArgb: HEADER_FILL });
-    styleCell(ws.getCell(2, c + 1), { bold: true, fillArgb: HEADER_FILL });
-    ws.getCell(3, c).value = HE.regular;
-    ws.getCell(3, c + 1).value = HE.premium;
-    styleCell(ws.getCell(3, c), { bold: true, fillArgb: HEADER_FILL });
-    styleCell(ws.getCell(3, c + 1), { bold: true, fillArgb: HEADER_FILL });
+    const first = 2 + i * width;
+    ws.mergeCells(2, first, 2, first + width - 1);
+    ws.getCell(2, first).value = label;
+    COLUMNS.forEach((column, k) => {
+      styleCell(ws.getCell(2, first + k), { bold: true, fillArgb: HEADER_FILL });
+      ws.getCell(3, first + k).value = column.label;
+      styleCell(ws.getCell(3, first + k), { bold: true, fillArgb: HEADER_FILL });
+    });
   });
 
   // A site the worker did not work at stays blank.
@@ -379,25 +403,17 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
     const nameCell = ws.getCell(row, 1);
     nameCell.value = name;
     styleCell(nameCell, { align: 'right' });
-    let regTotal = 0;
-    let premTotal = 0;
-    sites.forEach((site, i) => {
-      const v = cells.get(`${phone}|${site}`) ?? { regular: 0, premium: 0 };
-      const c = 2 + i * 2;
-      ws.getCell(row, c).value = v.regular;
-      ws.getCell(row, c + 1).value = v.premium;
-      styleCell(ws.getCell(row, c), { numFmt: PIVOT_FMT });
-      styleCell(ws.getCell(row, c + 1), { numFmt: PIVOT_FMT });
-      regTotal += v.regular;
-      premTotal += v.premium;
+    COLUMNS.forEach((_, k) => {
+      const at = (i: number) => 2 + i * width + k;
+      const values = sites.map((site) => cells.get(`${phone}|${site}`)?.[k] ?? 0);
+      values.forEach((v, i) => {
+        ws.getCell(row, at(i)).value = v;
+        styleCell(ws.getCell(row, at(i)), { numFmt: PIVOT_FMT });
+      });
+      const total = ws.getCell(row, at(sites.length));
+      total.value = { formula: `SUM(${values.map((_v, i) => `${colLetter(at(i))}${row}`).join(',')})`, result: values.reduce((t, v) => t + v, 0) };
+      styleCell(total, { bold: true, fillArgb: TOTAL_FILL, numFmt: PIVOT_FMT });
     });
-    const tc = 2 + sites.length * 2;
-    const regRefs = sites.map((_, i) => `${colLetter(2 + i * 2)}${row}`).join(',');
-    const premRefs = sites.map((_, i) => `${colLetter(3 + i * 2)}${row}`).join(',');
-    ws.getCell(row, tc).value = { formula: `SUM(${regRefs})`, result: regTotal };
-    ws.getCell(row, tc + 1).value = { formula: `SUM(${premRefs})`, result: premTotal };
-    styleCell(ws.getCell(row, tc), { bold: true, fillArgb: TOTAL_FILL, numFmt: PIVOT_FMT });
-    styleCell(ws.getCell(row, tc + 1), { bold: true, fillArgb: TOTAL_FILL, numFmt: PIVOT_FMT });
     row++;
   }
   const lastRow = row - 1;

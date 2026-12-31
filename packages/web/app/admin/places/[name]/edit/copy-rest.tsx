@@ -47,7 +47,7 @@ export function CopyRestSettings({ from, others }: { from: string; others: strin
     <section className="mt-8 rounded-lg border border-gray-200 p-3">
       <h2 className="text-sm font-semibold text-gray-800">Copy these settings to other places</h2>
       <p className="mt-1 text-xs text-gray-500">
-        Copies the Shabbat &amp; holiday setting saved for {from} (the box, the weekly window and both coefficients). Save this form first if you changed it.
+        Copies the Shabbat &amp; holiday setting saved for {from} (both boxes, the weekly window and both coefficients). Save this form first if you changed it.
       </p>
       <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded border border-gray-100 p-2">
         {others.map((name) => (

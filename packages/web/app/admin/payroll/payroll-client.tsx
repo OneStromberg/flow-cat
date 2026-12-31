@@ -113,7 +113,8 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
               <th className="py-2 pr-4">Worker</th>
               <th className="pr-4">Structure</th>
               <th className="pr-4 text-right">Hours</th>
-              <th className="pr-4 text-right">Shabbat/holiday</th>
+              <th className="pr-4 text-right">Shabbat</th>
+              <th className="pr-4 text-right">Holiday</th>
               <th className="pr-4 text-right">Gross</th>
               <th className="pr-4 text-right">Bonuses</th>
               <th className="pr-4 text-right">Penalties</th>
@@ -126,7 +127,8 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
                 <td className="py-2 pr-4 font-medium">{row.name}</td>
                 <td className="pr-4 text-gray-600">{row.structure}</td>
                 <td className="pr-4 text-right">{formatHM(row.hours)}</td>
-                <td className="pr-4 text-right">{formatHM(row.premiumHours)}</td>
+                <td className="pr-4 text-right">{formatHM(row.shabbatHours)}</td>
+                <td className="pr-4 text-right">{formatHM(row.holidayHours)}</td>
                 <td className="pr-4 text-right">{fmt(row.gross)}</td>
                 <td className="pr-4 text-right text-green-700">{fmt(row.bonuses)}</td>
                 <td className="pr-4 text-right text-red-600">{fmt(row.penalties)}</td>
@@ -135,7 +137,7 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-4 text-center text-gray-500">
+                <td colSpan={9} className="py-4 text-center text-gray-500">
                   No active workers for this period.
                 </td>
               </tr>
@@ -148,7 +150,10 @@ export function PayrollClient({ rows, workers, from, to }: Props) {
                   {formatHM(rows.reduce((s, r) => s + r.hours, 0))}
                 </td>
                 <td className="pr-4 text-right">
-                  {formatHM(rows.reduce((s, r) => s + r.premiumHours, 0))}
+                  {formatHM(rows.reduce((s, r) => s + r.shabbatHours, 0))}
+                </td>
+                <td className="pr-4 text-right">
+                  {formatHM(rows.reduce((s, r) => s + r.holidayHours, 0))}
                 </td>
                 <td className="pr-4 text-right">{fmt(totalGross)}</td>
                 <td className="pr-4 text-right text-green-700">{fmt(totalBonuses)}</td>

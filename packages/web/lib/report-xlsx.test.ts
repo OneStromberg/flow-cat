@@ -6,7 +6,7 @@ import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, HE } fro
 
 const shift = (date: string, site: string, phone: string, name: string, start: string, end: string, hours: number, premium = 0): ReportShift => ({
   date, site, workerPhone: phone, workerName: name, start, end, hours, regularHours: Math.round((hours - premium) * 100) / 100, premiumHours: premium,
-  shabbatHours: premium, holidayHours: 0, paidHours: hours + premium / 2, hoursExact: hours, premiumHoursExact: premium, paidHoursExact: hours + premium / 2, storedHours: hours,
+  shabbatHours: premium, holidayHours: 0, paidHours: hours + premium / 2, hoursExact: hours, premiumHoursExact: premium, shabbatHoursExact: premium, holidayHoursExact: 0, paidHoursExact: hours + premium / 2, storedHours: hours,
 });
 
 const period = { from: '2026-12-01', to: '2026-12-07' };
@@ -118,17 +118,17 @@ test('worker report: odd sheet names are cleaned and kept unique', async () => {
   assert.ok(names.every((n) => !/[[\]:*?/\\]/.test(n) && n.length <= 31));
 });
 
-test('pivot: workers down, sites across with regular and Shabbat/holiday columns, totals row and column', async () => {
-  const ws = (await roundTrip(pivotReportWorkbook(shifts, period))).getWorksheet(HE.summary)!;
+test('pivot: workers down, sites across with regular, Shabbat and holiday columns, totals row and column', async () => {
+  const holiday = { ...shift('2026-12-03', 'Site B', '1', 'Dana', '06:00', '10:00', 4), regularHours: 1, premiumHours: 3, holidayHours: 3, premiumHoursExact: 3, holidayHoursExact: 3 };
+  const ws = (await roundTrip(pivotReportWorkbook([...shifts, holiday], period))).getWorksheet(HE.summary)!;
   assert.equal(ws.views[0].rightToLeft, true);
-  // Row 2: site names over two columns each, then the total; row 3: regular / Shabbat-holiday.
-  assert.deepEqual([value(ws.getCell('B2')), value(ws.getCell('D2')), value(ws.getCell('F2'))], ['Site A', 'Site B', HE.total]);
-  assert.deepEqual([value(ws.getCell('B3')), value(ws.getCell('C3'))], [HE.regular, HE.premium]);
-  // Dana: Site A 7 + 5 regular and 3 premium; Site B 2 regular.
-  assert.deepEqual([value(ws.getCell('A4')), hm(ws.getCell('B4')), hm(ws.getCell('C4')), hm(ws.getCell('D4')), hm(ws.getCell('E4'))], ['Dana', '12:00', '3:00', '2:00', '0:00']);
-  assert.deepEqual([hm(ws.getCell('F4')), hm(ws.getCell('G4'))], ['14:00', '3:00']);
-  assert.deepEqual([value(ws.getCell('A5')), hm(ws.getCell('B5')), hm(ws.getCell('F5'))], ['Moshe', '7:00', '7:00']);
-  assert.deepEqual([value(ws.getCell('A6')), hm(ws.getCell('B6')), hm(ws.getCell('C6')), hm(ws.getCell('F6')), hm(ws.getCell('G6'))], [HE.total, '19:00', '3:00', '21:00', '3:00']);
+  // Row 2: site names over three columns each, then the total; row 3: regular, Shabbat, holiday.
+  assert.deepEqual([value(ws.getCell('B2')), value(ws.getCell('E2')), value(ws.getCell('H2'))], ['Site A', 'Site B', HE.total]);
+  assert.deepEqual(['B3', 'C3', 'D3', 'H3', 'I3', 'J3'].map((c) => value(ws.getCell(c))), [HE.regular, HE.shabbatShort, HE.holidayShort, HE.regular, HE.shabbatShort, HE.holidayShort]);
+  const row = (r: number) => ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map((c) => hm(ws.getCell(`${c}${r}`)));
+  assert.deepEqual([value(ws.getCell('A4')), ...row(4)], ['Dana', '12:00', '3:00', '0:00', '3:00', '0:00', '3:00', '15:00', '3:00', '3:00']);
+  assert.deepEqual([value(ws.getCell('A5')), ...row(5)], ['Moshe', '7:00', '0:00', '0:00', '0:00', '0:00', '0:00', '7:00', '0:00', '0:00']);
+  assert.deepEqual([value(ws.getCell('A6')), ...row(6)], [HE.total, '19:00', '3:00', '0:00', '3:00', '0:00', '3:00', '22:00', '3:00', '3:00']);
 });
 
 test('tableWorkbook: title, styled header, numbers as numbers, text (even digit-led IDs) as text', async () => {
@@ -148,7 +148,7 @@ test('hours that are not whole: minutes are exact in the day rows, the totals an
   // 7 day rows (3..9), a blank one, Dana, the grand total.
   assert.deepEqual([hm(ws.getCell('E11')), hm(ws.getCell('E12'))], ['21:21', '21:21']);
   const pivot = (await roundTrip(pivotReportWorkbook(list, period))).getWorksheet(HE.summary)!;
-  assert.deepEqual([hm(pivot.getCell('B4')), hm(pivot.getCell('D4')), hm(pivot.getCell('B5'))], ['21:21', '21:21', '21:21']);
+  assert.deepEqual([hm(pivot.getCell('B4')), hm(pivot.getCell('E4')), hm(pivot.getCell('B5'))], ['21:21', '21:21', '21:21']);
 });
 
 test('a visit with hours but no times (typed by hand on a correction) shows its hours as a duration too', async () => {
@@ -296,6 +296,31 @@ test('a sheet without counted night shifts has no overtime column, even next to 
   assert.equal(wb.getWorksheet('Site B')!.getCell(2, 6).value, null);
 });
 
+/** Friday 14:00–22:00: 6 hours of Shabbat by plan, 5:30 by check-ins. A night into a special day: 1 hour of overtime, 8 holiday hours. */
+const special: ReportLine[] = [
+  { ...lines[0], date: '2026-12-04', planned: { start: '14:00', end: '22:00', hours: 8, shabbat: 6 }, actual: { start: '14:00', end: '21:30', hours: 7.5, shabbat: 5.5 } },
+  { ...lines[0], date: '2026-12-06', planned: { start: '23:00', end: '07:00', hours: 8, overtime: 1, holiday: 8 }, actual: { start: '23:00', end: '07:00', hours: 8, overtime: 1, holiday: 8 } },
+];
+
+test('Shabbat and holiday hours have a column each next to the hours, with totals and a note, only on a sheet that has them', async () => {
+  const actual = (list: ReportLine[]) => list.map((l) => ({ ...l, planned: null }));
+  const header = (ws: ExcelJS.Worksheet, row = 2) => (ws.getRow(row).values as unknown[]).slice(1);
+  const ws = (await roundTrip(siteReportWorkbook(actual([special[0], nights[2]]), period, ACTUAL))).worksheets[0];
+  assert.deepEqual(header(ws), [HE.date, HE.worker, HE.start, HE.end, HE.total, HE.shabbat], 'no holiday hours, no column for them');
+  assert.deepEqual([5, 6].map((r) => hm(ws.getCell(r, 6))), [null, '5:30'], 'a regular day stays empty');
+  assert.deepEqual([11, 12].map((r) => hm(ws.getCell(r, 6))), ['5:30', '5:30'], 'per worker and for the place');
+  assert.equal(value(ws.getCell(13, 2)), HE.premiumNote);
+
+  const both = (await roundTrip(workerReportWorkbook(special, period, { basis: 'both', rounded: false }))).worksheets[0];
+  assert.deepEqual(header(both), [
+    HE.date, HE.site, HE.plannedStart, HE.plannedEnd, HE.plannedHours, HE.plannedOvertime, HE.plannedShabbat, HE.plannedHoliday,
+    HE.actualStart, HE.actualEnd, HE.actualHours, HE.actualOvertime, HE.actualShabbat, HE.actualHoliday, HE.difference,
+  ]);
+  assert.deepEqual([5, 6, 7, 8, 11, 12, 13, 14, 15].map((c) => hm(both.getCell(12, c))), ['16:00', '1:00', '6:00', '8:00', '15:30', '1:00', '5:30', '8:00', '-0:30'], 'the grand total');
+  const plain = (await roundTrip(siteReportWorkbook(lines, period, ACTUAL))).worksheets[0];
+  assert.equal(header(plain).length, 5);
+});
+
 /** Works out the formulas used in the sheets the way Excel does, to compare them with the values saved next to them. */
 function recalculate(ws: ExcelJS.Worksheet, formula: string): unknown {
   const cell = (ref: string) => value(ws.getCell(ref));
@@ -319,7 +344,7 @@ test('every formula gives the value saved next to it', () => {
   let formulas = 0;
   for (const basis of ['actual', 'planned', 'both'] as const) {
     for (const rounded of [false, true]) {
-      for (const wb of [siteReportWorkbook([...week, ...lines, ...nights], period, { basis, rounded }), workerReportWorkbook([...week, ...lines, ...nights], period, { basis, rounded })]) {
+      for (const wb of [siteReportWorkbook([...week, ...lines, ...nights, ...special], period, { basis, rounded }), workerReportWorkbook([...week, ...lines, ...nights, ...special], period, { basis, rounded })]) {
         for (const ws of wb.worksheets) ws.eachRow((r) => r.eachCell((c) => {
           const v = c.value as { formula?: string; result?: unknown } | null;
           if (!v || typeof v !== 'object' || !v.formula) return;

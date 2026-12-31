@@ -5,7 +5,7 @@ import { SearchSelect } from '../../../search-select';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import type { ShiftInstance, Worker } from '@scourage/worklog-core';
+import type { PlaceRest, ShiftInstance, Worker } from '@scourage/worklog-core';
 import type { AssignmentWithName } from './page';
 import { PremiumSelect } from '../../premium-select';
 import { NightSelect } from '../../night-select';
@@ -19,6 +19,8 @@ interface Props {
   workers: Worker[];
   role: string;
   instructions: string;
+  /** The Shabbat and holiday setting of the shift's place, for an admin. */
+  rest?: PlaceRest;
   /** Only an admin sets the Shabbat/holiday control (it changes pay). */
   isAdmin: boolean;
 }
@@ -41,7 +43,7 @@ async function apiPost(
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function InstanceDetail({ instance, assignments, workers, role, instructions, isAdmin }: Props) {
+export function InstanceDetail({ instance, assignments, workers, role, instructions, rest, isAdmin }: Props) {
   const router = useRouter();
   const cancelled = instance.status === 'cancelled';
 
@@ -231,7 +233,7 @@ export function InstanceDetail({ instance, assignments, workers, role, instructi
             </div>
 
             {/* Changes what is paid, so like the rate and the place's Shabbat setting it is for admins only. */}
-            {isAdmin && <PremiumSelect id="shift-premium" choice={premium} setChoice={setPremium} />}
+            {isAdmin && <PremiumSelect id="shift-premium" choice={premium} setChoice={setPremium} rest={rest} />}
             {isAdmin && <NightSelect id="shift-night" value={night} setValue={setNight} />}
 
             {editError && (
