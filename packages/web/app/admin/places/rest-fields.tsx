@@ -39,6 +39,21 @@ function Percent({ value, onChange, id, min = MIN_PERCENT, max = MAX_PERCENT }: 
   );
 }
 
+/** The "Count night hours" box of a place: off until ticked. */
+export function NightField({ checked, setChecked }: { checked: boolean; setChecked: (v: boolean) => void }) {
+  return (
+    <div className="rounded-lg border border-gray-200 p-3">
+      <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+        <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+        Count night hours
+      </label>
+      <p className="mt-1 text-xs text-gray-500">
+        A shift with at least 2 hours between 22:00 and 6:00 is a night shift: 7 regular hours, the rest is overtime in the By site and By worker reports. Pay does not change. A single shift can have its own setting.
+      </p>
+    </div>
+  );
+}
+
 export function RestFields({ rest, setRest, errors = {} }: { rest: RestForm; setRest: (r: RestForm) => void; errors?: Record<string, string> }) {
   const setDay = (i: number, patch: Partial<RestDayForm>) =>
     setRest({ ...rest, days: rest.days.map((d, k) => (k === i ? { ...d, ...patch } : d)) });

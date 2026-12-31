@@ -267,6 +267,35 @@ test('every Friday and Saturday has a coloured date, in both reports and with or
   }
 });
 
+/** 23:00–07:00 counted as a night shift: by plan 8 hours, 1 of them overtime; by check-ins 8:30 and 1:30. Then a short night and a day shift. */
+const nights: ReportLine[] = [
+  { ...lines[0], date: '2026-12-01', planned: { start: '23:00', end: '07:00', hours: 8, overtime: 1 }, actual: { start: '23:00', end: '07:30', hours: 8.5, overtime: 1.5 } },
+  { ...lines[0], date: '2026-12-02', planned: { start: '23:00', end: '07:00', hours: 8, overtime: 1 }, actual: { start: '23:00', end: '05:00', hours: 6, overtime: 0 } },
+  { ...lines[0], date: '2026-12-03', planned: { start: '07:00', end: '15:00', hours: 8 }, actual: { start: '07:00', end: '15:00', hours: 8 } },
+];
+
+test('night shifts: overtime has its own column next to the hours, with totals and an explanation', async () => {
+  const side = (basis: 'actual' | 'planned') => nights.map((l) => ({ ...l, planned: basis === 'planned' ? l.planned : null, actual: basis === 'actual' ? l.actual : null }));
+  for (const [basis, want, total] of [['actual', ['1:30', '0:00', null], '1:30'], ['planned', ['1:00', '1:00', null], '2:00']] as const) {
+    const ws = (await roundTrip(siteReportWorkbook(side(basis), period, { basis, rounded: false }))).worksheets[0];
+    assert.deepEqual([1, 2, 3, 4, 5, 6].map((c) => value(ws.getCell(2, c))), [HE.date, HE.worker, HE.start, HE.end, HE.total, HE.overtime]);
+    assert.deepEqual([3, 4, 5].map((r) => hm(ws.getCell(r, 6))), want, 'a day shift has none');
+    assert.deepEqual([11, 12].map((r) => hm(ws.getCell(r, 6))), [total, total], 'per worker and for the place');
+    assert.equal(value(ws.getCell(13, 2)), HE.nightNote);
+  }
+  const ws = (await roundTrip(workerReportWorkbook(nights, period, { basis: 'both', rounded: true }))).worksheets[0];
+  assert.deepEqual(Array.from({ length: 12 }, (_, i) => value(ws.getCell(3, i + 1))), [
+    HE.date, HE.site, HE.plannedStart, HE.plannedEnd, HE.plannedHours, HE.plannedOvertime, HE.actualStart, HE.actualEnd, HE.actualHours, HE.actualOvertime, HE.difference, HE.beforeRounding,
+  ]);
+  assert.deepEqual([5, 6, 9, 10, 11].map((c) => hm(ws.getCell(4, c))), ['8:00', '1:00', '8:30', '1:30', '+0:30']);
+});
+
+test('a sheet without counted night shifts has no overtime column, even next to one that has it', async () => {
+  const wb = await roundTrip(siteReportWorkbook([...nights.map((l) => ({ ...l, planned: null })), ...asLines([shift('2026-12-02', 'Site B', '1', 'Dana', '06:00', '08:00', 2)])], period, ACTUAL));
+  assert.equal(value(wb.getWorksheet('Site A')!.getCell(2, 6)), HE.overtime);
+  assert.equal(wb.getWorksheet('Site B')!.getCell(2, 6).value, null);
+});
+
 /** Works out the formulas used in the sheets the way Excel does, to compare them with the values saved next to them. */
 function recalculate(ws: ExcelJS.Worksheet, formula: string): unknown {
   const cell = (ref: string) => value(ws.getCell(ref));
@@ -277,7 +306,7 @@ function recalculate(ws: ExcelJS.Worksheet, formula: string): unknown {
   const num = (v: unknown) => (typeof v === 'number' ? v : 0);
   const fits = (v: unknown, want: unknown) => (want === '>=0' ? typeof v === 'number' && v >= 0 : v === want);
   const fn = {
-    IF: (c: boolean, a: unknown, b: unknown) => (c ? a : b), ROUND: (v: number) => Math.round(v), INT: Math.floor, ABS: Math.abs, MOD: (a: number, b: number) => a % b, RIGHT: (v: string, n: number) => v.slice(-n),
+    IF: (c: boolean, a: unknown, b: unknown) => (c ? a : b), MAX: Math.max, TIME: (h: number) => h / 24, ROUND: (v: number) => Math.round(v), INT: Math.floor, ABS: Math.abs, MOD: (a: number, b: number) => a % b, RIGHT: (v: string, n: number) => v.slice(-n),
     SUM: (r: unknown[]) => r.reduce((a: number, v) => a + num(v), 0),
     SUMIF: (r: unknown[], want: unknown, sum: unknown[]) => sum.reduce((a: number, v, i) => a + (fits(r[i], want) ? num(v) : 0), 0),
     SUMIFS: (sum: unknown[], ...w: unknown[]) => sum.reduce((a: number, v, i) => a + (w.every((r, k) => k % 2 || fits((r as unknown[])[i], w[k + 1])) ? num(v) : 0), 0),
@@ -290,7 +319,7 @@ test('every formula gives the value saved next to it', () => {
   let formulas = 0;
   for (const basis of ['actual', 'planned', 'both'] as const) {
     for (const rounded of [false, true]) {
-      for (const wb of [siteReportWorkbook([...week, ...lines], period, { basis, rounded }), workerReportWorkbook([...week, ...lines], period, { basis, rounded })]) {
+      for (const wb of [siteReportWorkbook([...week, ...lines, ...nights], period, { basis, rounded }), workerReportWorkbook([...week, ...lines, ...nights], period, { basis, rounded })]) {
         for (const ws of wb.worksheets) ws.eachRow((r) => r.eachCell((c) => {
           const v = c.value as { formula?: string; result?: unknown } | null;
           if (!v || typeof v !== 'object' || !v.formula) return;

@@ -36,6 +36,8 @@ export interface Place {
   roundMaxMins: string;
   /** Shabbat / holiday hours of this place: off until its box is ticked, then its own hours and coefficient. */
   rest: PlaceRest;
+  /** Reports show the hours above seven of a night shift as overtime (see night-shift.ts). */
+  countNight?: boolean;
   /** What a worker needs to know on site: text, photos, a video link. */
   briefing: SiteBriefing;
   baseRate: string;
@@ -61,6 +63,8 @@ export interface AddPlaceInput {
   roundMaxMins?: string;
   /** Already validated (see validateRest). undefined = leave the stored setting as it is (on update). */
   rest?: PlaceRest;
+  /** undefined = leave the stored one as it is (on update). */
+  countNight?: boolean;
   /** undefined = leave the stored briefing as it is (on update). */
   briefing?: SiteBriefing;
   baseRate: string;
@@ -69,7 +73,7 @@ export interface AddPlaceInput {
   graceMins: string;
 }
 
-const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins', 'briefing_json', 'rest_json'];
+const PLACES_COLUMNS = ['place_name', 'active', 'lat', 'lng', 'place_id', 'address', 'client', 'geofence_radius_m', 'contact', 'base_rate', 'required_attributes', 'notes', 'grace_mins', 'contact_name', 'contact_phone', 'arrive_early_mins', 'round_shift_times', 'round_max_mins', 'briefing_json', 'rest_json', 'count_night'];
 
 // ── Contact (name + phone) ────────────────────────────────────────────────────
 
@@ -173,6 +177,7 @@ export async function listPlaces(gateway: SheetsGateway): Promise<Place[]> {
       roundShiftTimes: (o.round_shift_times ?? '').trim().toLowerCase() === 'yes',
       roundMaxMins: (o.round_max_mins ?? '').trim(),
       rest: parseRest(o.rest_json),
+      countNight: (o.count_night ?? '').trim().toLowerCase() === 'yes',
       briefing: parseBriefing(o.briefing_json),
       baseRate: (o.base_rate ?? '').trim(),
       requiredAttributes: (o.required_attributes ?? '').split(',').map((s) => s.trim()).filter(Boolean),
@@ -230,6 +235,7 @@ export async function updatePlace(
   if (input.arriveEarlyMins !== undefined) record.arrive_early_mins = input.arriveEarlyMins.trim();
   if (input.briefing !== undefined) record.briefing_json = serializeBriefing(input.briefing);
   if (input.rest !== undefined) record.rest_json = serializeRest(input.rest);
+  if (input.countNight !== undefined) record.count_night = input.countNight ? 'yes' : '';
   if (input.roundShiftTimes !== undefined) {
     record.round_shift_times = input.roundShiftTimes ? 'yes' : '';
     record.round_max_mins = input.roundShiftTimes ? (input.roundMaxMins ?? '').trim() : (input.roundMaxMins ?? record.round_max_mins ?? '').trim();
@@ -398,6 +404,7 @@ export async function addPlace(
     round_max_mins: (input.roundMaxMins ?? '').trim(),
     briefing_json: input.briefing ? serializeBriefing(input.briefing) : '',
     rest_json: input.rest ? serializeRest(input.rest) : '',
+    count_night: input.countNight ? 'yes' : '',
     base_rate: input.baseRate.trim(),
     required_attributes: input.requiredAttributes.trim(),
     notes: input.notes.trim(),

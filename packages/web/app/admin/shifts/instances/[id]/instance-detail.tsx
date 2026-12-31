@@ -8,6 +8,7 @@ import { useState } from 'react';
 import type { ShiftInstance, Worker } from '@scourage/worklog-core';
 import type { AssignmentWithName } from './page';
 import { PremiumSelect } from '../../premium-select';
+import { NightSelect } from '../../night-select';
 import { choiceFromValue, choiceToBody, type PremiumChoice } from '../../../../../lib/premium-choice';
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -50,6 +51,7 @@ export function InstanceDetail({ instance, assignments, workers, role, instructi
   const [editEnd, setEditEnd] = useState(instance.end);
   const [editHeadcount, setEditHeadcount] = useState(String(instance.headcount));
   const [premium, setPremium] = useState<PremiumChoice>(choiceFromValue(instance.premium));
+  const [night, setNight] = useState(instance.night ?? '');
   const [editLoading, setEditLoading] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -63,7 +65,7 @@ export function InstanceDetail({ instance, assignments, workers, role, instructi
       start: editStart,
       end: editEnd,
       headcount: editHeadcount,
-      ...(isAdmin ? { premium: choiceToBody(premium) } : {}),
+      ...(isAdmin ? { premium: choiceToBody(premium), night } : {}),
     });
     setEditLoading(false);
     if (!r.ok) {
@@ -230,6 +232,7 @@ export function InstanceDetail({ instance, assignments, workers, role, instructi
 
             {/* Changes what is paid, so like the rate and the place's Shabbat setting it is for admins only. */}
             {isAdmin && <PremiumSelect id="shift-premium" choice={premium} setChoice={setPremium} />}
+            {isAdmin && <NightSelect id="shift-night" value={night} setValue={setNight} />}
 
             {editError && (
               <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-600">

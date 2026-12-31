@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { dayBlockHeight, monthDays, NO_RECORD, type HoursBasis, type ReportLine, type ReportShift } from '@scourage/worklog-core';
+import { dayBlockHeight, monthDays, NIGHT_NORM_HOURS, NO_RECORD, type HoursBasis, type ReportLine, type ReportShift } from '@scourage/worklog-core';
 
 /**
  * The three report spreadsheets in the company's own format (Hebrew, right-to-left):
@@ -29,6 +29,10 @@ export const HE = {
   actualEnd: 'סיום בפועל',
   actualHours: 'שעות בפועל',
   difference: 'הפרש',
+  overtime: 'שעות נוספות',
+  plannedOvertime: 'נוספות מתוכננות',
+  actualOvertime: 'נוספות בפועל',
+  nightNote: 'משמרת לילה (לפחות שעתיים בין 22:00 ל-06:00): 7 שעות רגילות, והשאר שעות נוספות',
   beforeRounding: 'לפני עיגול',
   checkIn: 'כניסה',
   checkOut: 'יציאה',
@@ -124,16 +128,20 @@ const signedFormula = (difference: string) => {
 
 /** One sheet: title, header, a same-height block of rows for every day of the period, then the totals. */
 function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSheet): void {
-  // Date, worker or site, then start, end and hours for each side, then the difference and the times before rounding.
+  // Date, worker or site, then start, end, hours and (on a sheet with counted night shifts) overtime for each side, then
+  // the difference and the times before rounding.
   const both = o.basis === 'both';
+  const nights = o.lines.some((l) => (o.basis !== 'actual' && l.planned?.overtime !== undefined) || (o.basis !== 'planned' && l.actual?.overtime !== undefined));
+  const width = nights ? 4 : 3;
   const sides = [
-    ...(o.basis !== 'actual' ? [{ of: 'planned' as const, headers: both ? [HE.plannedStart, HE.plannedEnd, HE.plannedHours] : [HE.start, HE.end, HE.total] }] : []),
-    ...(o.basis !== 'planned' ? [{ of: 'actual' as const, headers: both ? [HE.actualStart, HE.actualEnd, HE.actualHours] : [HE.start, HE.end, HE.total] }] : []),
-  ].map((side, i) => ({ ...side, start: 3 + i * 3, end: 4 + i * 3, hours: 5 + i * 3 }));
+    ...(o.basis !== 'actual' ? [{ of: 'planned' as const, headers: both ? [HE.plannedStart, HE.plannedEnd, HE.plannedHours, HE.plannedOvertime] : [HE.start, HE.end, HE.total, HE.overtime] }] : []),
+    ...(o.basis !== 'planned' ? [{ of: 'actual' as const, headers: both ? [HE.actualStart, HE.actualEnd, HE.actualHours, HE.actualOvertime] : [HE.start, HE.end, HE.total, HE.overtime] }] : []),
+  ].map((side, i) => ({ of: side.of, headers: side.headers.slice(0, width), start: 3 + i * width, end: 4 + i * width, hours: 5 + i * width, overtime: 6 + i * width }));
   const rounded = o.rounded && o.basis !== 'planned';
-  const differenceCol = both ? 9 : 0;
-  const roundedCol = rounded ? (both ? 10 : 6) : 0;
-  const lastCol = roundedCol || differenceCol || 5;
+  const lastSideCol = 2 + sides.length * width;
+  const differenceCol = both ? lastSideCol + 1 : 0;
+  const roundedCol = rounded ? (differenceCol || lastSideCol) + 1 : 0;
+  const lastCol = roundedCol || differenceCol || lastSideCol;
   const headerRow = rounded ? 3 : 2;
   const firstRow = headerRow + 1;
 
@@ -177,6 +185,11 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
       total.value = byClock === minutesOf(times.hours) ? { formula: `IF(${e}<${s},1-(${s}-${e}),${e}-${s})`, result: duration(times.hours) } : duration(times.hours);
       total.numFmt = HOURS_FMT;
       total.font = { bold: true };
+      if (times.overtime !== undefined) {
+        const overtime = ws.getCell(row, side.overtime);
+        overtime.value = { formula: `MAX(0,${colLetter(side.hours)}${row}-TIME(${NIGHT_NORM_HOURS},0,0))`, result: duration(times.overtime) };
+        overtime.numFmt = HOURS_FMT;
+      }
     }
     if (both && typeof l.planned?.hours === 'number' && typeof l.actual?.hours === 'number') {
       ws.getCell(row, differenceCol).value = {
@@ -220,12 +233,12 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
   const comparable = (l: ReportLine) => typeof l.planned?.hours === 'number' && typeof l.actual?.hours === 'number';
   /** The totals of one row; `name` narrows them to the lines with that value in the second column. */
   const writeTotals = (lines: ReportLine[], name: boolean, style: { bold: true; fillArgb?: string }) => {
-    for (const side of sides) {
-      const cell = ws.getCell(row, side.hours);
-      const letter = colLetter(side.hours);
+    for (const side of sides) for (const what of nights ? (['hours', 'overtime'] as const) : (['hours'] as const)) {
+      const cell = ws.getCell(row, side[what]);
+      const letter = colLetter(side[what]);
       cell.value = {
-        formula: name ? `SUMIF(${column(2)},B${row},${column(side.hours)})` : `SUM(${letter}${firstRow}:${letter}${lastDataRow})`,
-        result: lines.reduce((t, l) => t + duration(l[side.of]?.hours ?? 0), 0),
+        formula: name ? `SUMIF(${column(2)},B${row},${column(side[what])})` : `SUM(${letter}${firstRow}:${letter}${lastDataRow})`,
+        result: lines.reduce((t, l) => t + duration(l[side.of]?.[what] ?? 0), 0),
       };
       styleCell(cell, { ...style, numFmt: HOURS_FMT });
     }
@@ -254,10 +267,11 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
   styleCell(grand, { bold: true, fillArgb: TOTAL_FILL });
   writeTotals(visits, false, { bold: true, fillArgb: TOTAL_FILL });
 
-  // What the totals leave out.
+  // What the overtime column shows, and what the totals leave out.
   const missed = o.lines.filter((l) => l.kind === 'no-record').length;
   const oneSided = both ? visits.filter((l) => !comparable(l)).length : 0;
   for (const note of [
+    nights && HE.nightNote,
     missed > 0 && `${NO_RECORD}: ${missed} (לא נכלל בשעות)`,
     oneSided > 0 && `ההפרש לא כולל ${oneSided} משמרות שאין בהן גם שעות מתוכננות וגם שעות בפועל`,
   ]) {

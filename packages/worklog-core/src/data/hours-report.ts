@@ -4,6 +4,7 @@ import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
 import { placeRestIntervals, type Interval } from './place-rest.ts';
 import { parseShiftPremium } from './shift-premium.ts';
+import { countsNight, nightOvertime } from './night-shift.ts';
 import { effectiveWorkedTimes, resolveRounding, roundCheckIn, roundCheckOut, splitPremiumHours, NO_ROUNDING } from './effective-hours.ts';
 import { normalizePhone } from './phone.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
@@ -27,6 +28,8 @@ export interface ReportShift {
   hoursExact: number;
   premiumHoursExact: number;
   paidHoursExact: number;
+  /** Hours above the norm of a night shift; absent when the visit is not a night shift, or its place and shift do not count them. */
+  overtime?: number;
   /** What the visit counted for before the shared calculation: the hours saved at check-out. For comparisons only. */
   storedHours: number;
 }
@@ -139,6 +142,7 @@ export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance)
         ? [{ kind: 'holiday', start: Date.parse(start), end: Date.parse(end), multiplier: override.multiplier }]
         : intervalsFor(place);
     const split = splitPremiumHours(start, end, windows);
+    const overtime = countsNight(inst?.night, place) ? nightOvertime(Date.parse(start), Date.parse(end), tz) : undefined;
     return {
       start: hmInTz(Date.parse(start), tz),
       end: hmInTz(Date.parse(end), tz),
@@ -151,6 +155,7 @@ export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance)
       hoursExact: split.totalHoursExact,
       premiumHoursExact: split.premiumHoursExact,
       paidHoursExact: split.paidHoursExact,
+      ...(overtime === undefined ? {} : { overtime }),
     };
   };
 
@@ -182,9 +187,13 @@ export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance)
         // An old record without usable check-in/out times, or hours set by hand: all we have is the stored hours.
         const exact = Number(a.hours) || 0;
         const hours = r2(exact);
+        // The hours are set, so the times only tell whether it was a night shift: the recorded ones, or the plan without them.
+        const [from, to] = worked.start ? [worked.start, worked.end] : [scheduledStart, scheduledEnd];
+        const overtime = countsNight(inst?.night, place) ? nightOvertime(Date.parse(from), Date.parse(to), tz, exact) : undefined;
         return {
           ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours,
           hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact, storedHours: exact,
+          ...(overtime === undefined ? {} : { overtime }),
         };
       }
       return { ...base, ...count(worked.start, worked.end, inst, place), storedHours: Number(a.hours) || 0 };

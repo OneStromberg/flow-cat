@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Place } from '@scourage/worklog-core';
 import { INPUT_CLASS, PlaceExtraFields, type PlaceExtra } from '../../place-fields';
-import { RestFields } from '../../rest-fields';
+import { NightField, RestFields } from '../../rest-fields';
 import { restToForm, formToRest, type RestForm } from '../../../../../lib/rest-form';
 
 export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boolean }) {
@@ -27,6 +27,7 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
     notes: place.notes,
   });
   const [restForm, setRestForm] = useState<RestForm>(restToForm(place.rest));
+  const [countNight, setCountNight] = useState(place.countNight === true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,7 +51,7 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
           placeId: place.placeId,
           address,
           ...rest,
-          ...(isAdmin ? { baseRate, rest: formToRest(restForm) } : {}),
+          ...(isAdmin ? { baseRate, rest: formToRest(restForm), countNight } : {}),
         }),
       });
       const data = await res.json();
@@ -104,6 +105,7 @@ export function EditPlaceForm({ place, isAdmin }: { place: Place; isAdmin: boole
 
       {/* Shabbat and holiday hours change what is paid, so like the rate and rounding they are an admin setting. */}
       {isAdmin && <RestFields rest={restForm} setRest={setRestForm} errors={errors} />}
+      {isAdmin && <NightField checked={countNight} setChecked={setCountNight} />}
 
       {err && <p className="text-sm text-red-600">{err}</p>}
       <button

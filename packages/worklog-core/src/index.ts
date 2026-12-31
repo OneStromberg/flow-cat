@@ -24,6 +24,7 @@ export {
 } from './data/place-rest.ts';
 export { loadCities } from './data/cities.ts';
 export { premiumCheck, type PremiumCheckRow } from './data/premium-check.ts';
+export { isNightSetting, NIGHT_NORM_HOURS } from './data/night-shift.ts';
 export {
   parseShiftPremium, serializeShiftPremium, validateShiftPremium, isShiftPremiumValue, DEFAULT_ON_MULTIPLIER,
   type ShiftPremium, type ShiftPremiumMode,

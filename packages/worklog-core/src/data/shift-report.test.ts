@@ -62,6 +62,38 @@ test('coming early counts from the planned start; with rounding the recorded tim
   assert.deepEqual([sides(run(ROUND))[1], ...was(run(ROUND))], ['15:00–23:00 8:00', '14:35', ''], 'the end was not changed');
 });
 
+test('night shifts: overtime is counted for the place or the shift that is switched on, by the times of each side', () => {
+  const next = '2026-12-15';
+  const night = (extra: Partial<ShiftInstance> = {}) => inst('n1', { start: '23:00', end: '07:00', ...extra });
+  const came = [att('n1', '23:00', '', { checkOutAt: at(next, '05:00'), status: 'closed' })];
+  const on = { places: [place('Site A', { countNight: true })] };
+  const overtime = (shift: ShiftInstance, over: Over) => { const [l] = report([shift], came, { basis: 'both', ...over }); return [l.planned?.overtime, l.actual?.overtime]; };
+  assert.deepEqual(overtime(night(), {}), [undefined, undefined], 'off by default');
+  assert.deepEqual(overtime(night(), on), [1, 0], '8 hours by plan, 6 by check-ins');
+  assert.deepEqual(overtime(night({ night: 'off' }), on), [undefined, undefined], 'the shift wins over the place');
+  assert.deepEqual(overtime(night({ night: 'on' }), {}), [1, 0], 'the shift wins over the place');
+  assert.deepEqual(overtime(night({ start: '15:00', end: '23:00' }), on), [undefined, 0], 'an hour of night by plan, seven by check-ins');
+});
+
+test('rounded times decide whether a shift is a night shift', () => {
+  const on: Over = { places: [place('Site A', { countNight: true })] };
+  const late = [att('i1', '15:00', '23:46')];
+  assert.equal(report([inst('i1')], late, on)[0].actual?.overtime, undefined, 'until 23:46: less than two hours of night');
+  assert.equal(report([inst('i1')], late, { ...on, ...ROUND })[0].actual?.overtime, 2, 'until 00:00: 9 hours, 7 of them regular');
+});
+
+test('counting night shifts changes no hours and no pay', () => {
+  const shift = inst('n1', { start: '23:00', end: '07:00' });
+  const came = [att('n1', '23:00', '', { checkOutAt: at('2026-12-15', '07:00'), status: 'closed', hours: '8' })];
+  const pay = (countNight: boolean) => {
+    const c = context([shift], came, { places: [place('Site A', { countNight, baseRate: '40' })] });
+    const { overtime: _, ...visit } = buildReportShifts(c)[0];
+    return { visit, pay: payrollRows({ ...c, templates: [], assignments: [], adjustments: [] }).map((r) => [r.hours, r.gross, r.net]), site: hoursBySiteTable(c) };
+  };
+  assert.deepEqual(pay(true), pay(false));
+  assert.deepEqual(pay(true).pay[0], [8, 320, 320]);
+});
+
 test('a planned shift nobody checked in to is "no-record": its planned times, the guard it was given to, no hours', () => {
   const instances = [inst('i1'), inst('i2', { date: '2026-12-15' })];
   const came = [att('i1', '15:00', '23:00')];
@@ -104,6 +136,21 @@ test('a check-in without a planned shift is in Actual and Both, not in Planned, 
   assert.deepEqual([both.site, ...sides(both), ...was(both)], ['—', null, '15:07–23:07 8:00', '', '']);
   // Somebody came to a shift that was cancelled later: the visit counts, the plan does not.
   assert.deepEqual(sides(report([inst('i1', { status: 'cancelled' })], [att('i1', '15:00', '23:00')], { basis: 'both' })[0]), [null, '15:00–23:00 8:00']);
+});
+
+test('night shifts: hours an admin set on a correction are judged by the recorded times, or by the plan without them', () => {
+  const on = { places: [place('Site A', { countNight: true })] };
+  const night = inst('i1', { start: '23:00', end: '07:00' });
+  const times = { checkInAt: at('2026-12-14', '23:00'), checkOutAt: at('2026-12-15', '07:00') };
+  const actual = (shift: ShiftInstance, a: Partial<Attendance>, over: Over = on) => {
+    const t = report([shift], [att('i1', '23:00', '23:00', { ...times, status: 'corrected', ...a })], over)[0].actual;
+    return [t?.hours, t?.overtime];
+  };
+  assert.deepEqual(actual(night, { hours: '9' }), [9, 2]);
+  assert.deepEqual(actual(night, { hours: '5' }), [5, 0]);
+  assert.deepEqual(actual(night, { hours: '9', checkInAt: '', checkOutAt: '' }), [9, 2], 'no recorded times: the plan');
+  assert.deepEqual(actual(inst('i1', { start: '08:00', end: '16:00' }), { hours: '9', checkInAt: '', checkOutAt: '' }), [9, undefined], 'a day shift');
+  assert.deepEqual(actual(night, { hours: '9' }, {}), [9, undefined], 'off by default');
 });
 
 test('hours typed by hand: a shift with typed hours keeps the name; a corrected number of hours stays as set', () => {
