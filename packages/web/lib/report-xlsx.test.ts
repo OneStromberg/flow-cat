@@ -247,6 +247,26 @@ test('hours the clock does not show are written as they are, not as end minus st
   assert.deepEqual([3, 4, 5].map((r) => hm(ws.getCell(r, 5))), ['7:00', '26:00', '2:00']);
 });
 
+test('every Friday and Saturday has a coloured date, in both reports and with or without shifts', async () => {
+  const fortnight = { from: '2026-12-01', to: '2026-12-14' }; // the 4th and the 11th are Fridays
+  for (const wb of [siteReportWorkbook(lines, fortnight, ACTUAL), workerReportWorkbook(week, fortnight, { basis: 'both', rounded: true })]) {
+    const ws = (await roundTrip(wb)).worksheets[0];
+    const colours = new Map<string, Set<string | undefined>>();
+    ws.eachRow((r) => {
+      const date = value(r.getCell(1));
+      if (!(date instanceof Date)) return;
+      const day = date.toISOString().slice(8, 10);
+      colours.set(day, (colours.get(day) ?? new Set()).add(argb(r.getCell(1))));
+      assert.notEqual(argb(r.getCell(2)), 'FFBDD6EE', 'only the date is coloured');
+    });
+    assert.equal(colours.size, 14);
+    for (const [day, fills] of colours) {
+      const want = ['04', '11'].includes(day) ? 'FFBDD6EE' : ['05', '12'].includes(day) ? 'FF9CC2E5' : undefined;
+      assert.deepEqual([...fills], [want], `${ws.name}, December ${day}`);
+    }
+  }
+});
+
 /** Works out the formulas used in the sheets the way Excel does, to compare them with the values saved next to them. */
 function recalculate(ws: ExcelJS.Worksheet, formula: string): unknown {
   const cell = (ref: string) => value(ws.getCell(ref));

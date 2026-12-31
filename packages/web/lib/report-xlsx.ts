@@ -47,6 +47,8 @@ const TITLE_FILL = 'FFB4C6E7';
 const TOTAL_FILL = 'FFF2F2F2';
 const ROUNDED_FILL = 'FFFFEB9C';
 const NO_RECORD_FONT = 'FFB91C1C';
+/** Weekday (0 = Sunday) → colour of the date: Friday, and Saturday a shade darker, as in the company's own sheets. */
+const WEEKEND_FILL: Record<number, string> = { 5: 'FFBDD6EE', 6: 'FF9CC2E5' };
 const THIN: Partial<ExcelJS.Borders> = {
   top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' },
 };
@@ -206,6 +208,8 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
     dateCell.numFmt = 'dd/mm/yyyy';
     if (height > 1) ws.mergeCells(first, 1, first + height - 1, 1);
     dateCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    const weekend = WEEKEND_FILL[utcDate(day).getUTCDay()];
+    if (weekend) dateCell.fill = fill(weekend);
   }
   const lastDataRow = row - 1;
   const column = (c: number) => `$${colLetter(c)}$${firstRow}:$${colLetter(c)}$${lastDataRow}`;
