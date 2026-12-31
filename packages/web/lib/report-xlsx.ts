@@ -26,6 +26,8 @@ export const HE = {
 const HEADER_FILL = 'FFD9E1F2';
 const TITLE_FILL = 'FFB4C6E7';
 const TOTAL_FILL = 'FFF2F2F2';
+const ROUNDED_FILL = 'FFFFEB9C';
+const NO_RECORD_FONT = 'FFB91C1C';
 const THIN: Partial<ExcelJS.Borders> = {
   top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' },
 };
@@ -296,11 +298,11 @@ export function pivotReportWorkbook(shifts: ReportShift[], period: ReportPeriod)
 }
 
 const NUMERIC = /^-?(0|[1-9]\d*)(\.\d+)?$/;
-const HOURS = /^(-?)(\d+):([0-5]\d)$/;
+const HOURS = /^([-+]?)(\d+):([0-5]\d)$/;
 
 /**
- * A table row with real cells: numbers as numbers and H:MM as durations. A negative duration stays text, because Excel
- * shows a negative time as ####.
+ * A table row with real cells: numbers as numbers and H:MM as durations (+H:MM keeps its plus). A negative duration
+ * stays text, because Excel shows a negative time as ####.
  */
 export function addTableRow(ws: ExcelJS.Worksheet, values: string[]): ExcelJS.Row {
   const row = ws.addRow(values.map((v) => (NUMERIC.test(v) ? Number(v) : v)));
@@ -308,25 +310,41 @@ export function addTableRow(ws: ExcelJS.Worksheet, values: string[]): ExcelJS.Ro
     const m = HOURS.exec(v);
     if (!m) return;
     const cell = row.getCell(i + 1);
-    if (m[1]) cell.alignment = { horizontal: 'right' };
+    if (m[1] === '-') cell.alignment = { horizontal: 'right' };
     else {
       cell.value = duration(Number(m[2]) + Number(m[3]) / 60);
-      cell.numFmt = HOURS_FMT;
+      cell.numFmt = m[1] ? `"+"${HOURS_FMT}` : HOURS_FMT;
     }
   });
   return row;
 }
 
+export interface TableMarks {
+  /** [row, column] of the times changed by rounding. */
+  rounded: ReadonlyArray<readonly [number, number]>;
+  /** Rows of planned shifts nobody checked in to. */
+  noRecord: readonly number[];
+  /** The last row adds up the ones above. */
+  total: boolean;
+}
+export const ROUNDED_LEGEND = 'Time changed by rounding; the recorded time is in “Rounded from”';
+
 /** A plain one-sheet workbook for the simple table reports; numbers are written as numbers. */
-export function tableWorkbook(sheetName: string, title: string, header: string[], rows: string[][]): ExcelJS.Workbook {
+export function tableWorkbook(sheetName: string, title: string, header: string[], rows: string[][], marks?: TableMarks): ExcelJS.Workbook {
   const wb = newWorkbook();
-  const ws = wb.addWorksheet(uniqueSheetName(sheetName, new Set()), { views: [{ state: 'frozen', ySplit: 2 }] });
+  const legend = !!marks && marks.rounded.length > 0;
+  const top = legend ? 3 : 2;
+  const ws = wb.addWorksheet(uniqueSheetName(sheetName, new Set()), { views: [{ state: 'frozen', ySplit: top }] });
   ws.addRow([title]).font = { bold: true, size: 13 };
+  if (legend) ws.addRow(['', ROUNDED_LEGEND]).getCell(1).fill = fill(ROUNDED_FILL);
   const head = ws.addRow(header);
   head.eachCell((c) => styleCell(c, { bold: true, fillArgb: HEADER_FILL }));
   for (const r of rows) {
     addTableRow(ws, r).eachCell((c) => { c.border = THIN; });
   }
+  for (const [r, c] of marks?.rounded ?? []) ws.getCell(top + 1 + r, c + 1).fill = fill(ROUNDED_FILL);
+  for (const r of marks?.noRecord ?? []) ws.getRow(top + 1 + r).eachCell((c) => { c.font = { color: { argb: NO_RECORD_FONT } }; });
+  if (marks?.total && rows.length > 0) ws.getRow(top + rows.length).eachCell((c) => { c.font = { bold: true }; c.fill = fill(TOTAL_FILL); });
   header.forEach((h, i) => {
     const longest = Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length));
     ws.getColumn(i + 1).width = Math.min(40, Math.max(10, longest + 2));

@@ -4,7 +4,7 @@ import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
 import { placeRestIntervals, type Interval } from './place-rest.ts';
 import { parseShiftPremium } from './shift-premium.ts';
-import { effectiveWorkedTimes, resolveRounding, splitPremiumHours } from './effective-hours.ts';
+import { effectiveWorkedTimes, resolveRounding, roundCheckIn, roundCheckOut, splitPremiumHours, NO_ROUNDING } from './effective-hours.ts';
 import { normalizePhone } from './phone.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
 
@@ -42,7 +42,7 @@ const MANUAL_HOURS_TOLERANCE = 0.02;
 export const reportPhoneKey = (p: string): string => (/^\d+$/.test(p) ? normalizePhone(p) : p);
 const njoin = reportPhoneKey;
 
-function hmInTz(ms: number, tz: string): string {
+export function hmInTz(ms: number, tz: string): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms)).replace('24:', '00:');
 }
 
@@ -78,18 +78,28 @@ export function dayBlockHeight(shifts: Array<{ date: string }>): number {
   return Math.max(1, ...perDay.values());
 }
 
-/**
- * The one calculation behind every report and the payroll: for a finished visit, the effective start/end (after the
- * place's or worker's rounding) and the split into regular and Shabbat/holiday hours of the visit's own place.
- * Returns null for a visit that is not finished or is outside the period.
- */
-export function createShiftCalculator(args: {
+export interface CounterArgs {
   instancesById: Map<string, ShiftInstance>;
   places: Place[];
   workers: Worker[];
   range: { from: string; to: string };
   tz: string;
-}): (a: Attendance) => ReportShift | null {
+  /**
+   * How recorded times are rounded. Absent = by the setting of the place or the worker (payroll and the Hebrew
+   * spreadsheets); 'off' and 'half-hour' are the "Round times" choice of a report and ignore that setting.
+   */
+  rounding?: 'off' | 'half-hour';
+}
+
+/**
+ * The one calculation behind every report and the payroll.
+ *  - actual: what a finished visit counts for by its check-in and check-out: the effective start/end after rounding,
+ *    split into regular and Shabbat/holiday hours of the visit's own place. Null for a visit that is not finished.
+ *  - planned: what the same visit counts for by its planned shift, whatever was recorded. Null without a planned
+ *    shift, or when the shift was cancelled.
+ * Both are null for a visit outside the period.
+ */
+export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance) => ReportShift | null; planned: (a: Attendance) => ReportShift | null } {
   const { tz } = args;
   const placeByName = new Map(args.places.map((p) => [p.name, p]));
   const workerByPhone = new Map(args.workers.map((w) => [njoin(w.phone), w]));
@@ -107,63 +117,100 @@ export function createShiftCalculator(args: {
     return list;
   };
 
-  return (a) => {
-    if ((a.status !== 'closed' && a.status !== 'corrected') || a.date < args.range.from || a.date > args.range.to) return null;
+  const inPeriod = (a: Attendance) => a.date >= args.range.from && a.date <= args.range.to;
+  const plan = (inst: ShiftInstance | undefined) => (inst
+    ? { start: localWallClockToUTC(inst.date, inst.start, tz), end: localWallClockToUTC(inst.end < inst.start ? addDays(inst.date, 1) : inst.date, inst.end, tz) }
+    : { start: '', end: '' });
+  const about = (a: Attendance) => {
     const inst = args.instancesById.get(a.instanceId);
     const site = inst?.location ?? '—';
-    const place = placeByName.get(site);
     const phone = njoin(a.employeePhone);
     const w = workerByPhone.get(phone);
-    const rounding = resolveRounding(place, w);
-
-    let scheduledStart = '';
-    let scheduledEnd = '';
-    if (inst) {
-      scheduledStart = localWallClockToUTC(inst.date, inst.start, tz);
-      const endDate = inst.end < inst.start ? addDays(inst.date, 1) : inst.date;
-      scheduledEnd = localWallClockToUTC(endDate, inst.end, tz);
-    }
-    const worked = effectiveWorkedTimes({ scheduledStart, scheduledEnd, checkIn: a.checkInAt, checkOut: a.checkOutAt, rounding });
-    const base = { date: a.date, site, workerPhone: phone, workerName: w?.name ?? a.employeePhone };
-
-    // Hours an admin typed in by hand on a correction (not worked out from the times) are the admin's word.
-    const span = (Date.parse(a.checkOutAt) - Date.parse(a.checkInAt)) / 3600000;
-    const typedByHand = a.status === 'corrected' && Number.isFinite(span) && Math.abs((Number(a.hours) || 0) - span) > MANUAL_HOURS_TOLERANCE;
-
-    if (!worked.start || typedByHand) {
-      // An old record without usable check-in/out times, or hours set by hand: all we have is the stored hours.
-      const exact = Number(a.hours) || 0;
-      const hours = r2(exact);
-      return {
-        ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours,
-        hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact, storedHours: exact,
-      };
-    }
+    return { inst, place: placeByName.get(site), w, base: { date: a.date, site, workerPhone: phone, workerName: w?.name ?? a.employeePhone } };
+  };
+  /** The hours between two times, split by the windows of the place or by the shift's own setting. */
+  const count = (start: string, end: string, inst: ShiftInstance | undefined, place: Place | undefined) => {
     // A shift can override its place: "don't count" removes every window, "count all hours" makes the whole visit
     // premium at the shift's coefficient (even at a place that counts nothing).
     const override = parseShiftPremium(inst?.premium);
     const windows: Interval[] = override.mode === 'off'
       ? []
       : override.mode === 'on'
-        ? [{ kind: 'holiday', start: Date.parse(worked.start), end: Date.parse(worked.end), multiplier: override.multiplier }]
+        ? [{ kind: 'holiday', start: Date.parse(start), end: Date.parse(end), multiplier: override.multiplier }]
         : intervalsFor(place);
-    const split = splitPremiumHours(worked.start, worked.end, windows);
+    const split = splitPremiumHours(start, end, windows);
     return {
-      ...base,
-      start: hmInTz(Date.parse(worked.start), tz),
-      end: hmInTz(Date.parse(worked.end), tz),
-      hours: worked.hours,
+      start: hmInTz(Date.parse(start), tz),
+      end: hmInTz(Date.parse(end), tz),
+      hours: split.totalHours,
       regularHours: split.regularHours,
       premiumHours: split.premiumHours,
       shabbatHours: split.shabbatHours,
       holidayHours: split.holidayHours,
       paidHours: split.paidHours,
-      hoursExact: worked.hoursExact,
+      hoursExact: split.totalHoursExact,
       premiumHoursExact: split.premiumHoursExact,
       paidHoursExact: split.paidHoursExact,
-      storedHours: Number(a.hours) || 0,
     };
   };
+
+  return {
+    planned: (a) => {
+      const { inst, place, base } = about(a);
+      if (!inst || inst.status === 'cancelled' || !inPeriod(a)) return null;
+      const { start, end } = plan(inst);
+      if (!start || !end) return null; // an old shift saved without usable times
+      return { ...base, ...count(start, end, inst, place), storedHours: Number(a.hours) || 0 };
+    },
+    actual: (a) => {
+      if ((a.status !== 'closed' && a.status !== 'corrected') || !inPeriod(a)) return null;
+      const { inst, place, w, base } = about(a);
+      const { start: scheduledStart, end: scheduledEnd } = plan(inst);
+      const halfHour = args.rounding === 'half-hour';
+      const worked = effectiveWorkedTimes({
+        scheduledStart, scheduledEnd,
+        checkIn: halfHour ? roundCheckIn(scheduledStart, a.checkInAt) : a.checkInAt,
+        checkOut: halfHour ? roundCheckOut(scheduledEnd, a.checkOutAt) : a.checkOutAt,
+        rounding: args.rounding ? NO_ROUNDING : resolveRounding(place, w),
+      });
+
+      // Hours an admin typed in by hand on a correction (not worked out from the times) are the admin's word.
+      const span = (Date.parse(a.checkOutAt) - Date.parse(a.checkInAt)) / 3600000;
+      const typedByHand = a.status === 'corrected' && Number.isFinite(span) && Math.abs((Number(a.hours) || 0) - span) > MANUAL_HOURS_TOLERANCE;
+
+      if (!worked.start || typedByHand) {
+        // An old record without usable check-in/out times, or hours set by hand: all we have is the stored hours.
+        const exact = Number(a.hours) || 0;
+        const hours = r2(exact);
+        return {
+          ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours,
+          hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact, storedHours: exact,
+        };
+      }
+      return { ...base, ...count(worked.start, worked.end, inst, place), storedHours: Number(a.hours) || 0 };
+    },
+  };
+}
+
+/** The calculation by check-in and check-out alone, one visit at a time. */
+export const createShiftCalculator = (args: CounterArgs): ((a: Attendance) => ReportShift | null) => createVisitCounter(args).actual;
+
+/** What the hours of a report are based on: check-ins, planned shifts, or both side by side. */
+export type HoursBasis = 'actual' | 'planned' | 'both';
+
+/** One attendance record with what it counts for by the planned shift and by its check-in and check-out. */
+export interface Visit { attendance: Attendance; planned: ReportShift | null; actual: ReportShift | null }
+
+/** Every visit counted both ways. A second record of the same worker for the same shift does not count the plan again. */
+export function visitsOf(ctx: CounterArgs & { attendance: Attendance[] }): Visit[] {
+  const counter = createVisitCounter(ctx);
+  const counted = new Set<string>();
+  return ctx.attendance.map((attendance) => {
+    const key = `${attendance.instanceId}|${njoin(attendance.employeePhone)}`;
+    const planned = counted.has(key) ? null : counter.planned(attendance);
+    if (planned) counted.add(key);
+    return { attendance, planned, actual: counter.actual(attendance) };
+  });
 }
 
 /**

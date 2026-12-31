@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveRounding, effectiveWorkedTimes, splitPremiumHours, NO_ROUNDING } from './effective-hours.ts';
+import { resolveRounding, effectiveWorkedTimes, roundCheckIn, roundCheckOut, splitPremiumHours, NO_ROUNDING } from './effective-hours.ts';
 import { placeRestIntervals, DEFAULT_REST, type PlaceRest } from './place-rest.ts';
 import { localWallClockToUTC } from '../time/dates.ts';
 
@@ -159,4 +159,34 @@ test('the weekly window is wall-clock time, so it holds across the Israeli clock
 test('splitPremiumHours: empty or reversed times give zero', () => {
   assert.equal(splitPremiumHours('', '2026-12-18T10:00:00Z', []).totalHours, 0);
   assert.equal(splitPremiumHours('2026-12-18T10:00:00Z', '2026-12-18T09:00:00Z', []).totalHours, 0);
+});
+
+// Roman's own examples for a shift 15:00–23:00 (plan of 2026-12-29, section 5.1), plus 23:46 → midnight (2026-12-31).
+const IN: Record<string, string> = {
+  '12:00': '15:00', '14:35': '15:00', '15:00': '15:00', '15:03': '15:00', '15:15': '15:00', '15:16': '15:30', '15:31': '15:30', '15:41': '15:30', '15:45': '15:30', '15:46': '16:00', '15:47': '16:00',
+};
+const OUT: Record<string, string> = {
+  '22:14': '22:00', '22:15': '22:30', '22:44': '22:30', '22:45': '23:00', '23:00': '23:00', '23:15': '23:00', '23:20': '23:00', '23:21': '23:30', '23:27': '23:30', '23:45': '23:30', '23:46': '00:00',
+};
+const hm = (iso: string) => iso.slice(11, 16);
+const utc = (time: string) => `2026-12-14T${time}:00.000Z`;
+
+test('roundCheckIn: early is the planned start, late goes to the nearest half hour (15 minutes ignored, 16 count)', () => {
+  for (const [at, want] of Object.entries(IN)) assert.equal(hm(roundCheckIn(utc('15:00'), utc(at))), want, `in ${at}`);
+});
+
+test('roundCheckOut: up to 20 minutes over is the planned end, more goes to the nearest half hour and counts', () => {
+  for (const [at, want] of Object.entries(OUT)) assert.equal(hm(roundCheckOut(utc('23:00'), utc(at))), want, `out ${at}`);
+});
+
+test('rounding counts half hours from the plan, not from the clock', () => {
+  const start = utc('15:10');
+  assert.deepEqual(['15:25', '15:26', '15:55', '15:56'].map((t) => hm(roundCheckIn(start, utc(t)))), ['15:10', '15:40', '15:40', '16:10']);
+});
+
+test('rounding looks at whole minutes, like the times on screen, and leaves a time without a plan alone', () => {
+  assert.equal(hm(roundCheckIn(utc('15:00'), '2026-12-14T15:15:29.000Z')), '15:00', '15:15:29 is shown as 15:15');
+  assert.equal(hm(roundCheckIn(utc('15:00'), '2026-12-14T15:15:30.000Z')), '15:30', '15:15:30 is shown as 15:16');
+  assert.equal(roundCheckIn('', '2026-12-14T15:16:10.000Z'), '2026-12-14T15:16:10.000Z');
+  assert.equal(roundCheckOut(utc('23:00'), ''), '');
 });

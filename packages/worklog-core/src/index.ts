@@ -6,14 +6,15 @@ export { generateToken } from './data/tokens.ts';
 export { loadActivePlaces, listPlaces, addPlace, updatePlace, deletePlace, wazeUrl, googleMapsUrl, placeGraceMins, cascadeDeletePlace, renamePlace, copyPlaceRest, setPlaceBriefing, setPlaceContact, parseLegacyContact, formatContact } from './data/places.ts';
 export type { Place, AddPlaceInput } from './data/places.ts';
 export {
-  resolveRounding, effectiveWorkedTimes, splitPremiumHours, NO_ROUNDING,
+  resolveRounding, effectiveWorkedTimes, roundCheckIn, roundCheckOut, splitPremiumHours, NO_ROUNDING,
   type RoundingRule, type WorkedTimes, type HoursSplit,
 } from './data/effective-hours.ts';
 export {
   parseBriefing, serializeBriefing, validateBriefing, isBriefingEmpty, EMPTY_BRIEFING, MAX_BRIEFING_PHOTOS, MAX_BRIEFING_TEXT, BRIEFING_PHOTO_NAME,
   type SiteBriefing, type BriefingPhoto,
 } from './data/site-briefing.ts';
-export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, sumHours, MAX_REPORT_DAYS, type ReportShift } from './data/hours-report.ts';
+export { buildReportShifts, createShiftCalculator, dayBlockHeight, monthDays, reportPeriodError, reportPhoneKey, sumHours, MAX_REPORT_DAYS, type HoursBasis, type ReportShift } from './data/hours-report.ts';
+export { shiftReportTable, NO_RECORD, type ShiftReport, type ShiftReportContext } from './data/shift-report.ts';
 export { hoursByWorkerTable, hoursBySiteTable, payrollRows, payrollTable, summarySheet, type TableResult, type HoursContext, type PayrollContext, type PayrollRow } from './data/hours-tables.ts';
 export { formatHM, parseHM } from './time/hours-text.ts';
 export {

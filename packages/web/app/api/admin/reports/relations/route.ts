@@ -1,11 +1,12 @@
 import { requireAdmin } from '../../../../../lib/session';
 import { getGateway } from '../../../../../lib/sheets';
-import { listAttendance, listInstances, normalizePhone } from '@scourage/worklog-core';
+import { listAssignments, listAttendance, listInstances, normalizePhone } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 
 /**
- * Which worker was at which site in a period (from attendance): [phone, site] pairs.
+ * Which worker belongs to which site in a period: [phone, site] pairs, from check-ins and from planned shifts
+ * (a report by plan also has the shifts nobody checked in to).
  * The Reports screen uses them to narrow the site and worker lists to each other.
  */
 export async function GET(req: Request) {
@@ -21,11 +22,12 @@ export async function GET(req: Request) {
 
   try {
     const gw = getGateway();
-    const [att, instances] = await Promise.all([listAttendance(gw, { from, to }), listInstances(gw, { from, to })]);
+    const [att, instances, assignments] = await Promise.all([listAttendance(gw, { from, to }), listInstances(gw, { from, to }), listAssignments(gw)]);
     const siteById = new Map(instances.map((i) => [i.id, i.location]));
+    const planned = new Set(instances.filter((i) => i.status !== 'cancelled').map((i) => i.id));
     const seen = new Set<string>();
     const pairs: Array<[string, string]> = [];
-    for (const a of att) {
+    for (const a of [...att, ...assignments.filter((x) => planned.has(x.instanceId))]) {
       const site = siteById.get(a.instanceId);
       if (!site) continue;
       const phone = /^\d+$/.test(a.employeePhone) ? normalizePhone(a.employeePhone) : a.employeePhone;
