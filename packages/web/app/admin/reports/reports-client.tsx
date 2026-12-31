@@ -6,30 +6,30 @@ import { csvFileText } from '../../../lib/csv';
 import { narrowFilters, type SiteWorkerPair } from '../../../lib/report-filters';
 
 type ReportType =
-  | 'hours_shift'
+  | 'report_by_object'
+  | 'report_by_person'
   | 'hours_employee'
   | 'hours_location'
   | 'payroll'
   | 'exceptions'
-  | 'report_by_object'
-  | 'report_by_person'
   | 'report_pivot'
   | 'report_summary';
 
 const REPORT_LABELS: Record<ReportType, string> = {
-  hours_shift: 'Hours by Shift',
+  report_by_object: 'By site (spreadsheet, Hebrew)',
+  report_by_person: 'By worker (spreadsheet, Hebrew)',
   hours_employee: 'Hours by Employee',
   hours_location: 'Hours by Location',
   payroll: 'Payroll Summary',
   exceptions: 'Attendance Exceptions',
-  report_by_object: 'By site (spreadsheet, Hebrew)',
-  report_by_person: 'By worker (spreadsheet, Hebrew)',
   report_pivot: 'Worker × Site pivot (spreadsheet, Hebrew)',
   report_summary: 'Summary table',
 };
 
 // Reports that can be based on check-ins, on planned shifts or on both, with or without rounding.
-const HOURS_REPORTS: ReportType[] = ['hours_shift', 'hours_employee', 'hours_location'];
+const HOURS_REPORTS: ReportType[] = ['report_by_object', 'report_by_person', 'hours_employee', 'hours_location'];
+/** One sheet per site or worker, a row per shift: these also list the planned shifts nobody checked in to. */
+const SHEET_REPORTS: ReportType[] = ['report_by_object', 'report_by_person'];
 
 type Basis = 'actual' | 'planned' | 'both';
 const BASIS_LABELS: Record<Basis, string> = { actual: 'Actual check-ins', planned: 'Planned shifts', both: 'Both, with the difference' };
@@ -67,13 +67,9 @@ function filenameFromContentDisposition(cd: string | null): string | null {
 }
 
 interface ReportResult {
-  /** File name of the CSV. */
-  name: string;
-  /** The tab the table was also written to, if it was. */
-  tab?: string;
+  tab: string;
   header: string[];
   rows: string[][];
-  marks?: { rounded: Array<[number, number]>; noRecord: number[]; total: boolean };
   /** What was asked for: the spreadsheet is made from the same choices as the table on screen, even if they were changed since. */
   request: Record<string, unknown>;
 }
@@ -86,7 +82,7 @@ interface ReportsClientProps {
 
 export function ReportsClient({ locationNames, workerOptions, placesByClient }: ReportsClientProps) {
   const defaults = currentMonthRange();
-  const [type, setType] = useState<ReportType>('hours_shift');
+  const [type, setType] = useState<ReportType>('report_by_object');
   const [basis, setBasis] = useState<Basis>('actual');
   const [round, setRound] = useState(false);
   const [from, setFrom] = useState(defaults.from);
@@ -101,8 +97,8 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
   const [downloadedFile, setDownloadedFile] = useState<string | null>(null);
 
   const clientNames = Object.keys(placesByClient).sort((a, b) => a.localeCompare(b));
-  /** The hours tables and the payroll can show what changed against the hours saved at check-out. */
   const isHours = HOURS_REPORTS.includes(type);
+  /** The hours tables and the payroll can show what changed against the hours saved at check-out. */
   const comparable = type === 'payroll' || ((type === 'hours_employee' || type === 'hours_location') && basis === 'actual');
 
   // Who worked where in the chosen period: the site and worker lists narrow each other.
@@ -202,7 +198,7 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
         if (!res.ok || !data.ok) {
           setError(data.error ?? 'Failed to generate report');
         } else {
-          setResult({ name: data.name, tab: data.tab, header: data.header, rows: data.rows, marks: data.marks, request });
+          setResult({ tab: data.tab, header: data.header, rows: data.rows, request });
         }
       }
     } catch {
@@ -235,9 +231,6 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
       setBusy(false);
     }
   }
-
-  const rounded = new Set(result?.marks?.rounded.map(([r, c]) => `${r}:${c}`));
-  const noRecord = new Set(result?.marks?.noRecord);
 
   return (
     <div className="space-y-6">
@@ -301,8 +294,9 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
               : round
                 ? 'Check-in and check-out go to the nearest half hour, counted from the planned start and end. Up to 15 minutes is ignored; leaving up to 20 minutes late counts as the planned end. '
                 : 'Times as recorded. Hours start at the planned start: arriving early is not counted. '}
-            {basis !== 'actual' && type === 'hours_shift' && 'A shift nobody checked in to is listed as “No record” and not counted. '}
-            Check-in records do not change.
+            {basis !== 'actual' && SHEET_REPORTS.includes(type) && 'A shift nobody checked in to is listed as “No record” and not counted. '}
+            {round && basis !== 'planned' && SHEET_REPORTS.includes(type) && 'Changed times are highlighted, with the recorded ones next to them. '}
+            The rounding set on a place or a worker is not used here. Check-in records do not change.
           </p>
         </div>
       )}
@@ -392,11 +386,11 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
 
       {comparable && (
         <div className="space-y-2">
-          <p className="text-xs text-gray-500">
-            {type === 'payroll'
-              ? 'Hours are counted by check-ins, the same way as in the spreadsheet reports: each place’s shift-time rounding (times to the nearest minute) and its Shabbat and holiday hours. Payroll pays the Shabbat and holiday hours at the place’s coefficient.'
-              : 'The rounding set on a place or a worker is not used here: it applies to Payroll and to the Hebrew spreadsheets.'}
-          </p>
+          {type === 'payroll' && (
+            <p className="text-xs text-gray-500">
+              Hours are counted by check-ins, the same way as in the pivot and the Summary table: each place&apos;s shift-time rounding (times to the nearest minute) and its Shabbat and holiday hours. Payroll pays the Shabbat and holiday hours at the place&apos;s coefficient.
+            </p>
+          )}
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
             Compare with the hours saved at check-out
@@ -423,11 +417,9 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
 
       {result && (
         <div className="space-y-4">
-          {result.tab && (
-            <div className="rounded border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-              Written to sheet tab <strong>{result.tab}</strong>
-            </div>
-          )}
+          <div className="rounded border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+            Written to sheet tab <strong>{result.tab}</strong>
+          </div>
 
           <div className="flex flex-wrap gap-3">
             <button
@@ -438,19 +430,12 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
               Download spreadsheet (.xlsx)
             </button>
             <button
-              onClick={() => downloadCsv(`${result.name}.csv`, result.header, result.rows)}
+              onClick={() => downloadCsv(`${result.tab}.csv`, result.header, result.rows)}
               className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
               Download CSV
             </button>
           </div>
-
-          {rounded.size > 0 && (
-            <p className="flex items-center gap-2 text-xs text-gray-600">
-              <span aria-hidden className="inline-block h-4 w-6 rounded border border-amber-200 bg-amber-100" />
-              Time changed by rounding; the recorded time is in “Rounded from”.
-            </p>
-          )}
 
           <div className="overflow-x-auto rounded border border-gray-200">
             <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -478,12 +463,9 @@ export function ReportsClient({ locationNames, workerOptions, placesByClient }: 
                   </tr>
                 ) : (
                   result.rows.map((row, i) => (
-                    <tr key={i} className={result.marks?.total && i === result.rows.length - 1 ? 'bg-gray-50 font-semibold' : undefined}>
+                    <tr key={i}>
                       {row.map((cell, j) => (
-                        <td
-                          key={j}
-                          className={`px-4 py-2 ${result.marks ? 'whitespace-nowrap' : ''} ${noRecord.has(i) ? 'text-red-700' : 'text-gray-700'} ${rounded.has(`${i}:${j}`) ? 'bg-amber-100' : ''}`}
-                        >
+                        <td key={j} className="px-4 py-2 text-gray-700">
                           {cell}
                         </td>
                       ))}

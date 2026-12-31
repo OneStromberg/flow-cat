@@ -1,10 +1,11 @@
 import ExcelJS from 'exceljs';
-import { dayBlockHeight, monthDays, type ReportShift } from '@scourage/worklog-core';
+import { dayBlockHeight, monthDays, NO_RECORD, type HoursBasis, type ReportLine, type ReportShift } from '@scourage/worklog-core';
 
 /**
  * The three report spreadsheets in the company's own format (Hebrew, right-to-left):
  *  - by site:   one sheet per site, a block of rows for every day, who worked and when
  *  - by worker: one sheet per worker, the same, with the site instead of the worker
+ *    (both by check-ins, by planned shifts, or by both side by side with the difference)
  *  - pivot:     workers × sites, regular and Shabbat/holiday hours
  * Dates, times and hours are real cells, so they sort, sum and format in Excel and Google Sheets.
  * Hours are durations: a fraction of a day shown as [h]:mm, so 48 hours 8 minutes reads 48:08.
@@ -21,6 +22,24 @@ export const HE = {
   premium: 'חג\\שבת',
   summary: 'סיכום',
   noData: 'אין נתונים',
+  plannedStart: 'התחלה מתוכננת',
+  plannedEnd: 'סיום מתוכנן',
+  plannedHours: 'שעות מתוכננות',
+  actualStart: 'התחלה בפועל',
+  actualEnd: 'סיום בפועל',
+  actualHours: 'שעות בפועל',
+  difference: 'הפרש',
+  beforeRounding: 'לפני עיגול',
+  checkIn: 'כניסה',
+  checkOut: 'יציאה',
+  byActual: 'לפי נוכחות',
+  byPlan: 'לפי תכנון',
+  byBoth: 'תכנון מול ביצוע',
+  rounded: 'שעות מעוגלות',
+  roundedLegend: 'שעה שעוגלה; השעה המקורית בעמודה "לפני עיגול"',
+  onShift: 'במשמרת',
+  noCheckout: 'אין יציאה',
+  typed: 'הוזן ידנית',
 } as const;
 
 const HEADER_FILL = 'FFD9E1F2';
@@ -75,61 +94,112 @@ function styleCell(c: ExcelJS.Cell, opts: { bold?: boolean; fillArgb?: string; a
   if (opts.numFmt) c.numFmt = opts.numFmt;
 }
 
-interface DayBlockSheet {
+/** What the hours of the By site and By worker spreadsheets are based on, and whether recorded times are rounded. */
+export interface ReportOptions { basis: HoursBasis; rounded: boolean }
+
+interface DayBlockSheet extends ReportOptions {
   sheetName: string;
   title: string;
   /** Header of the second column: the worker (site report) or the site (worker report). */
   secondHeader: string;
-  /** Value of the second column for a shift. */
-  second: (s: ReportShift) => string;
-  /** Rows of the totals block: one per distinct value of this key. */
-  groupBy: (s: ReportShift) => string;
-  shifts: ReportShift[];
+  /** Value of the second column; the totals block has one row per distinct value. */
+  second: (l: ReportLine) => string;
+  /** The sheet is about one worker, so "No record" cannot stand in place of the name: it stands in place of the hours. */
+  ofWorker: boolean;
+  lines: ReportLine[];
   period: ReportPeriod;
 }
 
+const BASIS_TITLE: Record<HoursBasis, string> = { actual: HE.byActual, planned: HE.byPlan, both: HE.byBoth };
+const minutesOf = (hours: number) => Math.round(hours * 60);
+/** 30 → "+0:30", -90 → "-1:30". Text, because Excel shows a negative time as ####. */
+const signedText = (mins: number) => `${mins < 0 ? '-' : mins > 0 ? '+' : ''}${Math.floor(Math.abs(mins) / 60)}:${String(Math.abs(mins) % 60).padStart(2, '0')}`;
+/** The same as an Excel formula over a difference of two durations. No TEXT(): its codes depend on the language of Excel. */
+const signedFormula = (difference: string) => {
+  const mins = `ROUND((${difference})*1440,0)`;
+  return `IF(${mins}<0,"-",IF(${mins}>0,"+",""))&INT(ABS(${mins})/60)&":"&RIGHT("0"&MOD(ABS(${mins}),60),2)`;
+};
+
 /** One sheet: title, header, a same-height block of rows for every day of the period, then the totals. */
 function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSheet): void {
-  const ws = wb.addWorksheet(uniqueSheetName(o.sheetName, used), { views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }] });
-  ws.columns = [{ width: 13 }, { width: 26 }, { width: 14 }, { width: 14 }, { width: 11 }];
+  // Date, worker or site, then start, end and hours for each side, then the difference and the times before rounding.
+  const both = o.basis === 'both';
+  const sides = [
+    ...(o.basis !== 'actual' ? [{ of: 'planned' as const, headers: both ? [HE.plannedStart, HE.plannedEnd, HE.plannedHours] : [HE.start, HE.end, HE.total] }] : []),
+    ...(o.basis !== 'planned' ? [{ of: 'actual' as const, headers: both ? [HE.actualStart, HE.actualEnd, HE.actualHours] : [HE.start, HE.end, HE.total] }] : []),
+  ].map((side, i) => ({ ...side, start: 3 + i * 3, end: 4 + i * 3, hours: 5 + i * 3 }));
+  const rounded = o.rounded && o.basis !== 'planned';
+  const differenceCol = both ? 9 : 0;
+  const roundedCol = rounded ? (both ? 10 : 6) : 0;
+  const lastCol = roundedCol || differenceCol || 5;
+  const headerRow = rounded ? 3 : 2;
+  const firstRow = headerRow + 1;
 
-  ws.mergeCells('A1:E1');
-  ws.getCell('A1').value = o.title;
-  for (let c = 1; c <= 5; c++) styleCell(ws.getCell(1, c), { bold: true, fillArgb: TITLE_FILL });
-  [HE.date, o.secondHeader, HE.start, HE.end, HE.total].forEach((h, i) => {
-    const cell = ws.getCell(2, i + 1);
+  const ws = wb.addWorksheet(uniqueSheetName(o.sheetName, used), { views: [{ rightToLeft: true, state: 'frozen', ySplit: headerRow }] });
+  const headers = [HE.date, o.secondHeader, ...sides.flatMap((side) => side.headers), ...(both ? [HE.difference] : []), ...(rounded ? [HE.beforeRounding] : [])];
+  ws.columns = headers.map((h) => ({ width: h === o.secondHeader ? 26 : h === HE.beforeRounding ? 27 : h === HE.date ? 13 : h === HE.total || h === HE.difference ? 11 : both ? 15 : 14 }));
+
+  ws.mergeCells(1, 1, 1, lastCol);
+  ws.getCell('A1').value = [o.title, BASIS_TITLE[o.basis], ...(rounded ? [HE.rounded] : [])].join(' · ');
+  for (let c = 1; c <= lastCol; c++) styleCell(ws.getCell(1, c), { bold: true, fillArgb: TITLE_FILL });
+  if (rounded) {
+    ws.getCell(2, 1).fill = fill(ROUNDED_FILL);
+    ws.getCell(2, 2).value = HE.roundedLegend;
+  }
+  headers.forEach((h, i) => {
+    const cell = ws.getCell(headerRow, i + 1);
     cell.value = h;
     styleCell(cell, { bold: true, fillArgb: HEADER_FILL });
   });
 
-  const height = dayBlockHeight(o.shifts);
-  const byDay = new Map<string, ReportShift[]>();
-  for (const s of o.shifts) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
+  const height = dayBlockHeight(o.lines);
+  const byDay = new Map<string, ReportLine[]>();
+  for (const l of o.lines) byDay.set(l.date, [...(byDay.get(l.date) ?? []), l]);
 
-  let row = 3;
+  let row = firstRow;
+  const writeLine = (l: ReportLine) => {
+    ws.getCell(row, 2).value = l.kind === 'no-record' && !o.ofWorker ? NO_RECORD : o.second(l);
+    for (const side of sides) {
+      const times = l[side.of];
+      if (!times) continue;
+      const st = dayFraction(times.start);
+      const en = dayFraction(times.end);
+      if (st !== null) { ws.getCell(row, side.start).value = st; ws.getCell(row, side.start).numFmt = 'hh:mm'; }
+      if (en !== null) { ws.getCell(row, side.end).value = en; ws.getCell(row, side.end).numFmt = 'hh:mm'; }
+      if (times.hours === null) continue;
+      const total = ws.getCell(row, side.hours);
+      const [s, e] = [`${colLetter(side.start)}${row}`, `${colLetter(side.end)}${row}`];
+      // A shift that ends before it starts runs through midnight. When the clock does not give the hours that count (the
+      // night the clocks change, a visit longer than a day, hours set by hand) the hours themselves are written.
+      const byClock = st !== null && en !== null ? Math.round((en < st ? 1 - (st - en) : en - st) * 1440) : null;
+      total.value = byClock === minutesOf(times.hours) ? { formula: `IF(${e}<${s},1-(${s}-${e}),${e}-${s})`, result: duration(times.hours) } : duration(times.hours);
+      total.numFmt = HOURS_FMT;
+      total.font = { bold: true };
+    }
+    if (both && typeof l.planned?.hours === 'number' && typeof l.actual?.hours === 'number') {
+      ws.getCell(row, differenceCol).value = {
+        formula: signedFormula(`${colLetter(sides[1].hours)}${row}-${colLetter(sides[0].hours)}${row}`), result: signedText(minutesOf(l.actual.hours) - minutesOf(l.planned.hours)),
+      };
+    }
+    const last = sides[sides.length - 1];
+    if (l.open && last.of === 'actual') ws.getCell(row, last.end).value = l.open === 'on-shift' ? HE.onShift : HE.noCheckout;
+    if (l.kind === 'typed') ws.getCell(row, last.hours).value = HE.typed;
+    if (l.kind === 'no-record') {
+      if (o.ofWorker) ws.getCell(row, last.hours).value = NO_RECORD;
+      for (let c = 2; c <= lastCol; c++) ws.getCell(row, c).font = { color: { argb: NO_RECORD_FONT } };
+    }
+    if (rounded) {
+      ws.getCell(row, roundedCol).value = [l.startWas && `${HE.checkIn} ${l.startWas}`, l.endWas && `${HE.checkOut} ${l.endWas}`].filter(Boolean).join(', ') || null;
+      if (l.startWas) ws.getCell(row, last.start).fill = fill(ROUNDED_FILL);
+      if (l.endWas) ws.getCell(row, last.end).fill = fill(ROUNDED_FILL);
+    }
+  };
   for (const day of monthDays(o.period.from, o.period.to)) {
     const first = row;
-    const shifts = byDay.get(day) ?? [];
+    const lines = byDay.get(day) ?? [];
     for (let i = 0; i < height; i++, row++) {
-      const s = shifts[i];
-      const cells = [1, 2, 3, 4, 5].map((c) => ws.getCell(row, c));
-      cells.forEach((c) => styleCell(c));
-      if (!s) continue;
-      cells[1].value = o.second(s);
-      const st = dayFraction(s.start);
-      const en = dayFraction(s.end);
-      if (st !== null && en !== null) {
-        cells[2].value = st;
-        cells[2].numFmt = 'hh:mm';
-        cells[3].value = en;
-        cells[3].numFmt = 'hh:mm';
-        // A shift that ends before it starts runs through midnight.
-        cells[4].value = { formula: `IF(D${row}<C${row},1-(C${row}-D${row}),D${row}-C${row})`, result: duration(s.hoursExact) };
-      } else {
-        cells[4].value = duration(s.hoursExact);
-      }
-      cells[4].numFmt = HOURS_FMT;
-      cells[4].font = { bold: true };
+      for (let c = 1; c <= lastCol; c++) styleCell(ws.getCell(row, c));
+      if (lines[i]) writeLine(lines[i]);
     }
     const dateCell = ws.getCell(first, 1);
     dateCell.value = utcDate(day);
@@ -138,26 +208,59 @@ function addDayBlockSheet(wb: ExcelJS.Workbook, used: Set<string>, o: DayBlockSh
     dateCell.alignment = { vertical: 'middle', horizontal: 'center' };
   }
   const lastDataRow = row - 1;
+  const column = (c: number) => `$${colLetter(c)}$${firstRow}:$${colLetter(c)}$${lastDataRow}`;
 
   // Totals: hours per worker (site report) / per site (worker report), then the grand total.
   row += 1;
-  const groups = new Map<string, number>();
-  for (const s of o.shifts) groups.set(o.groupBy(s), (groups.get(o.groupBy(s)) ?? 0) + duration(s.hoursExact));
-  for (const [name, hours] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+  const visits = o.lines.filter((l) => l.kind === 'visit');
+  const comparable = (l: ReportLine) => typeof l.planned?.hours === 'number' && typeof l.actual?.hours === 'number';
+  /** The totals of one row; `name` narrows them to the lines with that value in the second column. */
+  const writeTotals = (lines: ReportLine[], name: boolean, style: { bold: true; fillArgb?: string }) => {
+    for (const side of sides) {
+      const cell = ws.getCell(row, side.hours);
+      const letter = colLetter(side.hours);
+      cell.value = {
+        formula: name ? `SUMIF(${column(2)},B${row},${column(side.hours)})` : `SUM(${letter}${firstRow}:${letter}${lastDataRow})`,
+        result: lines.reduce((t, l) => t + duration(l[side.of]?.hours ?? 0), 0),
+      };
+      styleCell(cell, { ...style, numFmt: HOURS_FMT });
+    }
+    if (!both) return;
+    // Only the rows with both hours: ">=0" leaves out empty cells and text.
+    const [planned, actual] = sides.map((side) => column(side.hours));
+    const where = name ? `${column(2)},B${row},` : '';
+    const cell = ws.getCell(row, differenceCol);
+    cell.value = {
+      formula: signedFormula(`SUMIFS(${actual},${where}${planned},">=0")-SUMIFS(${planned},${where}${actual},">=0")`),
+      result: signedText(lines.filter(comparable).reduce((t, l) => t + minutesOf(l.actual!.hours!) - minutesOf(l.planned!.hours!), 0)),
+    };
+    styleCell(cell, style);
+  };
+  const groups = new Map<string, ReportLine[]>();
+  for (const l of visits) groups.set(o.second(l), [...(groups.get(o.second(l)) ?? []), l]);
+  for (const [name, lines] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const label = ws.getCell(row, 2);
     label.value = name;
     styleCell(label, { align: 'right' });
-    const total = ws.getCell(row, 5);
-    total.value = { formula: `SUMIF($B$3:$B$${lastDataRow},B${row},$E$3:$E$${lastDataRow})`, result: hours };
-    styleCell(total, { bold: true, numFmt: HOURS_FMT });
+    writeTotals(lines, true, { bold: true });
     row++;
   }
   const grand = ws.getCell(row, 2);
   grand.value = HE.total;
   styleCell(grand, { bold: true, fillArgb: TOTAL_FILL });
-  const grandTotal = ws.getCell(row, 5);
-  grandTotal.value = { formula: `SUM(E3:E${lastDataRow})`, result: o.shifts.reduce((t, s) => t + duration(s.hoursExact), 0) };
-  styleCell(grandTotal, { bold: true, fillArgb: TOTAL_FILL, numFmt: HOURS_FMT });
+  writeTotals(visits, false, { bold: true, fillArgb: TOTAL_FILL });
+
+  // What the totals leave out.
+  const missed = o.lines.filter((l) => l.kind === 'no-record').length;
+  const oneSided = both ? visits.filter((l) => !comparable(l)).length : 0;
+  for (const note of [
+    missed > 0 && `${NO_RECORD}: ${missed} (לא נכלל בשעות)`,
+    oneSided > 0 && `ההפרש לא כולל ${oneSided} משמרות שאין בהן גם שעות מתוכננות וגם שעות בפועל`,
+  ]) {
+    if (!note) continue;
+    row++;
+    ws.getCell(row, 2).value = note;
+  }
 }
 
 function addNoDataSheet(wb: ExcelJS.Workbook): void {
@@ -166,14 +269,14 @@ function addNoDataSheet(wb: ExcelJS.Workbook): void {
 }
 
 /** One sheet per site: who worked on each day, from when to when, and how many hours. */
-export function siteReportWorkbook(shifts: ReportShift[], period: ReportPeriod, sites: string[] = []): ExcelJS.Workbook {
+export function siteReportWorkbook(lines: ReportLine[], period: ReportPeriod, options: ReportOptions, sites: string[] = []): ExcelJS.Workbook {
   const wb = newWorkbook();
   const used = new Set<string>();
-  const names = [...new Set([...shifts.map((s) => s.site), ...sites])].sort((a, b) => a.localeCompare(b));
+  const names = [...new Set([...lines.map((l) => l.site), ...sites])].sort((a, b) => a.localeCompare(b));
   for (const site of names) {
     addDayBlockSheet(wb, used, {
-      sheetName: site, title: site, secondHeader: HE.worker, second: (s) => s.workerName, groupBy: (s) => s.workerName,
-      shifts: shifts.filter((s) => s.site === site), period,
+      ...options, sheetName: site, title: site, secondHeader: HE.worker, second: (l) => l.workerName, ofWorker: false,
+      lines: lines.filter((l) => l.site === site), period,
     });
   }
   if (names.length === 0) addNoDataSheet(wb);
@@ -181,17 +284,17 @@ export function siteReportWorkbook(shifts: ReportShift[], period: ReportPeriod, 
 }
 
 /** One sheet per worker: where they worked on each day, from when to when, and how many hours. */
-export function workerReportWorkbook(shifts: ReportShift[], period: ReportPeriod, workers: Array<{ phone: string; name: string }> = []): ExcelJS.Workbook {
+export function workerReportWorkbook(lines: ReportLine[], period: ReportPeriod, options: ReportOptions, workers: Array<{ phone: string; name: string }> = []): ExcelJS.Workbook {
   const wb = newWorkbook();
   const used = new Set<string>();
   const people = new Map<string, string>();
-  for (const s of shifts) people.set(s.workerPhone, s.workerName);
+  for (const l of lines) people.set(l.workerPhone, l.workerName);
   for (const w of workers) people.set(w.phone, w.name);
   const ordered = [...people.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   for (const [phone, name] of ordered) {
     addDayBlockSheet(wb, used, {
-      sheetName: name, title: name, secondHeader: HE.site, second: (s) => s.site, groupBy: (s) => s.site,
-      shifts: shifts.filter((s) => s.workerPhone === phone), period,
+      ...options, sheetName: name, title: name, secondHeader: HE.site, second: (l) => l.site, ofWorker: true,
+      lines: lines.filter((l) => l.workerPhone === phone), period,
     });
   }
   if (ordered.length === 0) addNoDataSheet(wb);
@@ -319,32 +422,16 @@ export function addTableRow(ws: ExcelJS.Worksheet, values: string[]): ExcelJS.Ro
   return row;
 }
 
-export interface TableMarks {
-  /** [row, column] of the times changed by rounding. */
-  rounded: ReadonlyArray<readonly [number, number]>;
-  /** Rows of planned shifts nobody checked in to. */
-  noRecord: readonly number[];
-  /** The last row adds up the ones above. */
-  total: boolean;
-}
-export const ROUNDED_LEGEND = 'Time changed by rounding; the recorded time is in “Rounded from”';
-
 /** A plain one-sheet workbook for the simple table reports; numbers are written as numbers. */
-export function tableWorkbook(sheetName: string, title: string, header: string[], rows: string[][], marks?: TableMarks): ExcelJS.Workbook {
+export function tableWorkbook(sheetName: string, title: string, header: string[], rows: string[][]): ExcelJS.Workbook {
   const wb = newWorkbook();
-  const legend = !!marks && marks.rounded.length > 0;
-  const top = legend ? 3 : 2;
-  const ws = wb.addWorksheet(uniqueSheetName(sheetName, new Set()), { views: [{ state: 'frozen', ySplit: top }] });
+  const ws = wb.addWorksheet(uniqueSheetName(sheetName, new Set()), { views: [{ state: 'frozen', ySplit: 2 }] });
   ws.addRow([title]).font = { bold: true, size: 13 };
-  if (legend) ws.addRow(['', ROUNDED_LEGEND]).getCell(1).fill = fill(ROUNDED_FILL);
   const head = ws.addRow(header);
   head.eachCell((c) => styleCell(c, { bold: true, fillArgb: HEADER_FILL }));
   for (const r of rows) {
     addTableRow(ws, r).eachCell((c) => { c.border = THIN; });
   }
-  for (const [r, c] of marks?.rounded ?? []) ws.getCell(top + 1 + r, c + 1).fill = fill(ROUNDED_FILL);
-  for (const r of marks?.noRecord ?? []) ws.getRow(top + 1 + r).eachCell((c) => { c.font = { color: { argb: NO_RECORD_FONT } }; });
-  if (marks?.total && rows.length > 0) ws.getRow(top + rows.length).eachCell((c) => { c.font = { bold: true }; c.fill = fill(TOTAL_FILL); });
   header.forEach((h, i) => {
     const longest = Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length));
     ws.getColumn(i + 1).width = Math.min(40, Math.max(10, longest + 2));

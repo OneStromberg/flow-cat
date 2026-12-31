@@ -49,7 +49,7 @@ function shiftsOf(ctx: HoursContext): Array<{ attendance: Attendance; shift: Rep
 
 const text = (n: number) => String(n);
 /** Hours added up from the whole minutes each visit shows, so a total equals its lines and the spreadsheets. Pay uses the exact hours. */
-export const totalHours = (list: ReportShift[], pick: (s: ReportShift) => number) => list.reduce((t, s) => t + Math.round(pick(s) * 60), 0) / 60;
+const totalHours = (list: ReportShift[], pick: (s: ReportShift) => number) => list.reduce((t, s) => t + Math.round(pick(s) * 60), 0) / 60;
 const hoursText = (list: ReportShift[], pick: (s: ReportShift) => number) => formatHM(totalHours(list, pick));
 
 const COMPARE_HOURS_HEADER = ['Stored hours', 'Difference'];
@@ -62,9 +62,9 @@ function compareHours(list: ReportShift[]): string[] {
 
 const minutes = (s: ReportShift) => Math.round(s.hoursExact * 60);
 /** Actual minus planned hours, over the visits that have both; a visit without a check-out or without a plan has nothing to compare. */
-export const totalDifference = (visits: Visit[]): number =>
+const totalDifference = (visits: Visit[]): number =>
   visits.reduce((t, v) => t + (v.planned && v.actual ? minutes(v.actual) - minutes(v.planned) : 0), 0) / 60;
-export const notCompared = (visits: Visit[]): number => visits.filter((v) => !v.planned || !v.actual).length;
+const notCompared = (visits: Visit[]): number => visits.filter((v) => !v.planned || !v.actual).length;
 
 const present = (list: Array<ReportShift | null>): ReportShift[] => list.filter((s): s is ReportShift => s !== null);
 

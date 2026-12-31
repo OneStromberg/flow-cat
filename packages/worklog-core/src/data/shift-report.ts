@@ -1,47 +1,62 @@
 import type { Attendance } from './attendance.ts';
-import { roundCheckIn, roundCheckOut } from './effective-hours.ts';
-import { hmInTz, reportPhoneKey, visitsOf, type ReportShift, type Visit } from './hours-report.ts';
-import { notCompared, totalDifference, totalHours, type HoursContext, type TableResult } from './hours-tables.ts';
+import { roundCheckIn } from './effective-hours.ts';
+import { hmInTz, reportPhoneKey, visitsOf, type CounterArgs, type HoursBasis, type ReportShift, type Visit } from './hours-report.ts';
 import type { ShiftAssignment } from './shift-assignments.ts';
 import { shiftAttendance, type ManualEntry, type ShiftRow } from './shift-attendance.ts';
-import { localWallClockToUTC, shiftEndMs } from '../time/dates.ts';
-import { formatHM, formatHMDiff } from '../time/hours-text.ts';
+import { localWallClockToUTC } from '../time/dates.ts';
 
 /** Stands in place of the name when nobody checked in to a planned shift. */
 export const NO_RECORD = 'No record';
 
-export interface ShiftReportContext extends HoursContext {
+export interface ReportLinesContext extends CounterArgs {
+  /** For everybody, not narrowed to the chosen places and workers: whether a shift was covered depends on all who came to it. */
+  attendance: Attendance[];
+  basis: HoursBasis;
   /** Who was put on which shift, and hours typed in by hand: they tell which planned shifts nobody checked in to. */
   assignments: Array<Pick<ShiftAssignment, 'instanceId' | 'employeePhone'>>;
   manual: ManualEntry[];
-  /**
-   * The chosen places and workers; empty = all. Give `attendance` for everybody, not narrowed: whether a shift was
-   * covered depends on everyone who came to it.
-   */
+  /** The chosen places and workers; empty = all. */
   sites: string[];
   phones: string[];
   now: number;
 }
 
-export interface ShiftReport extends TableResult {
-  /** [row, column] of the times changed by rounding. */
-  rounded: Array<[number, number]>;
-  /** Rows of planned shifts nobody checked in to. */
-  noRecord: number[];
+/** Company wall-clock "HH:MM". `hours` is null when the times are shown but do not count. */
+export interface LineTimes { start: string; end: string; hours: number | null }
+
+/** One row of the By site and By worker spreadsheets: a guard and a shift. */
+export interface ReportLine {
+  date: string;
+  site: string;
+  workerPhone: string;
+  workerName: string;
+  /**
+   * visit = the guard came; no-record = the guard was put on the shift and nobody came; typed = the hours were typed in
+   * by hand, which these reports do not count yet.
+   */
+  kind: 'visit' | 'no-record' | 'typed';
+  /** Null when the report is not based on it, or the visit has no planned shift. */
+  planned: LineTimes | null;
+  actual: LineTimes | null;
+  /** The recorded times, where rounding changed them. */
+  startWas: string;
+  endWas: string;
+  /** The guard has not checked out: the shift is still on, or the check-out was forgotten. */
+  open?: 'on-shift' | 'no-checkout';
 }
 
 /**
- * The hours report, one row per worker and shift, with a total under each hours column.
- *  - A planned shift that has started and is short of a guard who was put on it is listed as "No record", without
- *    hours. When somebody else came instead, the shift is covered and there is no such row. Shifts that have not
- *    started, cancelled shifts and shifts nobody was put on are not listed.
- *  - Without rounding the times are shown as recorded. Early arrival is shown too, but the hours start at the plan.
+ * The rows of By site and By worker, by date and start.
+ *  - Actual: every finished visit, with the times it counts for (coming early counts from the planned start).
+ *  - Planned: the planned times of the same visits, finished or not.
+ *  - Both: every visit with the two side by side.
+ * Planned and Both also list a shift that has started and is short of a guard who was put on it. When somebody else came
+ * instead, the shift is covered. Shifts that have not started, cancelled ones and those nobody was put on are not listed.
  */
-export function shiftReportTable(ctx: ShiftReportContext): ShiftReport {
-  const basis = ctx.basis ?? 'actual';
-  const withPlan = basis !== 'actual';
-  const withActual = basis !== 'planned';
-  const rounding = withActual && ctx.rounding === 'half-hour';
+export function reportLines(ctx: ReportLinesContext): ReportLine[] {
+  const withPlan = ctx.basis !== 'actual';
+  const withActual = ctx.basis !== 'planned';
+  const rounding = ctx.rounding === 'half-hour';
   const key = reportPhoneKey;
 
   const attendance = ctx.attendance.map((a) => ({ ...a, employeePhone: key(a.employeePhone) }));
@@ -74,99 +89,33 @@ export function shiftReportTable(ctx: ShiftReportContext): ShiftReport {
     const ms = Math.round(Date.parse(iso) / 60000) * 60000;
     return Number.isFinite(ms) ? hmInTz(ms, ctx.tz) : '';
   };
+  const times = (s: ReportShift | null | undefined): LineTimes | null => (s ? { start: s.start, end: s.end, hours: s.hoursExact } : null);
+  const about = (r: ShiftRow) => ({ site: r.location || '—', workerPhone: r.phone, workerName: nameOf.get(r.phone) || r.phone, startWas: '', endWas: '' });
 
-  interface Line {
-    date: string; name: string; site: string; visit?: Visit; missing: boolean;
-    planStart: string; planEnd: string; start: string; end: string; startWas: string; endWas: string; notes: string[];
-  }
-  const line = (r: ShiftRow): Line | null => {
-    if (r.manual && !r.instanceId) return null; // typed hours that belong to no planned shift
-    const visit = r.attendance && visitOf.get(r.attendance);
-    if (basis === 'planned' && r.attendance && !visit?.planned) return null;
-    const missing = r.source === 'missing';
-    const planned = !r.attendance || !!visit?.planned;
-    const l: Line = {
-      date: r.date, name: missing ? NO_RECORD : nameOf.get(r.phone) || r.phone, site: r.location || '—', visit, missing,
-      planStart: planned ? r.start : '', planEnd: planned ? r.end : '', start: '', end: '', startWas: '', endWas: '', notes: [],
-    };
-    if (missing && !r.ended) l.notes.push('Shift is still on');
-    if (r.manual) l.notes.push('Hours typed by hand, not counted here');
-    if (r.attendance && withActual) recorded(l, r, r.attendance);
-    return l;
-  };
-  /** When the planned shift ends; NaN when an old shift was saved without usable times. */
-  const planEnd = (r: ShiftRow) => (r.start && r.end ? shiftEndMs(r.date, r.start, r.end, ctx.tz) : NaN);
-  /** Fills in the check-in and check-out as the report shows them. */
-  const recorded = (l: Line, r: ShiftRow, a: Attendance): void => {
-    const actual = l.visit?.actual;
-    if (withPlan && !l.planStart) {
-      const inst = ctx.instancesById.get(r.instanceId);
-      l.notes.push(!inst ? 'No planned shift' : inst.status === 'cancelled' ? 'Cancelled shift' : 'Second record for this shift');
+  const visitLine = (r: ShiftRow, a: Attendance): ReportLine | null => {
+    const visit = visitOf.get(a);
+    const line: ReportLine = { ...about(r), date: a.date, kind: 'visit', planned: withPlan ? times(visit?.planned) : null, actual: withActual ? times(visit?.actual) : null };
+    if (ctx.basis === 'planned') return line.planned && line;
+    if (!line.actual) {
+      if (ctx.basis === 'actual') return null; // not finished: nothing to count yet
+      const plan = r.instanceId ? localWallClockToUTC(r.date, r.start, ctx.tz) : '';
+      const early = Date.parse(a.checkInAt) < Date.parse(plan);
+      line.actual = { start: clock(rounding ? roundCheckIn(plan, a.checkInAt) : early ? plan : a.checkInAt), end: '', hours: null };
+      line.open = r.status === 'in_progress' ? 'on-shift' : 'no-checkout';
     }
-    if (actual && !actual.start) {
-      l.notes.push(a.status === 'corrected' ? 'Hours set by hand' : 'No times recorded');
-      return;
+    if (rounding && line.actual.start) { // no start = hours an admin typed in on a correction
+      if (line.actual.start !== clock(a.checkInAt)) line.startWas = clock(a.checkInAt);
+      if (line.actual.end !== clock(a.checkOutAt)) line.endWas = clock(a.checkOutAt);
     }
-    const checkIn = clock(a.checkInAt);
-    const checkOut = clock(a.checkOutAt);
-    l.start = checkIn;
-    l.end = checkOut;
-    if (!actual) l.notes.push(r.status === 'in_progress' ? 'On shift now' : 'No check-out');
-    if (rounding && r.instanceId) {
-      l.start = actual?.start ?? clock(roundCheckIn(localWallClockToUTC(r.date, r.start, ctx.tz), a.checkInAt));
-      l.end = actual?.end ?? (Number.isFinite(planEnd(r)) ? clock(roundCheckOut(new Date(planEnd(r)).toISOString(), a.checkOutAt)) : checkOut);
-      if (l.start !== checkIn) l.startWas = checkIn;
-      if (l.end !== checkOut) l.endWas = checkOut;
-    } else if (actual && actual.start !== checkIn) {
-      l.notes.push(`Came early, counted from ${actual.start}`);
-    }
+    return line;
   };
 
-  const lines = listed.map(line).filter((l): l is Line => l !== null)
-    .sort((x, y) => x.date.localeCompare(y.date) || (x.planStart || x.start).localeCompare(y.planStart || y.start) || x.site.localeCompare(y.site) || x.name.localeCompare(y.name));
-
-  const hours = (s: ReportShift | null | undefined) => (s ? formatHM(s.hoursExact) : '');
-  const premium = (s: ReportShift | null | undefined) => (s ? formatHM(s.premiumHoursExact) : '');
-  interface Column { title: string; cell: (l: Line) => string; total?: string; was?: (l: Line) => string }
-  const visits = lines.flatMap((l) => (l.visit ? [l.visit] : []));
-  const sum = (side: 'planned' | 'actual', pick: (s: ReportShift) => number) => formatHM(totalHours(visits.flatMap((v) => v[side] ?? []), pick));
-  const both = basis === 'both';
-  const columns: Column[] = [
-    { title: 'Date', cell: (l) => l.date, total: 'Total' },
-    { title: 'Worker', cell: (l) => l.name },
-    { title: 'Location', cell: (l) => l.site },
-    ...(withPlan ? [
-      { title: 'Planned start', cell: (l: Line) => l.planStart },
-      { title: 'Planned end', cell: (l: Line) => l.planEnd },
-      { title: 'Planned hours', cell: (l: Line) => hours(l.visit?.planned), total: sum('planned', (s) => s.hoursExact) },
-    ] : []),
-    ...(withActual ? [
-      { title: both ? 'Actual start' : 'Start', cell: (l: Line) => l.start, was: (l: Line) => l.startWas },
-      { title: both ? 'Actual end' : 'End', cell: (l: Line) => l.end, was: (l: Line) => l.endWas },
-      { title: both ? 'Actual hours' : 'Hours', cell: (l: Line) => hours(l.visit?.actual), total: sum('actual', (s) => s.hoursExact) },
-    ] : []),
-    ...(both ? [{ title: 'Difference', cell: (l: Line) => (l.visit?.planned && l.visit.actual ? formatHMDiff(totalDifference([l.visit])) : ''), total: formatHMDiff(totalDifference(visits)) }] : []),
-    ...(withPlan ? [{ title: both ? 'Planned Shabbat/holiday hours' : 'Shabbat/holiday hours', cell: (l: Line) => premium(l.visit?.planned), total: sum('planned', (s) => s.premiumHoursExact) }] : []),
-    ...(withActual ? [{ title: both ? 'Actual Shabbat/holiday hours' : 'Shabbat/holiday hours', cell: (l: Line) => premium(l.visit?.actual), total: sum('actual', (s) => s.premiumHoursExact) }] : []),
-    ...(rounding ? [{ title: 'Rounded from', cell: (l: Line) => [l.startWas && `start ${l.startWas}`, l.endWas && `end ${l.endWas}`].filter(Boolean).join(', ') }] : []),
-    { title: 'Notes', cell: (l) => l.notes.join('; '), total: totalNotes() },
-  ];
-
-  /** What the totals leave out. */
-  function totalNotes(): string {
-    const missing = lines.filter((l) => l.missing);
-    const skipped = both ? notCompared(visits) : 0;
-    return [
-      missing.length > 0 && `${NO_RECORD}: ${missing.length}, not counted`,
-      skipped > 0 && `Difference leaves out ${skipped} without both times`,
-    ].filter(Boolean).join('; ');
-  }
-
-  const rounded: Array<[number, number]> = [];
-  const rows = lines.map((l, row) => columns.map((c, col) => {
-    if (c.was?.(l)) rounded.push([row, col]);
-    return c.cell(l);
-  }));
-  if (rows.length > 0) rows.push(columns.map((c) => c.total ?? ''));
-  return { header: columns.map((c) => c.title), rows, rounded, noRecord: lines.flatMap((l, row) => (l.missing ? [row] : [])) };
+  const lines = listed.map((r): ReportLine | null => {
+    if (r.attendance) return visitLine(r, r.attendance);
+    if (!r.instanceId) return null; // typed hours that belong to no planned shift
+    return { ...about(r), date: r.date, kind: r.manual ? 'typed' : 'no-record', planned: { start: r.start, end: r.end, hours: null }, actual: null };
+  });
+  const start = (l: ReportLine) => l.planned?.start || l.actual?.start || '';
+  return lines.filter((l): l is ReportLine => l !== null && l.date >= ctx.range.from && l.date <= ctx.range.to)
+    .sort((x, y) => x.date.localeCompare(y.date) || start(x).localeCompare(start(y)) || x.workerName.localeCompare(y.workerName));
 }

@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { requireAdmin } from '../../../../lib/session';
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
-import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook, addTableRow, type TableMarks } from '../../../../lib/report-xlsx';
+import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook, addTableRow } from '../../../../lib/report-xlsx';
 import {
   listAttendance,
   listWorkers,
@@ -19,7 +19,7 @@ import {
   hoursByWorkerTable,
   hoursBySiteTable,
   payrollTable,
-  shiftReportTable,
+  reportLines,
   reportPeriodError,
   reportPhoneKey,
   type HoursBasis,
@@ -30,7 +30,6 @@ import {
 export const runtime = 'nodejs';
 
 const VALID_TYPES = [
-  'hours_shift',
   'hours_employee',
   'hours_location',
   'payroll',
@@ -126,23 +125,40 @@ export async function POST(req: Request) {
 
     const filteredAtt = filterAttendanceForReport(att, instLocById, { location: locations, employeePhone: employeePhones });
 
-    if (type === 'report_by_object' || type === 'report_by_person' || type === 'report_pivot') {
-      // The three spreadsheets in the company layout: same effective hours (rounding, Shabbat/holiday split) in each.
+    // What the hours are based on, and "Round times": the admin's choice for this report only. By plan there is nothing
+    // to round. Payroll, the pivot and the Summary table still count by check-ins and the rounding of the place.
+    const isSheetPerSiteOrWorker = type === 'report_by_object' || type === 'report_by_person';
+    const isHours = isSheetPerSiteOrWorker || type === 'hours_employee' || type === 'hours_location';
+    const basis: HoursBasis = isHours && (b.basis === 'planned' || b.basis === 'both') ? b.basis : 'actual';
+    const round = isHours && basis !== 'planned' && b.round === true;
+    const rounding = !isHours ? undefined : round ? 'half-hour' : 'off';
+
+    if (isSheetPerSiteOrWorker) {
+      const [places, assignments, manual] = await Promise.all([
+        listPlaces(gw),
+        basis === 'actual' ? [] : listAssignments(gw),
+        basis === 'actual' ? [] : listManualEntries(gw, { from, to }),
+      ]);
+      const lines = reportLines({
+        attendance: att, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ, basis, rounding,
+        assignments, manual, sites: locations, phones: employeePhones, now: Date.now(),
+      });
+      const period = { from, to };
+      const options = { basis, rounded: round };
+      const suffix = `${basis}${round ? ' rounded' : ''} ${from}..${to}.xlsx`;
+      if (type === 'report_by_object') return fileResponse(siteReportWorkbook(lines, period, options, locations), `report by-site ${suffix}`);
+      // The same key the rows use, so a chosen worker with no shifts still gets its (empty) sheet, once.
+      const chosenKeys = new Set(employeePhones.map(reportPhoneKey));
+      const chosen = workers.filter((w) => chosenKeys.has(reportPhoneKey(w.phone))).map((w) => ({ phone: reportPhoneKey(w.phone), name: w.name }));
+      return fileResponse(workerReportWorkbook(lines, period, options, chosen), `report by-worker ${suffix}`);
+    }
+
+    if (type === 'report_pivot') {
       const places = await listPlaces(gw);
       const shifts = buildReportShifts({
         attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ,
       });
-      const period = { from, to };
-      if (type === 'report_by_object') {
-        return fileResponse(siteReportWorkbook(shifts, period, locations), `report by-site ${from}..${to}.xlsx`);
-      }
-      if (type === 'report_by_person') {
-        // The same key the shifts use, so a chosen worker with no shifts still gets its (empty) sheet, once.
-        const chosenKeys = new Set(employeePhones.map(reportPhoneKey));
-        const chosen = workers.filter((w) => chosenKeys.has(reportPhoneKey(w.phone))).map((w) => ({ phone: reportPhoneKey(w.phone), name: w.name }));
-        return fileResponse(workerReportWorkbook(shifts, period, chosen), `report by-worker ${from}..${to}.xlsx`);
-      }
-      return fileResponse(pivotReportWorkbook(shifts, period), `report pivot ${from}..${to}.xlsx`);
+      return fileResponse(pivotReportWorkbook(shifts, { from, to }), `report pivot ${from}..${to}.xlsx`);
     }
 
     if (type === 'report_summary') {
@@ -152,31 +168,19 @@ export async function POST(req: Request) {
       return workbookResponse([sheet], from, to);
     }
 
-    // What the hours reports are based on, and "Round times": the admin's choice for this report only. By plan there is
-    // nothing to round. Payroll and the spreadsheets above still count by check-ins and the rounding of the place.
-    const isHours = type === 'hours_shift' || type === 'hours_employee' || type === 'hours_location';
-    const basis: HoursBasis = isHours && (b.basis === 'planned' || b.basis === 'both') ? b.basis : 'actual';
-    const round = isHours && basis !== 'planned' && b.round === true;
     // In the title, the file name and the tab, so that two versions of a report are never mixed up.
     const label = [type.replace(/_/g, ' '), basis !== 'actual' && basis, round && 'rounded'].filter(Boolean).join(' ');
 
     let header: string[];
     let rows: string[][];
-    let marks: TableMarks | undefined;
 
     // Every table goes through the one calculation (Shabbat/holiday hours and coefficient of the place). See hours-tables.ts.
     const places = await listPlaces(gw);
-    const rounding = !isHours ? undefined : round ? 'half-hour' : 'off';
     const hoursContext: HoursContext = {
       attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ, compare: b.compare === true, basis, rounding,
     };
 
-    if (type === 'hours_shift') {
-      const [assignments, manual] = basis === 'actual' ? [[], []] : await Promise.all([listAssignments(gw), listManualEntries(gw, { from, to })]);
-      const report = shiftReportTable({ ...hoursContext, attendance: att, assignments, manual, sites: locations, phones: employeePhones, now: Date.now() });
-      ({ header, rows } = report);
-      marks = { rounded: report.rounded, noRecord: report.noRecord, total: true };
-    } else if (type === 'hours_employee') {
+    if (type === 'hours_employee') {
       ({ header, rows } = hoursByWorkerTable(hoursContext));
     } else if (type === 'hours_location') {
       ({ header, rows } = hoursBySiteTable(hoursContext));
@@ -202,15 +206,13 @@ export async function POST(req: Request) {
 
     // The simple table reports can be downloaded as a real spreadsheet (no CSV encoding problems).
     if (b.format === 'xlsx') {
-      return fileResponse(tableWorkbook(label, `${label} ${from}..${to}`, header, rows, marks), `report ${label.replace(/ /g, '_')} ${from}..${to}.xlsx`);
+      return fileResponse(tableWorkbook(label, `${label} ${from}..${to}`, header, rows), `report ${label.replace(/ /g, '_')} ${from}..${to}.xlsx`);
     }
 
-    const name = `Report ${label.replace(/ /g, '_')} ${from}..${to}`.slice(0, 90);
-    // The shift report is only shown and downloaded: writing it to a tab would take one request per row.
-    if (type === 'hours_shift') return Response.json({ ok: true, name, header, rows, marks });
-    await writeReportTab(gw, name, header, rows);
+    const tab = `Report ${label.replace(/ /g, '_')} ${from}..${to}`.slice(0, 90);
+    await writeReportTab(gw, tab, header, rows);
 
-    return Response.json({ ok: true, name, tab: name, header, rows });
+    return Response.json({ ok: true, tab, header, rows });
   } catch (err) {
     console.error('reports route error:', err);
     return Response.json({ error: 'failed to generate report' }, { status: 503 });
