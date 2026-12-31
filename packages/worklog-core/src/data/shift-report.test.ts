@@ -171,6 +171,11 @@ test('Shabbat hours follow the times of the chosen basis, rounded ones included'
   assert.deepEqual(pick(run({ rounding: 'half-hour' }), 0, ['Actual Shabbat/holiday hours']), ['0:30']);
 });
 
+test('a shift saved without a readable end does not break the report', () => {
+  const r = report([inst('i1', { end: '' })], [att('i1', '15:20', '')], { basis: 'both', rounding: 'half-hour' });
+  assert.deepEqual(pick(r, 0, ['Planned hours', 'Actual start', 'Actual end']), ['', '15:30', '']);
+});
+
 test('a very short visit never gives negative hours', () => {
   for (const [a, b] of [['15:20', '15:21'], ['14:00', '14:30'], ['15:29', '15:46'], ['23:50', '23:55']]) {
     const r = report([inst('i1', { end: '23:10' })], [att('i1', a, b)], { rounding: 'half-hour' });

@@ -94,6 +94,8 @@ export function shiftReportTable(ctx: ShiftReportContext): ShiftReport {
     if (r.attendance && withActual) recorded(l, r, r.attendance);
     return l;
   };
+  /** When the planned shift ends; NaN when an old shift was saved without usable times. */
+  const planEnd = (r: ShiftRow) => (r.start && r.end ? shiftEndMs(r.date, r.start, r.end, ctx.tz) : NaN);
   /** Fills in the check-in and check-out as the report shows them. */
   const recorded = (l: Line, r: ShiftRow, a: Attendance): void => {
     const actual = l.visit?.actual;
@@ -112,7 +114,7 @@ export function shiftReportTable(ctx: ShiftReportContext): ShiftReport {
     if (!actual) l.notes.push(r.status === 'in_progress' ? 'On shift now' : 'No check-out');
     if (rounding && r.instanceId) {
       l.start = actual?.start ?? clock(roundCheckIn(localWallClockToUTC(r.date, r.start, ctx.tz), a.checkInAt));
-      l.end = actual?.end ?? clock(roundCheckOut(new Date(shiftEndMs(r.date, r.start, r.end, ctx.tz)).toISOString(), a.checkOutAt));
+      l.end = actual?.end ?? (Number.isFinite(planEnd(r)) ? clock(roundCheckOut(new Date(planEnd(r)).toISOString(), a.checkOutAt)) : checkOut);
       if (l.start !== checkIn) l.startWas = checkIn;
       if (l.end !== checkOut) l.endWas = checkOut;
     } else if (actual && actual.start !== checkIn) {
