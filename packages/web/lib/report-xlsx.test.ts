@@ -162,3 +162,21 @@ test('tableWorkbook: H:MM becomes a duration Excel can add up; a negative one st
   assert.equal(big.getCell('B3').numFmt, '[h]:mm', 'a site guarded round the clock passes 1000 hours a month');
   assert.equal(hm(big.getCell('B3')), '1440:05');
 });
+
+test('tableWorkbook: +H:MM is a duration too; rounded times are filled with a legend, missed shifts are red, the total is bold', async () => {
+  const { tableWorkbook, ROUNDED_LEGEND } = await import('./report-xlsx');
+  const header = ['Worker', 'Start', 'Hours', 'Difference'];
+  const rows = [['Dana', '15:00', '8:30', '+0:30'], ['No record', '15:00', '', ''], ['Total', '', '8:30', '+0:30']];
+  const ws = (await roundTrip(tableWorkbook('hours shift', 'title', header, rows, { rounded: [[0, 1]], noRecord: [1], total: true }))).worksheets[0];
+  assert.equal(ws.getCell('B2').value, ROUNDED_LEGEND);
+  assert.equal(ws.getCell('A3').value, 'Worker', 'the legend moves the header down one row');
+  const argb = (ref: string) => (ws.getCell(ref).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb;
+  assert.equal(argb('B4'), argb('A2'), 'the rounded time has the colour of the legend');
+  assert.equal(argb('C4'), undefined);
+  assert.equal(ws.getCell('D4').numFmt, '"+"[h]:mm');
+  assert.equal(hm(ws.getCell('D4')), '0:30');
+  assert.ok(ws.getCell('A5').font?.color?.argb);
+  assert.equal(ws.getCell('C6').font?.bold, true);
+  const plain = (await roundTrip(tableWorkbook('hours shift', 'title', header, rows, { rounded: [], noRecord: [], total: true }))).worksheets[0];
+  assert.equal(plain.getCell('A2').value, 'Worker', 'nothing rounded, no legend');
+});

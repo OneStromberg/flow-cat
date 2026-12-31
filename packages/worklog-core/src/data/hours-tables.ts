@@ -5,9 +5,9 @@ import type { ShiftAssignment } from './shift-assignments.ts';
 import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
 import { computePay, resolveAssignmentRate, type Adjustment, type WorkedItem } from './payroll.ts';
-import { createShiftCalculator, reportPhoneKey, type ReportShift } from './hours-report.ts';
+import { createShiftCalculator, reportPhoneKey, visitsOf, type HoursBasis, type ReportShift, type Visit } from './hours-report.ts';
 import type { ReportSheet } from './reports.ts';
-import { formatHM } from '../time/hours-text.ts';
+import { formatHM, formatHMDiff } from '../time/hours-text.ts';
 
 /**
  * The hours tables and the payroll. Every visit goes through the one shared calculation (the place's rounding, its
@@ -29,6 +29,10 @@ export interface HoursContext {
    * the shared calculation): the stored hours and the difference, and for payroll the pay by stored hours.
    */
   compare?: boolean;
+  /** Hours by worker and by site: what they are based on. Absent = check-ins. Payroll and Summary always use check-ins. */
+  basis?: HoursBasis;
+  /** The "Round times" choice of the report. Absent = the rounding set on the place or the worker (payroll, Summary). */
+  rounding?: 'off' | 'half-hour';
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -45,7 +49,7 @@ function shiftsOf(ctx: HoursContext): Array<{ attendance: Attendance; shift: Rep
 
 const text = (n: number) => String(n);
 /** Hours added up from the whole minutes each visit shows, so a total equals its lines and the spreadsheets. Pay uses the exact hours. */
-const totalHours = (list: ReportShift[], pick: (s: ReportShift) => number) => list.reduce((t, s) => t + Math.round(pick(s) * 60), 0) / 60;
+export const totalHours = (list: ReportShift[], pick: (s: ReportShift) => number) => list.reduce((t, s) => t + Math.round(pick(s) * 60), 0) / 60;
 const hoursText = (list: ReportShift[], pick: (s: ReportShift) => number) => formatHM(totalHours(list, pick));
 
 const COMPARE_HOURS_HEADER = ['Stored hours', 'Difference'];
@@ -56,29 +60,62 @@ function compareHours(list: ReportShift[]): string[] {
   return [formatHM(stored), formatHM(totalHours(list, (s) => s.hoursExact) - stored)];
 }
 
-export function hoursByWorkerTable(ctx: HoursContext): TableResult {
-  const byWorker = new Map<string, ReportShift[]>();
-  for (const { shift } of shiftsOf(ctx)) byWorker.set(shift.workerPhone, [...(byWorker.get(shift.workerPhone) ?? []), shift]);
-  const rows = [...byWorker.entries()]
-    .sort((x, y) => x[0].localeCompare(y[0]))
-    .map(([, list]) => {
-      const row = [list[0].workerName, hoursText(list, (s) => s.hoursExact), hoursText(list, (s) => s.premiumHoursExact)];
-      return ctx.compare ? [...row, ...compareHours(list)] : row;
-    });
-  const header = ['Worker', 'Hours', 'Shabbat/holiday hours'];
-  return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER] : header, rows };
+const minutes = (s: ReportShift) => Math.round(s.hoursExact * 60);
+/** Actual minus planned hours, over the visits that have both; a visit without a check-out or without a plan has nothing to compare. */
+export const totalDifference = (visits: Visit[]): number =>
+  visits.reduce((t, v) => t + (v.planned && v.actual ? minutes(v.actual) - minutes(v.planned) : 0), 0) / 60;
+export const notCompared = (visits: Visit[]): number => visits.filter((v) => !v.planned || !v.actual).length;
+
+const present = (list: Array<ReportShift | null>): ReportShift[] => list.filter((s): s is ReportShift => s !== null);
+
+/** Hours added up per worker or per site, by the chosen basis. */
+function hoursTable(ctx: HoursContext, first: string, by: { key: (s: ReportShift) => string; name: (s: ReportShift) => string; sorted: boolean }): TableResult {
+  const basis = ctx.basis ?? 'actual';
+  const groups = new Map<string, { name: string; visits: Visit[] }>();
+  for (const v of visitsOf(ctx)) {
+    const shift = basis === 'actual' ? v.actual : basis === 'planned' ? v.planned : v.planned ?? v.actual;
+    if (!shift) continue;
+    const group = groups.get(by.key(shift)) ?? { name: by.name(shift), visits: [] };
+    group.visits.push(v);
+    groups.set(by.key(shift), group);
+  }
+  const list = [...groups.entries()];
+  if (by.sorted) list.sort((x, y) => x[0].localeCompare(y[0]));
+
+  const hours = (l: ReportShift[]) => hoursText(l, (s) => s.hoursExact);
+  const premium = (l: ReportShift[]) => hoursText(l, (s) => s.premiumHoursExact);
+  const plannedOf = (visits: Visit[]) => present(visits.map((v) => v.planned));
+  const actualOf = (visits: Visit[]) => present(visits.map((v) => v.actual));
+  if (basis === 'both') {
+    return {
+      header: [first, 'Planned hours', 'Actual hours', 'Difference', 'Shifts not compared', 'Planned Shabbat/holiday hours', 'Actual Shabbat/holiday hours'],
+      rows: list.map(([, { name, visits }]) => {
+        const planned = plannedOf(visits);
+        const actual = actualOf(visits);
+        return [name, hours(planned), hours(actual), formatHMDiff(totalDifference(visits)), text(notCompared(visits)), premium(planned), premium(actual)];
+      }),
+    };
+  }
+  if (basis === 'planned') {
+    return {
+      header: [first, 'Planned hours', 'Shabbat/holiday hours'],
+      rows: list.map(([, { name, visits }]) => [name, hours(plannedOf(visits)), premium(plannedOf(visits))]),
+    };
+  }
+  return {
+    header: [first, 'Hours', 'Shabbat/holiday hours', ...(ctx.compare ? COMPARE_HOURS_HEADER : [])],
+    rows: list.map(([, { name, visits }]) => {
+      const actual = actualOf(visits);
+      return [name, hours(actual), premium(actual), ...(ctx.compare ? compareHours(actual) : [])];
+    }),
+  };
 }
 
-export function hoursBySiteTable(ctx: HoursContext): TableResult {
-  const bySite = new Map<string, ReportShift[]>();
-  for (const { shift } of shiftsOf(ctx)) bySite.set(shift.site, [...(bySite.get(shift.site) ?? []), shift]);
-  const rows = [...bySite.entries()].map(([site, list]) => {
-    const row = [site, hoursText(list, (s) => s.hoursExact), hoursText(list, (s) => s.premiumHoursExact)];
-    return ctx.compare ? [...row, ...compareHours(list)] : row;
-  });
-  const header = ['Location', 'Hours', 'Shabbat/holiday hours'];
-  return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER] : header, rows };
-}
+export const hoursByWorkerTable = (ctx: HoursContext): TableResult =>
+  hoursTable(ctx, 'Worker', { key: (s) => s.workerPhone, name: (s) => s.workerName, sorted: true });
+
+export const hoursBySiteTable = (ctx: HoursContext): TableResult =>
+  hoursTable(ctx, 'Location', { key: (s) => s.site, name: (s) => s.site, sorted: false });
 
 /**
  * The client "Summary table": per month and place, the hours, the Shabbat/holiday hours among them, the hours the

@@ -12,6 +12,9 @@ export function formatHM(hours: number | string): string {
   return `${mins < 0 ? '-' : ''}${Math.floor(abs / 60)}:${String(abs % 60).padStart(2, '0')}`;
 }
 
+/** A difference with its sign: 0.4 → "+0:24", -0.13 → "-0:08", 0 → "0:00". */
+export const formatHMDiff = (hours: number): string => (Math.round(hours * 60) > 0 ? '+' : '') + formatHM(hours);
+
 /** "8:30" → 8.5, "8" → 8, otherwise null. Decimals are refused: 8.30 could mean 8:30 or 8:18. */
 export function parseHM(text: string): number | null {
   const m = /^(\d{1,3})(?::([0-5]\d))?$/.exec(text.trim());

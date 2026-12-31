@@ -56,7 +56,6 @@ export interface WorkedTimes {
 export function effectiveWorkedTimes(args: {
   scheduledStart: string; scheduledEnd: string; checkIn: string; checkOut: string; rounding: RoundingRule;
 }): WorkedTimes {
-  const wholeMinute = (iso: string) => Math.round(Date.parse(iso) / 60000) * 60000;
   const ss = wholeMinute(args.scheduledStart);
   const se = wholeMinute(args.scheduledEnd);
   const ci = wholeMinute(args.checkIn);
@@ -69,6 +68,39 @@ export function effectiveWorkedTimes(args: {
   if (Number.isFinite(se) && Math.abs(co - se) <= tol) end = se;
   const hoursExact = Math.max(0, end - start) / 3600000;
   return { start: new Date(start).toISOString(), end: new Date(Math.max(start, end)).toISOString(), hours: r2(hoursExact), hoursExact };
+}
+
+const MINUTE = 60_000;
+const HALF_HOUR = 30;
+/** A deviation this long (minutes, inclusive) is ignored; from the next minute on it counts as the next half hour. */
+const IGNORED = 15;
+/** Leaving this long after the planned end (minutes, inclusive) still counts as the planned end. */
+const LATE_LEAVE = 20;
+
+const wholeMinute = (iso: string) => Math.round(Date.parse(iso) / MINUTE) * MINUTE;
+const nearestHalfHour = (mins: number) => HALF_HOUR * (Math.floor(mins / HALF_HOUR) + (mins % HALF_HOUR > IGNORED ? 1 : 0));
+
+/**
+ * "Round times" in the reports. Half hours are counted from the planned start and the planned end, not from the clock:
+ * a shift that starts at 15:10 rounds to 15:10, 15:40, 16:10.
+ *  - Check-in: before the planned start, by any amount, is the planned start; later is the nearest half hour.
+ *  - Check-out: before the planned end is the nearest half hour; up to 20 minutes after it is the planned end, and
+ *    later than that is the nearest half hour, which counts as worked.
+ * Without a planned time, or with an unreadable one, the recorded time comes back unchanged.
+ */
+export function roundCheckIn(scheduledStart: string, checkIn: string): string {
+  const plan = wholeMinute(scheduledStart);
+  const late = (wholeMinute(checkIn) - plan) / MINUTE;
+  if (!Number.isFinite(late)) return checkIn;
+  return new Date(plan + (late > 0 ? nearestHalfHour(late) * MINUTE : 0)).toISOString();
+}
+
+export function roundCheckOut(scheduledEnd: string, checkOut: string): string {
+  const plan = wholeMinute(scheduledEnd);
+  const over = (wholeMinute(checkOut) - plan) / MINUTE;
+  if (!Number.isFinite(over)) return checkOut;
+  const moved = over <= 0 ? -nearestHalfHour(-over) : over <= LATE_LEAVE ? 0 : nearestHalfHour(over);
+  return new Date(plan + moved * MINUTE).toISOString();
 }
 
 export interface HoursSplit {

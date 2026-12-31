@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { requireAdmin } from '../../../../lib/session';
 import { getGateway, COMPANY_TZ } from '../../../../lib/sheets';
-import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook, addTableRow } from '../../../../lib/report-xlsx';
+import { siteReportWorkbook, workerReportWorkbook, pivotReportWorkbook, tableWorkbook, addTableRow, type TableMarks } from '../../../../lib/report-xlsx';
 import {
   listAttendance,
   listWorkers,
@@ -10,6 +10,7 @@ import {
   listPlaces,
   listAdjustments,
   listAssignments,
+  listManualEntries,
   attendanceExceptions,
   writeReportTab,
   filterAttendanceForReport,
@@ -18,14 +19,18 @@ import {
   hoursByWorkerTable,
   hoursBySiteTable,
   payrollTable,
+  shiftReportTable,
   reportPeriodError,
   reportPhoneKey,
+  type HoursBasis,
+  type HoursContext,
   type ReportSheet,
 } from '@scourage/worklog-core';
 
 export const runtime = 'nodejs';
 
 const VALID_TYPES = [
+  'hours_shift',
   'hours_employee',
   'hours_location',
   'payroll',
@@ -147,16 +152,31 @@ export async function POST(req: Request) {
       return workbookResponse([sheet], from, to);
     }
 
+    // What the hours reports are based on, and "Round times": the admin's choice for this report only. By plan there is
+    // nothing to round. Payroll and the spreadsheets above still count by check-ins and the rounding of the place.
+    const isHours = type === 'hours_shift' || type === 'hours_employee' || type === 'hours_location';
+    const basis: HoursBasis = isHours && (b.basis === 'planned' || b.basis === 'both') ? b.basis : 'actual';
+    const round = isHours && basis !== 'planned' && b.round === true;
+    // In the title, the file name and the tab, so that two versions of a report are never mixed up.
+    const label = [type.replace(/_/g, ' '), basis !== 'actual' && basis, round && 'rounded'].filter(Boolean).join(' ');
+
     let header: string[];
     let rows: string[][];
+    let marks: TableMarks | undefined;
 
-    // The hours tables and the payroll count hours exactly like the spreadsheets: each visit through the one
-    // calculation (the place's rounding, its Shabbat/holiday hours and coefficient). See hours-tables.ts.
-    const needsHours = type === 'hours_employee' || type === 'hours_location' || type === 'payroll';
-    const places = needsHours || type === 'exceptions' ? await listPlaces(gw) : [];
-    const hoursContext = { attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ, compare: b.compare === true };
+    // Every table goes through the one calculation (Shabbat/holiday hours and coefficient of the place). See hours-tables.ts.
+    const places = await listPlaces(gw);
+    const rounding = !isHours ? undefined : round ? 'half-hour' : 'off';
+    const hoursContext: HoursContext = {
+      attendance: filteredAtt, instancesById: instById, places, workers, range: { from, to }, tz: COMPANY_TZ, compare: b.compare === true, basis, rounding,
+    };
 
-    if (type === 'hours_employee') {
+    if (type === 'hours_shift') {
+      const [assignments, manual] = basis === 'actual' ? [[], []] : await Promise.all([listAssignments(gw), listManualEntries(gw, { from, to })]);
+      const report = shiftReportTable({ ...hoursContext, attendance: att, assignments, manual, sites: locations, phones: employeePhones, now: Date.now() });
+      ({ header, rows } = report);
+      marks = { rounded: report.rounded, noRecord: report.noRecord, total: true };
+    } else if (type === 'hours_employee') {
       ({ header, rows } = hoursByWorkerTable(hoursContext));
     } else if (type === 'hours_location') {
       ({ header, rows } = hoursBySiteTable(hoursContext));
@@ -182,14 +202,15 @@ export async function POST(req: Request) {
 
     // The simple table reports can be downloaded as a real spreadsheet (no CSV encoding problems).
     if (b.format === 'xlsx') {
-      const title = `${type.replace(/_/g, ' ')} ${from}..${to}`;
-      return fileResponse(tableWorkbook(type.replace(/_/g, ' '), title, header, rows), `report ${type} ${from}..${to}.xlsx`);
+      return fileResponse(tableWorkbook(label, `${label} ${from}..${to}`, header, rows, marks), `report ${label.replace(/ /g, '_')} ${from}..${to}.xlsx`);
     }
 
-    const tab = `Report ${type} ${from}..${to}`.slice(0, 90);
-    await writeReportTab(gw, tab, header, rows);
+    const name = `Report ${label.replace(/ /g, '_')} ${from}..${to}`.slice(0, 90);
+    // The shift report is only shown and downloaded: writing it to a tab would take one request per row.
+    if (type === 'hours_shift') return Response.json({ ok: true, name, header, rows, marks });
+    await writeReportTab(gw, name, header, rows);
 
-    return Response.json({ ok: true, tab, header, rows });
+    return Response.json({ ok: true, name, tab: name, header, rows });
   } catch (err) {
     console.error('reports route error:', err);
     return Response.json({ error: 'failed to generate report' }, { status: 503 });
