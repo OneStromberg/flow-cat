@@ -32,7 +32,7 @@ test('listPlaces parses rows including coordless legacy places', async () => {
   });
   const ps = await listPlaces(g);
   assert.equal(ps.length, 2);
-  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', contactName: '', contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', rest: { enabled: false, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, billingMultiplier: 1, days: [] }, countNight: false, briefing: { howToGetIn: '', qrPoints: '', patrol: '', other: '', videoUrl: '', photos: [] }, baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
+  assert.deepEqual(ps[0], { name: 'Warehouse', active: true, lat: '32.1', lng: '34.8', placeId: 'ChIJ1', address: '1 St', client: '', geofenceRadiusM: '100', contact: '', contactName: '', contactPhone: '', arriveEarlyMins: '', roundShiftTimes: false, roundMaxMins: '', rest: { shabbat: false, holidays: false, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, billingMultiplier: 1, days: [] }, countNight: false, briefing: { howToGetIn: '', qrPoints: '', patrol: '', other: '', videoUrl: '', photos: [] }, baseRate: '', requiredAttributes: [], notes: '', graceMins: '' });
   assert.equal(ps[1].active, false);
   assert.equal(ps[1].lat, '');
 });
@@ -334,18 +334,18 @@ test('places: rounding setting is stored, read back, and needs a threshold when 
 test('Shabbat & holiday hours are stored per place: off until set, kept when a form leaves them out', async () => {
   const g = createMemoryGateway({ Places: [['place_name', 'active']] });
   await addPlace(g, emptyInput);
-  assert.equal((await listPlaces(g))[0].rest.enabled, false, 'a new place counts nothing');
+  assert.equal((await listPlaces(g))[0].rest.shabbat || (await listPlaces(g))[0].rest.holidays, false, 'a new place counts nothing');
 
-  const rest = { enabled: true, weeklyStart: 'Fri 17:00', weeklyEnd: 'Sat 20:00', multiplier: 2, billingMultiplier: 1.5, days: [{ label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 1.75 }] };
+  const rest = { shabbat: true, holidays: true, weeklyStart: 'Fri 17:00', weeklyEnd: 'Sat 20:00', multiplier: 2, billingMultiplier: 1.5, days: [{ label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 1.75 }] };
   assert.equal((await updatePlace(g, 'Site', { ...emptyInput, rest })).ok, true);
   assert.deepEqual((await listPlaces(g))[0].rest, rest);
 
   await updatePlace(g, 'Site', { ...emptyInput, notes: 'edited elsewhere' });
   assert.deepEqual((await listPlaces(g))[0].rest, rest, 'an update that does not mention it keeps it');
 
-  await updatePlace(g, 'Site', { ...emptyInput, rest: { ...rest, enabled: false } });
+  await updatePlace(g, 'Site', { ...emptyInput, rest: { ...rest, shabbat: false, holidays: false } });
   const off = (await listPlaces(g))[0].rest;
-  assert.deepEqual([off.enabled, off.weeklyStart, off.days.length], [false, 'Fri 17:00', 1], 'switching it off keeps the hours for later');
+  assert.deepEqual([off.shabbat, off.holidays, off.weeklyStart, off.days.length], [false, false, 'Fri 17:00', 1], 'switching it off keeps the hours for later');
 
   const g2 = createMemoryGateway({ Places: [['place_name', 'active']] });
   await addPlace(g2, { ...emptyInput, name: 'Other', rest });

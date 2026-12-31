@@ -25,7 +25,7 @@ const DASH: TimeCell = { text: '–', look: '', was: '' };
 
 /** A special day typed in at the site itself marks the site's rows on every date it touches. */
 function siteDay(p: Place | undefined, date: string): string {
-  if (!p?.rest.enabled) return '';
+  if (!p?.rest.holidays) return '';
   const d = p.rest.days.find((x) => (parseLocalDateTime(x.start)?.date ?? '9') <= date && (parseLocalDateTime(x.end)?.date ?? '') >= date);
   return d ? d.label || 'Special day' : '';
 }

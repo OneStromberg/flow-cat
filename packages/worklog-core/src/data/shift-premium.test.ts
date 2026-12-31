@@ -5,27 +5,36 @@ import { parseShiftPremium, serializeShiftPremium, validateShiftPremium, isShift
 import { generateInstances, listInstances, updateInstance, applyTemplatePremium } from './shift-instances.ts';
 import { addTemplate, updateTemplate, listTemplates, copyTemplate } from './shift-templates.ts';
 
-test('a shift value is empty (follow the place), off, or on with a coefficient of 150–200%', () => {
-  assert.deepEqual(parseShiftPremium(''), { mode: 'follow', multiplier: 1.5 });
-  assert.deepEqual(parseShiftPremium(undefined), { mode: 'follow', multiplier: 1.5 });
-  assert.deepEqual(parseShiftPremium('off'), { mode: 'off', multiplier: 1.5 });
-  assert.deepEqual(parseShiftPremium('on:1.75'), { mode: 'on', multiplier: 1.75 });
+const follow = { all: null, shabbat: '', holidays: '' };
+
+test('a shift value: empty follows the place, each of the two can be on or off, or every hour counts at a coefficient', () => {
+  assert.deepEqual(parseShiftPremium(''), follow);
+  assert.deepEqual(parseShiftPremium(undefined), follow);
+  assert.deepEqual(parseShiftPremium('shabbat:on'), { ...follow, shabbat: 'on' });
+  assert.deepEqual(parseShiftPremium('holidays:off'), { ...follow, holidays: 'off' });
+  assert.deepEqual(parseShiftPremium('shabbat:off,holidays:on'), { all: null, shabbat: 'off', holidays: 'on' });
+  // Saved before the two were split: they keep their effect.
+  assert.deepEqual(parseShiftPremium('off'), { all: null, shabbat: 'off', holidays: 'off' });
+  assert.deepEqual(parseShiftPremium(' OFF '), { all: null, shabbat: 'off', holidays: 'off' });
+  assert.deepEqual(parseShiftPremium('on:1.75'), { ...follow, all: 1.75 });
   // Anything unreadable or out of range follows the place rather than guessing.
-  for (const bad of ['on', 'on:3', 'on:1.2', 'on:x', 'maybe', 'OFF!']) assert.equal(parseShiftPremium(bad).mode, 'follow', bad);
-  assert.equal(parseShiftPremium(' OFF ').mode, 'off');
+  for (const bad of ['on', 'on:3', 'on:1.2', 'on:x', 'maybe', 'OFF!', 'shabbat', 'shabbat:yes', 'shabbat:on;holidays:on', 'shabbat:on,maybe']) assert.deepEqual(parseShiftPremium(bad), follow, bad);
 
-  assert.equal(serializeShiftPremium({ mode: 'follow', multiplier: 1.5 }), '');
-  assert.equal(serializeShiftPremium({ mode: 'off', multiplier: 2 }), 'off');
-  assert.equal(serializeShiftPremium({ mode: 'on', multiplier: 2 }), 'on:2');
-
-  assert.equal(isShiftPremiumValue(''), true);
-  assert.equal(isShiftPremiumValue('off'), true);
-  assert.equal(isShiftPremiumValue('on:1.5'), true);
-  assert.equal(isShiftPremiumValue('on:2.5'), false);
-  assert.equal(isShiftPremiumValue('whatever'), false);
+  for (const stored of ['', 'off', 'on:2', 'shabbat:on', 'shabbat:off', 'holidays:on', 'holidays:off', 'shabbat:on,holidays:on', 'shabbat:on,holidays:off', 'shabbat:off,holidays:on']) {
+    assert.equal(serializeShiftPremium(parseShiftPremium(stored)), stored);
+    assert.equal(isShiftPremiumValue(stored), true, stored);
+  }
+  for (const bad of ['on:2.5', 'whatever', 'shabbat:maybe']) assert.equal(isShiftPremiumValue(bad), false, bad);
 });
 
-test('validateShiftPremium: the admin\'s choice becomes the stored value; "on" without a coefficient is 150%', () => {
+test("validateShiftPremium: the admin's choice becomes the stored value; every hour without a coefficient is 150%", () => {
+  const each = (shabbat: unknown, holidays: unknown) => validateShiftPremium({ mode: 'each', shabbat, holidays });
+  assert.deepEqual(each('', ''), { ok: true, value: '' });
+  assert.deepEqual(each('on', ''), { ok: true, value: 'shabbat:on' });
+  assert.deepEqual(each('off', 'on'), { ok: true, value: 'shabbat:off,holidays:on' });
+  assert.deepEqual(each('off', 'off'), { ok: true, value: 'off' });
+  for (const [a, b] of [['yes', ''], ['', 'maybe'], [undefined, ''], ['', true]]) assert.equal(each(a, b).ok, false, `${a} ${b}`);
+  // What a page opened before the update sends.
   assert.deepEqual(validateShiftPremium({ mode: 'follow' }), { ok: true, value: '' });
   assert.deepEqual(validateShiftPremium({ mode: 'off' }), { ok: true, value: 'off' });
   assert.deepEqual(validateShiftPremium({ mode: 'on' }), { ok: true, value: 'on:1.5' });

@@ -26,8 +26,8 @@ export { loadCities } from './data/cities.ts';
 export { premiumCheck, type PremiumCheckRow } from './data/premium-check.ts';
 export { isNightSetting, NIGHT_NORM_HOURS } from './data/night-shift.ts';
 export {
-  parseShiftPremium, serializeShiftPremium, validateShiftPremium, isShiftPremiumValue, DEFAULT_ON_MULTIPLIER,
-  type ShiftPremium, type ShiftPremiumMode,
+  parseShiftPremium, serializeShiftPremium, validateShiftPremium, isShiftPremiumValue, restForShift, DEFAULT_ON_MULTIPLIER,
+  type ShiftPremium, type ShiftChoice,
 } from './data/shift-premium.ts';
 export { cityOptions, cityName, canonicalCity, type CityLang, type CityOption } from './data/israel-localities.ts';export { appendWorkLog } from './data/worklogs.ts';
 export { normalizePhone, toE164 } from './data/phone.ts';

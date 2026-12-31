@@ -2,8 +2,8 @@ import type { Attendance } from './attendance.ts';
 import type { ShiftInstance } from './shift-instances.ts';
 import type { Place } from './places.ts';
 import type { Worker } from './workers.ts';
-import { placeRestIntervals, type Interval } from './place-rest.ts';
-import { parseShiftPremium } from './shift-premium.ts';
+import { placeRestIntervals, type Interval, type PlaceRest } from './place-rest.ts';
+import { parseShiftPremium, restForShift } from './shift-premium.ts';
 import { countsNight, nightOvertime } from './night-shift.ts';
 import { effectiveWorkedTimes, resolveRounding, roundCheckIn, roundCheckOut, splitPremiumHours, NO_ROUNDING } from './effective-hours.ts';
 import { normalizePhone } from './phone.ts';
@@ -24,9 +24,11 @@ export interface ReportShift {
   holidayHours: number;
   /** Hours the visit pays: regular hours plus premium hours times their coefficient. */
   paidHours: number;
-  /** The hours, the premium hours and the paid hours unrounded: totals and pay add these up and round once. */
+  /** The hours, the premium hours (with the two parts) and the paid hours unrounded: totals and pay add these up and round once. */
   hoursExact: number;
   premiumHoursExact: number;
+  shabbatHoursExact: number;
+  holidayHoursExact: number;
   paidHoursExact: number;
   /** Hours above the norm of a night shift; absent when the visit is not a night shift, or its place and shift do not count them. */
   overtime?: number;
@@ -108,14 +110,14 @@ export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance)
   const workerByPhone = new Map(args.workers.map((w) => [njoin(w.phone), w]));
   const rangeStartMs = Date.parse(localWallClockToUTC(addDays(args.range.from, -1), '00:00', tz));
   const rangeEndMs = Date.parse(localWallClockToUTC(addDays(args.range.to, 2), '00:00', tz));
-  // Each place has its own Shabbat/holiday setting; work it out once per place.
-  const intervalsByPlace = new Map<string, Interval[]>();
-  const intervalsFor = (place: Place | undefined): Interval[] => {
-    if (!place) return [];
-    let list = intervalsByPlace.get(place.name);
+  // Each place has its own Shabbat and holiday setting; work it out once per place and choice of the two.
+  const intervalsBySetting = new Map<string, Interval[]>();
+  const intervalsFor = (place: Place | undefined, rest: PlaceRest): Interval[] => {
+    const key = `${rest.shabbat}|${rest.holidays}|${place?.name ?? ''}`;
+    let list = intervalsBySetting.get(key);
     if (!list) {
-      list = placeRestIntervals(place.rest, rangeStartMs, rangeEndMs, tz);
-      intervalsByPlace.set(place.name, list);
+      list = placeRestIntervals(rest, rangeStartMs, rangeEndMs, tz);
+      intervalsBySetting.set(key, list);
     }
     return list;
   };
@@ -133,14 +135,12 @@ export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance)
   };
   /** The hours between two times, split by the windows of the place or by the shift's own setting. */
   const count = (start: string, end: string, inst: ShiftInstance | undefined, place: Place | undefined) => {
-    // A shift can override its place: "don't count" removes every window, "count all hours" makes the whole visit
-    // premium at the shift's coefficient (even at a place that counts nothing).
-    const override = parseShiftPremium(inst?.premium);
-    const windows: Interval[] = override.mode === 'off'
-      ? []
-      : override.mode === 'on'
-        ? [{ kind: 'holiday', start: Date.parse(start), end: Date.parse(end), multiplier: override.multiplier }]
-        : intervalsFor(place);
+    // A shift can override its place: count or not count Shabbat and holidays, each on its own, or make the whole
+    // visit premium at the shift's coefficient (even at a place that counts nothing).
+    const own = parseShiftPremium(inst?.premium);
+    const windows: Interval[] = own.all !== null
+      ? [{ kind: 'holiday', start: Date.parse(start), end: Date.parse(end), multiplier: own.all }]
+      : intervalsFor(place, restForShift(place?.rest, own));
     const split = splitPremiumHours(start, end, windows);
     const overtime = countsNight(inst?.night, place) ? nightOvertime(Date.parse(start), Date.parse(end), tz) : undefined;
     return {
@@ -154,6 +154,8 @@ export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance)
       paidHours: split.paidHours,
       hoursExact: split.totalHoursExact,
       premiumHoursExact: split.premiumHoursExact,
+      shabbatHoursExact: split.shabbatHoursExact,
+      holidayHoursExact: split.holidayHoursExact,
       paidHoursExact: split.paidHoursExact,
       ...(overtime === undefined ? {} : { overtime }),
     };
@@ -192,7 +194,7 @@ export function createVisitCounter(args: CounterArgs): { actual: (a: Attendance)
         const overtime = countsNight(inst?.night, place) ? nightOvertime(Date.parse(from), Date.parse(to), tz, exact) : undefined;
         return {
           ...base, start: '', end: '', hours, regularHours: hours, premiumHours: 0, shabbatHours: 0, holidayHours: 0, paidHours: hours,
-          hoursExact: exact, premiumHoursExact: 0, paidHoursExact: exact, storedHours: exact,
+          hoursExact: exact, premiumHoursExact: 0, shabbatHoursExact: 0, holidayHoursExact: 0, paidHoursExact: exact, storedHours: exact,
           ...(overtime === undefined ? {} : { overtime }),
         };
       }

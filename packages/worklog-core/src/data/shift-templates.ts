@@ -11,7 +11,7 @@ export interface ShiftTemplate {
   id: string; location: string; label: string; days: string[];
   start: string; end: string; headcount: number; validFrom: string; validTo: string; active: boolean;
   rate: string; instructions: string; dayTimes: DayTime[]; selfieStart: boolean; selfieEnd: boolean;
-  /** Shabbat/holiday default of the shifts made from this template: '' = follow the place, 'off', 'on:<coefficient>'. */
+  /** Shabbat/holiday default of the shifts made from this template: '' = follow the place, see shift-premium.ts. */
   premium?: string;
   /** Night shift default of the shifts made from this template: '' = follow the place, 'on', 'off'. */
   night?: string;

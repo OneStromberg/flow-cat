@@ -52,6 +52,10 @@ const text = (n: number) => String(n);
 const totalHours = (list: ReportShift[], pick: (s: ReportShift) => number) => list.reduce((t, s) => t + Math.round(pick(s) * 60), 0) / 60;
 const hoursText = (list: ReportShift[], pick: (s: ReportShift) => number) => formatHM(totalHours(list, pick));
 
+/** Shabbat and holiday hours, a column each: an hour is in one of them at most, and regular hours are the rest. */
+const PREMIUM_HEADER = ['Shabbat hours', 'Holiday hours'];
+const premiumText = (list: ReportShift[]) => [hoursText(list, (s) => s.shabbatHoursExact), hoursText(list, (s) => s.holidayHoursExact)];
+
 const COMPARE_HOURS_HEADER = ['Stored hours', 'Difference'];
 
 /** The stored hours of the same visits and the difference, new minus stored (both as shown, to the minute). */
@@ -83,30 +87,30 @@ function hoursTable(ctx: HoursContext, first: string, by: { key: (s: ReportShift
   if (by.sorted) list.sort((x, y) => x[0].localeCompare(y[0]));
 
   const hours = (l: ReportShift[]) => hoursText(l, (s) => s.hoursExact);
-  const premium = (l: ReportShift[]) => hoursText(l, (s) => s.premiumHoursExact);
   const plannedOf = (visits: Visit[]) => present(visits.map((v) => v.planned));
   const actualOf = (visits: Visit[]) => present(visits.map((v) => v.actual));
   if (basis === 'both') {
     return {
-      header: [first, 'Planned hours', 'Actual hours', 'Difference', 'Shifts not compared', 'Planned Shabbat/holiday hours', 'Actual Shabbat/holiday hours'],
+      header: [first, 'Planned hours', 'Actual hours', 'Difference', 'Shifts not compared', ...PREMIUM_HEADER.flatMap((h) => [`Planned ${h}`, `Actual ${h}`])],
       rows: list.map(([, { name, visits }]) => {
         const planned = plannedOf(visits);
         const actual = actualOf(visits);
-        return [name, hours(planned), hours(actual), formatHMDiff(totalDifference(visits)), text(notCompared(visits)), premium(planned), premium(actual)];
+        const [plannedPremium, actualPremium] = [premiumText(planned), premiumText(actual)];
+        return [name, hours(planned), hours(actual), formatHMDiff(totalDifference(visits)), text(notCompared(visits)), ...PREMIUM_HEADER.flatMap((_, i) => [plannedPremium[i], actualPremium[i]])];
       }),
     };
   }
   if (basis === 'planned') {
     return {
-      header: [first, 'Planned hours', 'Shabbat/holiday hours'],
-      rows: list.map(([, { name, visits }]) => [name, hours(plannedOf(visits)), premium(plannedOf(visits))]),
+      header: [first, 'Planned hours', ...PREMIUM_HEADER],
+      rows: list.map(([, { name, visits }]) => [name, hours(plannedOf(visits)), ...premiumText(plannedOf(visits))]),
     };
   }
   return {
-    header: [first, 'Hours', 'Shabbat/holiday hours', ...(ctx.compare ? COMPARE_HOURS_HEADER : [])],
+    header: [first, 'Hours', ...PREMIUM_HEADER, ...(ctx.compare ? COMPARE_HOURS_HEADER : [])],
     rows: list.map(([, { name, visits }]) => {
       const actual = actualOf(visits);
-      return [name, hours(actual), premium(actual), ...(ctx.compare ? compareHours(actual) : [])];
+      return [name, hours(actual), ...premiumText(actual), ...(ctx.compare ? compareHours(actual) : [])];
     }),
   };
 }
@@ -118,7 +122,7 @@ export const hoursBySiteTable = (ctx: HoursContext): TableResult =>
   hoursTable(ctx, 'Location', { key: (s) => s.site, name: (s) => s.site, sorted: false });
 
 /**
- * The client "Summary table": per month and place, the hours, the Shabbat/holiday hours among them, the hours the
+ * The client "Summary table": per month and place, the hours, the Shabbat and the holiday hours among them, the hours the
  * client is billed for, the billing rate and the amount. Billable hours = regular hours + premium hours × the
  * place's coefficient for the client (100% unless set), so the client pays the premium only where it was agreed.
  */
@@ -141,17 +145,17 @@ export function summarySheet(ctx: HoursContext): ReportSheet {
       const billable = list.reduce((t, s) => t + s.hoursExact + s.premiumHoursExact * (client - 1), 0);
       const rate = place?.baseRate ?? '';
       const amount = r2(billable * (Number(rate) || 0));
-      rows.push([month, site, hoursText(list, (s) => s.hoursExact), hoursText(list, (s) => s.premiumHoursExact), formatHM(billable), rate, text(amount)]);
+      rows.push([month, site, hoursText(list, (s) => s.hoursExact), ...premiumText(list), formatHM(billable), rate, text(amount)]);
       rollup.set(site, (rollup.get(site) ?? 0) + amount);
       grand += amount;
     }
   }
-  for (const [site, amount] of rollup) rows.push([site, '', '', '', '', '', text(r2(amount))]);
-  rows.push(['Total', '', '', '', '', '', text(r2(grand))]);
+  for (const [site, amount] of rollup) rows.push([site, '', '', '', '', '', '', text(r2(amount))]);
+  rows.push(['Total', '', '', '', '', '', '', text(r2(grand))]);
   return {
     name: 'Summary',
     title: 'Client / Selected places',
-    header: ['Date', 'Place', 'Hours', 'Shabbat/holiday hours', 'Billable hours', 'Rate', 'Total amount'],
+    header: ['Date', 'Place', 'Hours', ...PREMIUM_HEADER, 'Billable hours', 'Rate', 'Total amount'],
     rows,
   };
 }
@@ -171,7 +175,8 @@ export interface PayrollRow {
   name: string;
   structure: string;
   hours: number;
-  premiumHours: number;
+  shabbatHours: number;
+  holidayHours: number;
   gross: number;
   bonuses: number;
   penalties: number;
@@ -223,7 +228,8 @@ export function payrollRows(ctx: PayrollContext): PayrollRow[] {
         name: w.name,
         structure: 'hourly',
         hours: totalHours(shifts, (s) => s.hoursExact),
-        premiumHours: totalHours(shifts, (s) => s.premiumHoursExact),
+        shabbatHours: totalHours(shifts, (s) => s.shabbatHoursExact),
+        holidayHours: totalHours(shifts, (s) => s.holidayHoursExact),
         gross: breakdown.gross,
         bonuses: breakdown.bonuses,
         penalties: breakdown.penalties,
@@ -236,9 +242,9 @@ export function payrollRows(ctx: PayrollContext): PayrollRow[] {
 
 export function payrollTable(ctx: PayrollContext): TableResult {
   const rows = payrollRows(ctx).map((p) => {
-    const row = [p.name, p.structure, formatHM(p.hours), formatHM(p.premiumHours), text(p.gross), text(p.bonuses), text(p.penalties), text(p.net)];
+    const row = [p.name, p.structure, formatHM(p.hours), formatHM(p.shabbatHours), formatHM(p.holidayHours), text(p.gross), text(p.bonuses), text(p.penalties), text(p.net)];
     return ctx.compare ? [...row, ...compareHours(p.shifts), text(p.storedGross), text(r2(p.gross - p.storedGross))] : row;
   });
-  const header = ['Worker', 'Structure', 'Hours', 'Shabbat/holiday hours', 'Gross', 'Bonuses', 'Penalties', 'Net'];
+  const header = ['Worker', 'Structure', 'Hours', ...PREMIUM_HEADER, 'Gross', 'Bonuses', 'Penalties', 'Net'];
   return { header: ctx.compare ? [...header, ...COMPARE_HOURS_HEADER, 'Gross by stored hours', 'Gross difference'] : header, rows };
 }

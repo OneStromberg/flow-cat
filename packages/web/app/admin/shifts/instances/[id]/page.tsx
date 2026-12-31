@@ -62,6 +62,7 @@ export default async function InstancePage({
         workers={workers}
         role={tpl?.label ?? ''}
         instructions={tpl?.instructions ?? ''}
+        rest={admin.role === 'admin' ? place?.rest : undefined}
         isAdmin={admin.role === 'admin'}
       />
     </main>

@@ -2,8 +2,8 @@ import { localWallClockToUTC, todayISO } from '../time/dates.ts';
 
 /**
  * Premium-pay hours of one place: the weekly rest (Shabbat) and any single days (a holiday that is not on the
- * religious calendar, an election day…). Every place has its own setting, and nothing is counted until the
- * place's "Count Shabbat & holiday hours" box is on. Stored as JSON in one Places column.
+ * religious calendar, an election day…). Every place has its own setting with a box for each of the two; hours whose
+ * box is off are regular hours, and both start off. Stored as JSON in one Places column.
  *
  *   weekly → "Fri 16:00" to "Sun 04:00" (company wall-clock time; repeats every week)
  *   a day  → "2026-12-25 16:00" to "2026-12-26 20:00" (entered by hand)
@@ -18,7 +18,10 @@ export interface RestDay {
 }
 
 export interface PlaceRest {
-  enabled: boolean;
+  /** "Count Shabbat hours": the weekly window. */
+  shabbat: boolean;
+  /** "Count holiday hours": the days below. */
+  holidays: boolean;
   weeklyStart: string;
   weeklyEnd: string;
   /** What workers are paid in the windows (1.5 = 150%). */
@@ -40,8 +43,8 @@ export const MAX_REST_DAYS = 100;
 const MAX_LABEL = 80;
 const MAX_CELL = 45000; // a sheet cell holds 50,000 characters
 
-/** What the form starts from when the box is first ticked: a place's own setting is always entered by an admin. */
-export const DEFAULT_REST: PlaceRest = { enabled: false, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, billingMultiplier: 1, days: [] };
+/** What the form starts from when a box is first ticked: a place's own setting is always entered by an admin. */
+export const DEFAULT_REST: PlaceRest = { shabbat: false, holidays: false, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, billingMultiplier: 1, days: [] };
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -69,6 +72,12 @@ const validMultiplier = (n: number) => Number.isFinite(n) && n >= MIN_REST_MULTI
 const validBilling = (n: number) => Number.isFinite(n) && n >= MIN_BILLING_MULTIPLIER - 1e-9 && n <= MAX_BILLING_MULTIPLIER + 1e-9;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
+/** The two boxes. A setting saved (or a page opened) while there was one box for both has only `enabled`: it counts for both. */
+const boxes = (o: Record<string, unknown>) => {
+  const box = (v: unknown) => (typeof v === 'boolean' ? v : o.enabled === true);
+  return { shabbat: box(o.shabbat), holidays: box(o.holidays) };
+};
+
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 /** Reads the stored JSON; anything unreadable counts as "not counted". Invalid parts fall back to the starting values. */
@@ -91,7 +100,7 @@ export function parseRest(json: string | undefined | null): PlaceRest {
     }
     days.sort((a, b) => a.start.localeCompare(b.start));
     return {
-      enabled: o.enabled === true,
+      ...boxes(o),
       weeklyStart: normWeekly(str(o.weeklyStart, 20)) ?? DEFAULT_REST.weeklyStart,
       weeklyEnd: normWeekly(str(o.weeklyEnd, 20)) ?? DEFAULT_REST.weeklyEnd,
       multiplier: validMultiplier(mult) ? r3(mult) : DEFAULT_REST.multiplier,
@@ -104,11 +113,14 @@ export function parseRest(json: string | undefined | null): PlaceRest {
   }
 }
 
-/** JSON for the sheet cell; '' while the place has never had a setting. */
+/**
+ * JSON for the sheet cell; '' while the place has never had a setting. The old single box goes with it, so that the
+ * version before the two boxes still counts such a place if the app is ever rolled back.
+ */
 export function serializeRest(r: PlaceRest): string {
-  const untouched = !r.enabled && r.days.length === 0 && r.weeklyStart === DEFAULT_REST.weeklyStart
+  const untouched = !r.shabbat && !r.holidays && r.days.length === 0 && r.weeklyStart === DEFAULT_REST.weeklyStart
     && r.weeklyEnd === DEFAULT_REST.weeklyEnd && r.multiplier === DEFAULT_REST.multiplier && r.billingMultiplier === DEFAULT_REST.billingMultiplier;
-  return untouched ? '' : JSON.stringify(r);
+  return untouched ? '' : JSON.stringify({ enabled: r.shabbat || r.holidays, ...r });
 }
 
 /** Checks an admin's submission and returns the clean setting, or the field errors. */
@@ -148,7 +160,7 @@ export function validateRest(input: unknown): { ok: true; value: PlaceRest } | {
 
   if (Object.keys(errors).length) return { ok: false, errors };
   const value: PlaceRest = {
-    enabled: o.enabled === true, weeklyStart: weeklyStart!, weeklyEnd: weeklyEnd!, multiplier: r3(multiplier), billingMultiplier: r3(billingMultiplier), days,
+    ...boxes(o), weeklyStart: weeklyStart!, weeklyEnd: weeklyEnd!, multiplier: r3(multiplier), billingMultiplier: r3(billingMultiplier), days,
   };
   if (serializeRest(value).length > MAX_CELL) return { ok: false, errors: { restDays: 'The setting is too long' } };
   return { ok: true, value };
@@ -163,12 +175,12 @@ function dowOf(date: string): number {
   return new Date(`${date}T00:00:00Z`).getUTCDay();
 }
 
-/** The concrete intervals (epoch ms) of a place's premium hours that touch [fromMs, toMs]; none while the box is off. */
+/** The concrete intervals (epoch ms) of a place's premium hours that touch [fromMs, toMs]: special days and the weekly rest, each while its box is on. */
 export function placeRestIntervals(rest: PlaceRest | undefined, fromMs: number, toMs: number, tz: string): Interval[] {
-  if (!rest || !rest.enabled) return [];
+  if (!rest) return [];
   const out: Interval[] = [];
 
-  for (const d of rest.days) {
+  for (const d of rest.holidays ? rest.days : []) {
     const s = parseLocalDateTime(d.start);
     const e = parseLocalDateTime(d.end);
     if (!s || !e) continue;
@@ -181,7 +193,7 @@ export function placeRestIntervals(rest: PlaceRest | undefined, fromMs: number, 
 
   const s = parseWeeklyTime(rest.weeklyStart);
   const e = parseWeeklyTime(rest.weeklyEnd);
-  if (!s || !e) return out;
+  if (!rest.shabbat || !s || !e) return out;
   let delta = (e.dow - s.dow + 7) % 7;
   if (delta === 0 && e.hhmm <= s.hhmm) delta = 7;
   // A weekly window that began up to a week before the range may still be running into it.

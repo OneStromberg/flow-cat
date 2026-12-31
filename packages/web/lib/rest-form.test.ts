@@ -3,19 +3,19 @@ import assert from 'node:assert/strict';
 import { validateRest, parseRest, serializeRest, DEFAULT_REST, type PlaceRest } from '@scourage/worklog-core';
 import { EMPTY_REST, restToForm, formToRest } from './rest-form';
 
-test('a new place starts with the box off and the usual hours ready to edit', () => {
-  assert.equal(EMPTY_REST.enabled, false);
+test('a new place starts with both boxes off and the usual hours ready to edit', () => {
+  assert.equal(EMPTY_REST.shabbat || EMPTY_REST.holidays, false);
   assert.deepEqual(restToForm(DEFAULT_REST), EMPTY_REST);
 });
 
 test('the form round-trips a stored setting: coefficient shown as a percent, hours split into day and time', () => {
   const stored: PlaceRest = {
-    enabled: true, weeklyStart: 'Fri 17:30', weeklyEnd: 'Sat 20:00', multiplier: 1.75, billingMultiplier: 1.25,
+    shabbat: true, holidays: false, weeklyStart: 'Fri 17:30', weeklyEnd: 'Sat 20:00', multiplier: 1.75, billingMultiplier: 1.25,
     days: [{ label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 }],
   };
   const form = restToForm(stored);
   assert.deepEqual(form, {
-    enabled: true, startDay: 'Fri', startTime: '17:30', endDay: 'Sat', endTime: '20:00', percent: '175', billingPercent: '125',
+    shabbat: true, holidays: false, startDay: 'Fri', startTime: '17:30', endDay: 'Sat', endTime: '20:00', percent: '175', billingPercent: '125',
     days: [{ label: 'Election day', startDate: '2027-03-02', startTime: '07:00', endDate: '2027-03-02', endTime: '22:00', percent: '200' }],
   });
   const sent = validateRest(JSON.parse(JSON.stringify(formToRest(form))));
@@ -24,7 +24,7 @@ test('the form round-trips a stored setting: coefficient shown as a percent, hou
 });
 
 test('a blank or out-of-range coefficient, or a day without a date, is refused by the server rule, not saved quietly', () => {
-  const form = { ...restToForm({ ...DEFAULT_REST, enabled: true }) };
+  const form = { ...restToForm({ ...DEFAULT_REST, shabbat: true, holidays: true }) };
   const refused = (f: typeof form) => {
     const r = validateRest(JSON.parse(JSON.stringify(formToRest(f))));
     return r.ok ? null : r.errors;

@@ -87,6 +87,18 @@ test('Shabbat and holidays: official days count at places that count Shabbat, ty
   assert.deepEqual(seen((await lines({ ...shift, shifts: [['s', 'Mall', eve, '14:00', '18:00', '1', 'off']] }))[0]), ['4:00', '0:00', '4:00']);
 });
 
+test('Shabbat and holidays are counted apart, and a shift can decide each for itself', async () => {
+  const eve = '2027-05-11'; // the eve of Independence Day counts from 16:00
+  const count = async (date: string, mall: object, premium = '') => seen((await lines({
+    mall: REST(mall), shifts: [['s', 'Mall', date, '14:00', '18:00', '1', premium]], people: [['s', ANN]], records: [['a', 's', ANN, date, utc(date, 14), utc(date, 18), '4', 'closed']],
+  }))[0])[1];
+  const friday = '2027-05-07', shabbat = { shabbat: true, holidays: false }, holidays = { shabbat: false, holidays: true };
+  assert.deepEqual([await count(friday, shabbat), await count(eve, shabbat)], ['2:00', '0:00']);
+  assert.deepEqual([await count(friday, holidays), await count(eve, holidays)], ['0:00', '2:00']);
+  assert.deepEqual([await count(friday, holidays, 'shabbat:on'), await count(eve, shabbat, 'holidays:on')], ['2:00', '2:00']);
+  assert.deepEqual([await count(friday, shabbat, 'shabbat:off'), await count(eve, holidays, 'holidays:off')], ['0:00', '0:00']);
+});
+
 const busy: Rows = {
   shifts: [
     ['fri', 'Mall', '2027-05-07', '14:00', '22:00', '2'], ['mon', 'Yard', '2027-05-10', '08:00', '16:00', '1'], ['ind', 'Mall', '2027-05-12', '08:00', '16:00', '1'],

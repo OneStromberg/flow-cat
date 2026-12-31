@@ -17,16 +17,16 @@ test('parseWeeklyTime / parseLocalDateTime accept the stored formats and refuse 
 });
 
 test('a place that was never set up counts nothing: the box is off', () => {
-  assert.equal(parseRest('').enabled, false);
-  assert.equal(parseRest(undefined).enabled, false);
-  assert.equal(parseRest('not json').enabled, false);
+  assert.equal(parseRest('').shabbat, false);
+  assert.equal(parseRest(undefined).holidays, false);
+  assert.equal(parseRest('not json').shabbat, false);
   assert.deepEqual(parseRest(''), DEFAULT_REST);
   assert.equal(serializeRest(DEFAULT_REST), '', 'an untouched setting is not stored');
 });
 
 test("the client's coefficient: 100% unless set, kept when saved, 100–200% only, and a setting saved before it existed reads as 100%", () => {
   assert.equal(DEFAULT_REST.billingMultiplier, 1);
-  const ok = { enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] };
+  const ok = { shabbat: true, holidays: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] };
   const left = validateRest(ok);
   assert.equal(left.ok && left.value.billingMultiplier, 1, 'left out = the client does not pay the premium');
   const set = validateRest({ ...ok, billingMultiplier: 1.75 });
@@ -46,7 +46,7 @@ test("the client's coefficient: 100% unless set, kept when saved, 100–200% onl
 
 test('validateRest: a setting round-trips through the sheet cell, special days sorted by date', () => {
   const r = validateRest({
-    enabled: true, weeklyStart: 'Fri 17:30', weeklyEnd: 'Sat 20:00', multiplier: 1.75, billingMultiplier: 1.5,
+    shabbat: true, holidays: true, weeklyStart: 'Fri 17:30', weeklyEnd: 'Sat 20:00', multiplier: 1.75, billingMultiplier: 1.5,
     days: [
       { label: 'Election day', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 },
       { label: ' Memorial eve ', start: '2027-04-20 18:00', end: '2027-04-21 18:00', multiplier: 1.5 },
@@ -59,7 +59,7 @@ test('validateRest: a setting round-trips through the sheet cell, special days s
 });
 
 test('validateRest: the coefficient must be 150% to 200% and the hours must make sense', () => {
-  const ok = { enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] };
+  const ok = { shabbat: true, holidays: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, days: [] };
   assert.equal(validateRest(ok).ok, true);
   assert.equal(validateRest({ ...ok, multiplier: 2 }).ok, true);
   for (const multiplier of [1.49, 2.01, 3, 0, 'x', undefined]) {
@@ -75,7 +75,7 @@ test('validateRest: the coefficient must be 150% to 200% and the hours must make
 });
 
 test('validateRest: every special day needs a start before its end and a coefficient in range', () => {
-  const ok = { enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5 };
+  const ok = { shabbat: true, holidays: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5 };
   const day = { label: 'X', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 1.5 };
   const messageFor = (d: unknown) => {
     const r = validateRest({ ...ok, days: [d] });
@@ -91,7 +91,7 @@ test('validateRest: every special day needs a start before its end and a coeffic
 
 test('parseRest drops a stored special day that is no longer valid and keeps the rest', () => {
   const stored = JSON.stringify({
-    enabled: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5,
+    shabbat: true, holidays: true, weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5,
     days: [
       { label: 'good', start: '2027-03-02 07:00', end: '2027-03-02 22:00', multiplier: 2 },
       { label: 'backwards', start: '2027-03-02 22:00', end: '2027-03-02 07:00', multiplier: 2 },
@@ -104,8 +104,8 @@ test('parseRest drops a stored special day that is no longer valid and keeps the
 test('placeRestIntervals: nothing while the box is off; weekly windows repeat; special days appear once', () => {
   const from = Date.parse(localWallClockToUTC('2026-12-14', '00:00', TZ));
   const to = Date.parse(localWallClockToUTC('2026-12-28', '00:00', TZ));
-  const rest = { ...DEFAULT_REST, enabled: true, days: [{ label: 'X', start: '2026-12-22 08:00', end: '2026-12-22 20:00', multiplier: 2 }] };
-  assert.deepEqual(placeRestIntervals({ ...rest, enabled: false }, from, to, TZ), []);
+  const rest = { ...DEFAULT_REST, shabbat: true, holidays: true, days: [{ label: 'X', start: '2026-12-22 08:00', end: '2026-12-22 20:00', multiplier: 2 }] };
+  assert.deepEqual(placeRestIntervals({ ...rest, shabbat: false, holidays: false }, from, to, TZ), []);
   assert.deepEqual(placeRestIntervals(undefined, from, to, TZ), []);
   const list = placeRestIntervals(rest, from, to, TZ);
   assert.equal(list.filter((i) => i.kind === 'weekly').length, 2, 'two Fridays in two weeks');
@@ -113,4 +113,30 @@ test('placeRestIntervals: nothing while the box is off; weekly windows repeat; s
   assert.equal(special.length, 1);
   assert.equal(special[0].multiplier, 2);
   assert.equal((special[0].end - special[0].start) / 3600000, 12);
+});
+
+const SETTING = { weeklyStart: 'Fri 16:00', weeklyEnd: 'Sun 04:00', multiplier: 1.5, billingMultiplier: 1, days: [{ label: 'X', start: '2026-12-22 08:00', end: '2026-12-22 20:00', multiplier: 2 }] };
+
+test('Shabbat and holidays are two boxes: each brings only its own windows', () => {
+  const from = Date.parse('2026-12-14T00:00:00Z'), to = Date.parse('2026-12-28T00:00:00Z');
+  const kinds = (shabbat: boolean, holidays: boolean) => placeRestIntervals({ ...SETTING, shabbat, holidays }, from, to, TZ).map((i) => i.kind).sort();
+  assert.deepEqual(kinds(false, false), []);
+  assert.deepEqual([...new Set(kinds(true, false))], ['weekly']);
+  assert.deepEqual(kinds(false, true), ['holiday']);
+  assert.deepEqual([...new Set(kinds(true, true))], ['holiday', 'weekly']);
+});
+
+test('a setting saved with the old single box counts both when it was on, and nothing when it was off', () => {
+  const read = (o: object) => { const r = parseRest(JSON.stringify({ ...SETTING, ...o })); return [r.shabbat, r.holidays]; };
+  assert.deepEqual(read({ enabled: true }), [true, true]);
+  assert.deepEqual(read({ enabled: false }), [false, false]);
+  assert.deepEqual(read({}), [false, false]);
+  assert.deepEqual(read({ enabled: true, shabbat: false, holidays: true }), [false, true], 'the two boxes win over the old one');
+  const sent = validateRest({ ...SETTING, enabled: true }); // a page opened before the update
+  assert.deepEqual(sent.ok && [sent.value.shabbat, sent.value.holidays], [true, true]);
+});
+
+test('the old box is still written, so the version before this one keeps counting such a place', () => {
+  const stored = (shabbat: boolean, holidays: boolean) => JSON.parse(serializeRest({ ...SETTING, shabbat, holidays })).enabled;
+  assert.deepEqual([stored(true, true), stored(true, false), stored(false, true), stored(false, false)], [true, true, true, false]);
 });

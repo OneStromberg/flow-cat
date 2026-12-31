@@ -73,14 +73,14 @@ test('effectiveWorkedTimes: an unreadable check-in or check-out gives no hours',
 });
 
 // 2026-12-18 is a Friday (Asia/Jerusalem is UTC+2 in winter).
-const rest = (over: Partial<PlaceRest> = {}): PlaceRest => ({ ...DEFAULT_REST, enabled: true, days: [], ...over });
+const rest = (over: Partial<PlaceRest> = {}): PlaceRest => ({ ...DEFAULT_REST, shabbat: true, holidays: true, days: [], ...over });
 const windowsFor = (from: string, to: string, r: PlaceRest) => placeRestIntervals(r, Date.parse(from), Date.parse(to), TZ);
 const day = (start: string, end: string, multiplier = 1.5) => ({ label: 'Day', start, end, multiplier });
 
 test('a place with the box off counts nothing, even when it has special days saved', () => {
   const s = at('2026-12-18', '12:00');
   const e = at('2026-12-18', '20:00');
-  const off = rest({ enabled: false, days: [day('2026-12-18 10:00', '2026-12-18 22:00')] });
+  const off = rest({ shabbat: false, holidays: false, days: [day('2026-12-18 10:00', '2026-12-18 22:00')] });
   assert.deepEqual(windowsFor(s, e, off), []);
   const r = splitPremiumHours(s, e, windowsFor(s, e, off));
   assert.deepEqual([r.totalHours, r.regularHours, r.premiumHours, r.paidHours], [8, 8, 0, 8]);
@@ -107,7 +107,7 @@ test("a place's own hours and coefficient: Friday 17:00 to Saturday 20:00 at 200
   const r = splitPremiumHours(s, e, windowsFor(s, e, own));
   assert.deepEqual([r.regularHours, r.premiumHours, r.paidHours], [5, 3, 11]);
   // The same shift at a place with no setting stays plain.
-  assert.equal(splitPremiumHours(s, e, windowsFor(s, e, rest({ enabled: false }))).paidHours, 8);
+  assert.equal(splitPremiumHours(s, e, windowsFor(s, e, rest({ shabbat: false, holidays: false }))).paidHours, 8);
 });
 
 test('a special day on a weekday counts as premium, as holiday hours, at its own coefficient', () => {

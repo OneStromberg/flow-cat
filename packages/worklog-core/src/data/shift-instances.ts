@@ -14,7 +14,7 @@ export interface ShiftInstance {
   headcount: number;
   status: string;
   /**
-   * Shabbat/holiday control for this shift: '' = follow the place, 'off', or 'on:<coefficient>' (see shift-premium.ts).
+   * Shabbat/holiday control for this shift: '' = follow the place (see shift-premium.ts).
    * Absent on a shift read from an old sheet.
    */
   premium?: string;

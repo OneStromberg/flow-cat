@@ -1,6 +1,6 @@
 import type { SheetsGateway } from '@scourage/sheets-helper';
 import {
-  computePay, listAdjustments, normalizePhone, premiumCheck, setHoursApprovedUntil, todayISO, updateInstance, yearsWithoutHolidays, type HoursContext,
+  computePay, listAdjustments, normalizePhone, parseShiftPremium, premiumCheck, serializeShiftPremium, setHoursApprovedUntil, todayISO, updateInstance, yearsWithoutHolidays, type HoursContext,
 } from '@scourage/worklog-core';
 import { countLines, loadCountData, rateOf, total, uncoveredShifts, type CountData } from './count';
 import { COUNT_DEFAULT, type CountOptions } from './count-options';
@@ -85,6 +85,8 @@ export async function settlePremium(gw: SheetsGateway, month: string, site: stri
   if (!until) return 0;
   const ctx = checkContext(await loadCountData(gw, { from, to: until }, tz, now));
   const ids = new Set(ctx.attendance.filter((a) => premiumCheck({ ...ctx, attendance: [a] }).some((r) => r.site === site)).map((a) => a.instanceId));
-  for (const id of ids) await updateInstance(gw, id, { premium: 'off' });
+  // Only Shabbat is settled: what the shift says about holidays stays.
+  const settled = (id: string) => serializeShiftPremium({ ...parseShiftPremium(ctx.instancesById.get(id)?.premium), shabbat: 'off' });
+  for (const id of ids) await updateInstance(gw, id, { premium: settled(id) });
   return ids.size;
 }
